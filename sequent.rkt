@@ -1,5 +1,5 @@
 #lang rosette
-(require racket/match (for-syntax syntax/parse))
+(require "vc-scope.rkt" racket/match (for-syntax syntax/parse))
 (provide (all-defined-out))
 
 (struct term (sort value) #:transparent)
@@ -7,7 +7,7 @@
 (define lo (- (expt 2 63)))
 
 (define (discharge gamma proposition source)
-  (define result (verify (assert (=> gamma proposition))))
+  (define result (fresh-vc (verify (assert (=> gamma proposition)))))
   (unless (unsat? result)
     (error 'range "cannot derive safety for ~s: ~a" source result)))
 

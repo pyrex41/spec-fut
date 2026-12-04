@@ -8,7 +8,9 @@
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         checkout = p.runCommand "checkout-css" { PLTCOLLECTS = "${rosette}:"; nativeBuildInputs = [ p.racket p.z3 ]; } ''
           mkdir -p $out
-          racket ${./layout.rkt} ${./checkout.json} $out/checkout.css
+          cp ${./layout.rkt} layout.rkt
+          cp ${./vc-scope.rkt} vc-scope.rkt
+          racket layout.rkt ${./checkout.json} $out/checkout.css
         '';
         default = p.runCommandCC "ledger-worker" { PLTCOLLECTS = "${rosette}:"; nativeBuildInputs = [ p.racket p.z3 ]; } ''
           racket ${self}/compiler.rkt ${./ledger.json} generated ${self}/ledger-policy.rkt

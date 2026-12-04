@@ -1,8 +1,9 @@
 #lang rosette
-(require json racket/file rosette/solver/smt/z3)
+(require "vc-scope.rkt" json racket/file rosette/solver/smt/z3)
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 10000)))
-(define (stylesheet spec)
+(define (stylesheet spec) (fresh-vc (checked-stylesheet spec)))
+(define (checked-stylesheet spec)
   (define (field k) (hash-ref spec k))
   (define buttons (field 'buttons))
   (unless (and (= (length buttons) 2)

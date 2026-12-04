@@ -16,8 +16,33 @@
     (after 1000 'timeout)))
 
 (defun close (p) (catch (port_close p)))
-(defun init (path) (tuple 'ok (tuple (worker path) 'none 0 0 0)))
+(defun init
+  (((tuple path journal-path))
+   (let (((tuple log b f receipts) (ledger_journal:open journal-path)))
+     (tuple 'ok (tuple (tuple (worker path) 'none 0 b f) log receipts))))
+  ((path) (init (tuple path (filename:join (filename:basedir 'user_data "spec-fut") "ledger.log")))))
 (defun handle_call
+  (((tuple 'event id e a) _ (tuple runtime log receipts)) (when (is_binary id))
+   (case (maps:find id receipts)
+     ((tuple 'ok (tuple old-e old-a result)) (when (=:= old-e e) (=:= old-a a))
+      (tuple 'reply result (tuple runtime log receipts)))
+     ((tuple 'ok _) (tuple 'reply 'command_id_conflict (tuple runtime log receipts)))
+     ('error (apply-command id e a runtime log receipts))))
+  (((tuple 'event e a) _ (tuple runtime log receipts))
+   (apply-command 'none e a runtime log receipts))
+  ((msg from (tuple runtime log receipts))
+   (let (((tuple 'reply reply next) (dispatch msg from runtime)))
+     (tuple 'reply reply (tuple next log receipts)))))
+
+(defun apply-command (id e a runtime log receipts)
+  (case (dispatch (tuple 'event e a) 'none runtime)
+    ((tuple 'reply result next)
+     (let ((updated (ledger_journal:commit log id (tuple e a) result receipts)))
+       (tuple 'reply result (tuple next log updated))))
+    ((tuple 'stop reason reply next)
+     (tuple 'stop reason reply (tuple next log receipts)))))
+
+(defun dispatch
   (((tuple 'upgrade path n) _ (tuple p 'none 0 b f)) (when (is_integer n) (> n 0))
    (tuple 'reply 'shadowing (tuple p (worker path) n b f)))
   (((tuple 'event e a) _ (tuple p shadow n b f))
@@ -33,7 +58,10 @@
                            ('true (tuple p shadow (- n 1) nb nf)))))
           (tuple 'reply ref next))))))
   ((_ _ s) (tuple 'reply 'invalid s)))
-(defun handle_info (_ s) (tuple 'noreply s))
+(defun handle_info
+  (((tuple port (tuple 'exit_status _)) (= (tuple (tuple active _ _ _ _) _ _) s))
+   (when (=:= port active)) (tuple 'stop 'active_exit s))
+  ((_ s) (tuple 'noreply s)))
 (defun handle_cast (_ s) (tuple 'noreply s))
-(defun terminate ((_ (tuple p shadow _ _ _)) (close p) (close shadow)))
+(defun terminate ((_ (tuple (tuple p shadow _ _ _) log _)) (close p) (close shadow) (ledger_journal:close log)))
 (defun code_change (_ s _) (tuple 'ok s))
