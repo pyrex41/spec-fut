@@ -1,0 +1,45 @@
+{
+  "nodes": {
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1796087880,
+        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "nixpkgs": "nixpkgs",
+        "rosette": "rosette"
+      }
+    },
+    "rosette": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1784649790,
+        "narHash": "sha256-jDeoG1UGi6mBpscXmSq4PVQ7Dl91enz/pksX54AS6Bw=",
+        "owner": "emina",
+        "repo": "rosette",
+        "rev": "373c8c35e4a7667f38fce10cf0b74ae17de07f1d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "emina",
+        "repo": "rosette",
+        "rev": "373c8c35e4a7667f38fce10cf0b74ae17de07f1d",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

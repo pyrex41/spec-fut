@@ -1,0 +1,16 @@
+mod ROLLOUT is
+  protecting NAT .
+  sorts Port Phase Ctl .
+  ops old candidate : -> Port [ctor] .
+  ops idle shadow : -> Phase [ctor] .
+  op ctl : Port Phase Nat Nat -> Ctl [ctor] .
+  --- Fields are active port, phase, matches in this attempt, promotion evidence.
+  var N : Nat .
+  rl [start] : ctl(old, idle, 0, 0) => ctl(old, shadow, 0, 0) .
+  rl [match] : ctl(old, shadow, 0, 0) => ctl(old, shadow, 1, 0) .
+  rl [promote] : ctl(old, shadow, 1, 0) => ctl(candidate, idle, 0, 2) .
+  rl [abort] : ctl(old, shadow, N, 0) => ctl(old, idle, 0, 0) .
+endm
+search [1] ctl(old, idle, 0, 0) =>* ctl(candidate, idle, 0, N:Nat) such that N:Nat < 2 = true .
+search [1] ctl(old, idle, 0, 0) =>* ctl(candidate, idle, 0, 2) .
+quit

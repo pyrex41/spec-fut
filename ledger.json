@@ -1,0 +1,5 @@
+[
+  ["deposit", ["and", ["positive-amount","amount"], ["<=","amount",["-",9223372036854775807,"balance"]]], ["+","balance","amount"], "frozen", "deposited"],
+  ["withdraw", ["and", ["=","frozen",0], ["positive-amount","amount"], ["<=","amount","balance"]], ["-","balance","amount"], "frozen", "withdrawn"],
+  ["freeze", true, "balance", 1, "frozen"]
+]
