@@ -6,13 +6,22 @@ for suite in compiler.rkt protocol-rules.rkt layout.rkt; do
   raco test "$suite"
 done
 racket compiler.rkt ledger.json "$out" ledger-policy.rkt
-for opt in 0 2; do
-  cc -std=c99 -Wall -Wextra -Werror -O"$opt" -I"$out" worker.c -o "$out/worker$opt"
-done
+cc -std=c99 -Wall -Wextra -Werror -O0 -I"$out" worker.c -o "$out/worker0"
+cc -std=c99 -Wall -Wextra -Werror -O2 -I"$out" worker.c -o "$out/worker2"
+sanitizers=address,undefined
+# Darwin 27's dyld re-enters the pinned ASan allocator during initialization.
+case "$(uname -s):$(uname -r)" in Darwin:27.*) sanitizers=undefined;; esac
+cc -std=c99 -Wall -Wextra -Werror -O2 -fsanitize="$sanitizers" \
+  -fno-sanitize-recover=all -fno-omit-frame-pointer -I"$out" worker.c -o "$out/worker-san"
 cc -std=c99 -Wall -Wextra -Werror shadow-fault.c -o "$out/fault"
 erlc -Werror -o "$out" ledger_journal.erl
 lfec -o "$out" "$out/ledger_ref.lfe" ledger_ctl.lfe ledger_sup.lfe
 racket oracle.rkt > "$out/oracle.terms"
+# Convert the concrete oracle terms {B,E,A,{Next,Frozen,Tag}} to worker frames.
+awk -F '[{},]+' '{print $2,0,$3,$4}' "$out/oracle.terms" > "$out/san-input"
+awk -F '[{},]+' '{print $5,$6,$7}' "$out/oracle.terms" > "$out/san-expected"
+"$out/worker-san" < "$out/san-input" > "$out/san-results"
+cmp "$out/san-expected" "$out/san-results"
 OUT="$out" erl -noshell -pa "$out" -eval '
 D=os:getenv("OUT"),
 {ok,Sup}=ledger_sup:start_link(filename:join(D,"worker0"),filename:join(D,"ledger.log")),
@@ -21,7 +30,15 @@ Runtime=fun(Pid)->element(1,sys:get_state(Pid)) end,
 Call=fun(E,A)->gen_server:call(P,{event,E,A}) end,
 {10,0,0}=Call(0,10),
 {Old,none,0,10,0}=Runtime(P),
+{error,_}=gen_server:call(P,{upgrade,filename:join(D,"missing"),1}),
+{Old,none,0,10,0}=Runtime(P),
 Fault=filename:join(D,"fault"),
+shadowing=gen_server:call(P,{upgrade,Fault,1}),
+{Old,{Idle,_},1,10,0}=Runtime(P), {os_pid,IdlePid}=erlang:port_info(Idle,os_pid),
+os:cmd("kill -KILL "++integer_to_list(IdlePid)),
+WaitIdle=fun Wait(0)->error(dead_shadow); Wait(N)->
+ case Runtime(P) of {Old,none,0,10,0}->ok; _->timer:sleep(10),Wait(N-1) end end,
+ok=WaitIdle(500),
 shadowing=gen_server:call(P,{upgrade,Fault,1}),
 {11,0,0}=Call(0,1),{Old,none,0,11,0}=Runtime(P),
 true=os:putenv("SHADOW_MISMATCH","1"),
@@ -48,5 +65,20 @@ Await=fun Retry(0)->error(no_child); Retry(N)->
  _ -> timer:sleep(10),Retry(N-1) end end,
 Recovered=Await(500), R=gen_server:call(Recovered,{event,Id,0,7}),
 command_id_conflict=gen_server:call(Recovered,{event,Id,0,1}),
-{_,none,0,NextBal,1}=Runtime(Recovered),
+{Restored,none,0,NextBal,1}=Runtime(Recovered),
+Worker2=filename:join(D,"worker2"), {name,Worker2}=erlang:port_info(Restored,name),
 io:format("PASS 10000 transitions, live promotion, overflow and frozen withdrawal~n"),halt().'
+
+# An interrupted VM can leave disk_log marked unclean. Never repair the only
+# copy implicitly: a short trailing fragment alone cannot prove what was lost.
+export JOURNAL="$out/unclean"
+erl -noshell -pa "$out" -eval '
+{J,0,0,_,none}=ledger_journal:open(os:getenv("JOURNAL")),
+ledger_journal:commit(J,<<"a">>,{0,1},{1,0,0},#{},none),
+erlang:halt(0,[{flush,false}]).'
+printf '\001\002' >> "$JOURNAL"
+cp "$JOURNAL" "$out/before"
+erl -noshell -pa "$out" -eval '
+try ledger_journal:open(os:getenv("JOURNAL")) of _ -> halt(1)
+catch error:{journal_open,{error,{need_repair,_}}} -> halt(0) end.'
+cmp "$out/before" "$JOURNAL"

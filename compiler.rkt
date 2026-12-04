@@ -103,3 +103,10 @@
                                             0 (make-judgment (cons ambient ledger-rules)))))
   (define live (checked-transition '("test" (">" "amount" 100) 1 0 "ok") 0))
   (check-true (fresh-vc (begin (assume (<= (hash-ref vars "amount") 100)) (reachable? live)))))
+
+(module+ test
+  (define-rule (nested-symbolic G recur) (list "nested-symbolic") ()
+    => (term 'int (list "+" (if (> (hash-ref vars "balance") 0) "balance" "amount") 1)))
+  (check-exn #rx"expected a concrete expression tree"
+             (lambda () (checked-transition '("bad" #t ("nested-symbolic") 0 "bad") 0
+                                            (make-judgment (cons nested-symbolic ledger-rules))))))

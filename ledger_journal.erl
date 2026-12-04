@@ -1,17 +1,16 @@
 -module(ledger_journal).
--export([open/1, commit/5, close/1]).
+-export([open/1, commit/6, close/1]).
 
 %% Single writer per ledger. A record contains both the new state and receipt.
 open(Path) ->
     Name = {ledger_journal, filename:absname(Path)},
     ok = filelib:ensure_dir(Path),
-    case disk_log:open([{name,Name},{file,Path},{type,halt},{format,internal}]) of
+    case disk_log:open([{name,Name},{file,Path},{type,halt},{format,internal},{repair,false}]) of
         {ok,Name} -> ok;
-        {repaired,Name,{recovered,_},{badbytes,0}} -> ok;
         Other -> error({journal_open,Other})
     end,
-    {Balance,Frozen,Receipts} = recover(Name,start,{0,0,#{}}),
-    {Name,Balance,Frozen,Receipts}.
+    {Balance,Frozen,Receipts,Selected} = recover(Name,start,{0,0,#{},none}),
+    {Name,Balance,Frozen,Receipts,Selected}.
 
 recover(Name,Cursor,State) ->
     case disk_log:chunk(Name,Cursor) of
@@ -21,14 +20,18 @@ recover(Name,Cursor,State) ->
         Other -> error({invalid_journal_chunk,Other})
     end.
 
-apply_record({v1,Id,Event,Amount,{B,F,_}=Result},{_,_,Receipts}) ->
-    {B,F,remember(Id,Event,Amount,Result,Receipts)}.
+apply_record({promotion_v1,Path,Record},{B,F,Receipts,_}) ->
+    apply_record(Record,{B,F,Receipts,Path});
+apply_record({v1,Id,Event,Amount,{B,F,_}=Result},{_,_,Receipts,Selected}) ->
+    {B,F,remember(Id,Event,Amount,Result,Receipts),Selected}.
 
 remember(none,_,_,_,Receipts) -> Receipts;
 remember(Id,E,A,R,Receipts) when is_binary(Id) -> Receipts#{Id => {E,A,R}}.
 
-commit(Name,Id,{E,A},Result,Receipts) ->
-    ok = disk_log:log(Name,{v1,Id,E,A,Result}),
+commit(Name,Id,{E,A},Result,Receipts,Promotion) ->
+    Event = {v1,Id,E,A,Result},
+    Record = case Promotion of none -> Event; Path -> {promotion_v1,Path,Event} end,
+    ok = disk_log:log(Name,Record),
     ok = disk_log:sync(Name),
     remember(Id,E,A,Result,Receipts).
 
