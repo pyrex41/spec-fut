@@ -29,6 +29,16 @@
         ./runtime/ledger_journal.erl ./runtime/ledger_store.erl ./runtime/ledger_store_journal.erl
         ./runtime/ledger_store_sim.erl ./runtime/ledger_store_pg.erl
       ];
+      docsSrc = [
+        ./docs/build.rkt ./docs/style.css
+        ./docs/src/01-index.md ./docs/src/02-kernel.md ./docs/src/03-queries.md
+        ./docs/src/04-rollout.md ./docs/src/05-workers.md ./docs/src/06-cegis.md
+        ./docs/src/07-boundaries.md
+      ];
+      docsHtml = [
+        ./docs/index.html ./docs/kernel.html ./docs/queries.html ./docs/rollout.html
+        ./docs/workers.html ./docs/cegis.html ./docs/boundaries.html
+      ];
       env = p: { PLTCOLLECTS = "${rosette}:"; nativeBuildInputs = [ p.racket p.z3 ]; };
       sqliteDeps = p: [ p.sqlite ]
         ++ nixpkgs.lib.optional (p.sqlite ? dev) p.sqlite.dev
@@ -48,6 +58,10 @@
           cd ${source qcore}
           mkdir -p $out
           racket compiler/q-compiler.rkt specs/q-schema.json specs/queries.json $out
+        '';
+        docs = p.runCommand "ledger-docs" { nativeBuildInputs = [ p.racket ]; } ''
+          cd ${source docsSrc}
+          racket docs/build.rkt $out
         '';
         default = p.runCommandCC "ledger-worker" (env p) ''
           work=$PWD
@@ -112,6 +126,8 @@
           ./checks/q_sqlite_runner.c ./checks/ledger_pg_check.erl
         ]) ([ p.beam27Packages.erlang p.pkg-config ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
+        docs = check "docs-check" (docsSrc ++ docsHtml ++ [ ./checks/check-docs.sh ])
+          [] [] "sh checks/check-docs.sh";
       });
     };
 }

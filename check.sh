@@ -11,3 +11,4 @@ sh checks/check-solo5.sh
 sh checks/check-ledger.sh
 sh checks/check-query.sh
 sh checks/check-postgres.sh
+sh checks/check-docs.sh

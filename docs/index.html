@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Start &amp; Architecture — Ledger projection</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <details class="mobile-nav">
+    <summary>Ledger projection <span>Contents</span></summary>
+    <ul class="nav-list">
+    <li class="nav-item"><a class="nav-link active" href="index.html">Start &amp; Architecture</a>
+      <ul class="toc-list">
+        <li><a href="#start">Start</a></li>
+        <li><a href="#first-steps">First steps</a></li>
+        <li><a href="#two-plane-architecture">Two-plane architecture</a></li>
+        <li><a href="#flake-checks-and-packages">Flake checks and packages</a></li>
+        <li><a href="#repository-layout">Repository layout</a></li>
+        <li><a href="#reading-order">Reading order</a></li>
+      </ul></li>
+    <li class="nav-item"><a class="nav-link" href="kernel.html">Ledger Kernels (K-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="queries.html">Queries &amp; Datalog (Q-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="rollout.html">Rollout &amp; Fenced Stores</a></li>
+    <li class="nav-item"><a class="nav-link" href="workers.html">Workers, DST &amp; Solo5</a></li>
+    <li class="nav-item"><a class="nav-link" href="cegis.html">CEGIS, Layout &amp; Harnesses</a></li>
+    <li class="nav-item"><a class="nav-link" href="boundaries.html">Proof Boundaries &amp; TCB</a></li>
+    </ul>
+  </details>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Guide navigation">
+      <a class="brand" href="index.html">Ledger projection</a>
+      <p class="brand-sub">Technical guide</p>
+      <ul class="nav-list">
+    <li class="nav-item"><a class="nav-link active" href="index.html">Start &amp; Architecture</a>
+      <ul class="toc-list">
+        <li><a href="#start">Start</a></li>
+        <li><a href="#first-steps">First steps</a></li>
+        <li><a href="#two-plane-architecture">Two-plane architecture</a></li>
+        <li><a href="#flake-checks-and-packages">Flake checks and packages</a></li>
+        <li><a href="#repository-layout">Repository layout</a></li>
+        <li><a href="#reading-order">Reading order</a></li>
+      </ul></li>
+    <li class="nav-item"><a class="nav-link" href="kernel.html">Ledger Kernels (K-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="queries.html">Queries &amp; Datalog (Q-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="rollout.html">Rollout &amp; Fenced Stores</a></li>
+    <li class="nav-item"><a class="nav-link" href="workers.html">Workers, DST &amp; Solo5</a></li>
+    <li class="nav-item"><a class="nav-link" href="cegis.html">CEGIS, Layout &amp; Harnesses</a></li>
+    <li class="nav-item"><a class="nav-link" href="boundaries.html">Proof Boundaries &amp; TCB</a></li>
+      </ul>
+    </aside>
+    <main class="content">
+<h1>Start &amp; Architecture</h1>
+
+<p><strong>Ledger projection</strong> compiles declarative specifications in <code>specs/</code> into verified C99 workers, Erlang/OTP controllers, PostgreSQL/SQLite SQL, and responsive CSS. A small trusted Rosette kernel checks arithmetic, conservation, linear journal effects, bag-level SQL equivalence, and semantic tenant isolation; OTP supervises the live control plane and durable storage while tiny C99 workers execute pure transitions with zero mutable state of their own.</p>
+
+<h2 id="start">Start</h2>
+
+<p>With locked Nix inputs and build dependencies cached locally:</p>
+
+<pre><code class="language-sh">nix flake check --offline        # run all 9 formal, DST, Erlang, SQLite, Postgres, and docs checks
+nix build --offline              # build result/bin/ledger-worker (stripped C99 binary)
+nix build --offline .#queries    # emit verified PostgreSQL + SQLite SQL bundles
+nix build --offline .#checkout   # emit verified checkout CSS
+nix build --offline .#docs       # build static HTML guide into result/</code></pre>
+
+<p>Without Nix (requires Racket + Rosette, Z3, Maude, Erlang/OTP, a C99 compiler, SQLite, and PostgreSQL in <code>PATH</code>):</p>
+
+<pre><code class="language-sh">./check.sh</code></pre>
+
+<p>On Linux with <code>solo5</code> available in nixpkgs, you can also cross-build the freestanding unikernel targets:</p>
+
+<pre><code class="language-sh">nix build --offline .#ledger-solo5   # emits result/share/ledger.{hvt,spt}</code></pre>
+
+<h2 id="first-steps">First steps</h2>
+
+<p>Compile the default 4-account ledger specification (<code>specs/ledger.json</code>) with its policy module (<code>specs/ledger-policy.rkt</code>):</p>
+
+<pre><code class="language-sh">racket compiler/compiler.rkt --json specs/ledger.json /tmp/out specs/ledger-policy.rkt</code></pre>
+
+<pre><code class="language-json">{&quot;ok&quot;:true}</code></pre>
+
+<p>Inspect the generated C99 transition kernel (<code>/tmp/out/kernel.c</code>) and Erlang reference oracle (<code>/tmp/out/ledger_ref.erl</code>). Then break a guard—for example, remove the <code>frozen</code> check from <code>withdraw</code>—and re-run:</p>
+
+<pre><code class="language-json">{
+  &quot;ok&quot;: false,
+  &quot;stage&quot;: &quot;sequent&quot;,
+  &quot;rule&quot;: &quot;withdraw-unfrozen&quot;,
+  &quot;transition&quot;: &quot;withdraw&quot;,
+  &quot;expr&quot;: &quot;(guard ...)&quot;,
+  &quot;reason&quot;: &quot;sequent premise failed&quot;,
+  &quot;model&quot;: { &quot;balance0&quot;: 100, &quot;frozen0&quot;: 1, &quot;from&quot;: 0, &quot;amount&quot;: 1 }
+}</code></pre>
+
+<p>Every compiler front end (<code>compiler.rkt</code>, <code>q-compiler.rkt</code>, <code>layout.rkt</code>, <code>rollout-compiler.rkt</code>) uses the same <code>--json</code> diagnostic envelope. Counterexamples are concrete inputs that violate the rule and can be fed directly to <code>compiler/cegis.rkt</code> or an external proposer.</p>
+
+<h2 id="two-plane-architecture">Two-plane architecture</h2>
+
+<p>The runtime splits into two strictly separated planes so durable state never lives inside native C code and hot-path arithmetic never depends on OTP scheduling:</p>
+
+<pre><code class="language-text">  specs/*.json, *.rkt
+        │
+        ▼
+  compiler/ (Rosette + Z3 + Maude)
+   ├── K-IR  ──▶ kernel.c, ledger_ref.erl
+   ├── Q-IR  ──▶ queries.pg.sql, queries.sqlite.sql, queries.manifest.json
+   ├── T-IR  ──▶ rollout.maude, ledger_rollout.erl, rollout.h
+   └── CSS   ──▶ checkout.css
+        │
+        ▼
+  ┌────────────────────────────────────────────┐
+  │ Control plane (Erlang/OTP: runtime/)       │
+  │  ledger_sup ─▶ ledger_ctl ─▶ ledger_store  │
+  │               (active + shadow workers)    │
+  └──────────────────────┬─────────────────────┘
+                         │ pure frame I/O
+                         ▼
+  ┌────────────────────────────────────────────┐
+  │ Data plane (C99: worker/)                  │
+  │  worker_app.c + kernel.c                   │
+  │  backends: POSIX | DST | Solo5 (HVT/SPT)   │
+  └────────────────────────────────────────────┘</code></pre>
+
+<ol>
+<li>**Control plane (<code>runtime/</code>):** Plain Erlang/OTP (<code>ledger_sup</code>, <code>ledger_ctl</code>, <code>ledger_store</code>). Owns account state, command-ID idempotency receipts, shadow rollout coordination, crash recovery, and fenced durable commits (<code>disk_log</code> or PostgreSQL via <code>pg_port.c</code>).</li>
+<li>**Data plane (<code>worker/</code>):** Pure C99 state machine (<code>worker_app.c</code> + generated <code>kernel.c</code>). Reads one <code>InputFrame</code>, evaluates one verified transition, writes one <code>OutputFrame</code>, and exits cleanly on EOF or stop frame. It holds no disk handles, no sockets, and no mutable state across frames.</li>
+</ol>
+
+<h2 id="flake-checks-and-packages">Flake checks and packages</h2>
+
+<p>All nine checks run offline via <code>nix flake check --offline</code>:</p>
+
+<div class="table-wrap"><table><thead><tr><th>Check</th><th>Script or command</th><th>What it qualifies</th></tr></thead><tbody><tr><td><code>compiler</code></td><td><code>raco test compiler/*.rkt</code></td><td>Kernel proofs, LCF isolation, Q-IR, Datalog, rollout, layout, CEGIS</td></tr><tr><td><code>rollout</code></td><td><code>checks/check-rollout.sh</code></td><td>Maude 6-property finite model check + generated artifact parity</td></tr><tr><td><code>layout</code></td><td><code>checks/check-layout.sh</code></td><td>Z3 checkout layout optimization + integer viewport sweep (<code>320..2560px</code>)</td></tr><tr><td><code>solo5-abi</code></td><td><code>checks/check-solo5.sh</code></td><td>Freestanding Solo5 C99 worker against mocked <code>solo5_*</code> ABI</td></tr><tr><td><code>dst</code></td><td><code>checks/check-dst.sh</code></td><td>2,000 × 64 seeded schedules with fault injection and replay</td></tr><tr><td><code>ledger</code></td><td><code>checks/check-ledger.sh</code></td><td>Native worker, 10,000-step oracle, 4 mutation tests, Erlang OTP &amp; migration</td></tr><tr><td><code>query</code></td><td><code>checks/check-query.sh</code></td><td>Q-IR SQLite differential oracle (bag equality) + CEGIS repair loops</td></tr><tr><td><code>postgres</code></td><td><code>checks/check-postgres.sh</code></td><td>Offline ephemeral PostgreSQL + SQLite + <code>q-core</code> 3-way parity + epoch fencing</td></tr><tr><td><code>docs</code></td><td><code>checks/check-docs.sh</code></td><td>Rebuilds static HTML guide and checks byte-for-byte parity + internal links</td></tr></tbody></table></div>
+
+<p>Buildable Nix packages:</p>
+
+<div class="table-wrap"><table><thead><tr><th>Package</th><th>Command</th><th>Output</th></tr></thead><tbody><tr><td><code>default</code></td><td><code>nix build --offline</code></td><td>Stripped POSIX C99 worker (<code>result/bin/ledger-worker</code>)</td></tr><tr><td><code>queries</code></td><td><code>nix build --offline .#queries</code></td><td>Verified PostgreSQL + SQLite SQL and JSON manifest</td></tr><tr><td><code>checkout</code></td><td><code>nix build --offline .#checkout</code></td><td>Verified responsive checkout CSS</td></tr><tr><td><code>docs</code></td><td><code>nix build --offline .#docs</code></td><td>Static multi-page HTML guide (<code>index.html</code> … <code>boundaries.html</code>)</td></tr><tr><td><code>ledger-solo5</code></td><td><code>nix build --offline .#ledger-solo5</code></td><td>Linux-only freestanding <code>ledger.hvt</code> and <code>ledger.spt</code> images</td></tr></tbody></table></div>
+
+<h2 id="repository-layout">Repository layout</h2>
+
+<div class="table-wrap"><table><thead><tr><th>Directory</th><th>Contents</th></tr></thead><tbody><tr><td><code>specs/</code></td><td>Declarative inputs: <code>ledger.json</code>, <code>ledger-v2.json</code>, <code>ledger-policy.rkt</code>, <code>q-schema.json</code>, <code>queries.json</code>, <code>rollout-spec.rkt</code>, <code>checkout.json</code></td></tr><tr><td><code>compiler/</code></td><td>Trusted Rosette kernels (<code>core.rkt</code>, <code>q-core.rkt</code>), sequent engine (<code>sequent.rkt</code>, <code>vc-scope.rkt</code>), compilers, and <code>cegis.rkt</code></td></tr><tr><td><code>runtime/</code></td><td>Plain Erlang/OTP control plane (<code>ledger_sup.erl</code>, <code>ledger_ctl.erl</code>, <code>ledger_store*.erl</code>, <code>ledger_wire.erl</code>, <code>pg_port.c</code>)</td></tr><tr><td><code>worker/</code></td><td>C99 worker loop (<code>worker_app.c</code>) and platform backends (<code>platform_posix.c</code>, <code>platform_dst.c</code>, <code>platform_solo5.c</code>)</td></tr><tr><td><code>generated/</code></td><td>Checked-in reference outputs verified against the compilers (<code>rollout.maude</code>, <code>ledger_rollout.erl</code>, <code>schema.sql</code>)</td></tr><tr><td><code>checks/</code></td><td>Qualification scripts, differential oracles (<code>oracle.rkt</code>, <code>q-oracle.rkt</code>), fault injectors, and SQLite/PostgreSQL C runners</td></tr><tr><td><code>docs/</code></td><td>Markdown guide sources (<code>docs/src/</code>), zero-dependency Racket builder (<code>docs/build.rkt</code>), stylesheet, and checked-in HTML</td></tr></tbody></table></div>
+
+<h2 id="reading-order">Reading order</h2>
+
+<p>Continue to <a href="kernel.html">Ledger Kernels (K-IR)</a> for the expression kernel and sequent rules, <a href="queries.html">Queries &amp; Datalog (Q-IR)</a> for relational verification and SQL code generation, or jump straight to <a href="boundaries.html">Proof Boundaries &amp; TCB</a> for an exact table of every proof bound and assumption.</p>
+<nav class="pager" aria-label="Page navigation"><span></span><span><a href="kernel.html">Ledger Kernels (K-IR) &rarr;</a></span></nav>
+      <p class="colophon">Ledger projection — Rosette, Maude, C99, Erlang/OTP, PostgreSQL &amp; SQLite.</p>
+    </main>
+  </div>
+</body>
+</html>

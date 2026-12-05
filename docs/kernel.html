@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ledger Kernels (K-IR) — Ledger projection</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <details class="mobile-nav">
+    <summary>Ledger projection <span>Contents</span></summary>
+    <ul class="nav-list">
+    <li class="nav-item"><a class="nav-link" href="index.html">Start &amp; Architecture</a></li>
+    <li class="nav-item"><a class="nav-link active" href="kernel.html">Ledger Kernels (K-IR)</a>
+      <ul class="toc-list">
+        <li><a href="#a-ledger-spec-in-practice">A ledger spec in practice</a></li>
+        <li><a href="#what-the-trusted-kernel-proves">What the trusted kernel proves</a></li>
+        <li><a href="#extensible-sequent-rules-specs-ledger-policy-rkt">Extensible sequent rules (<code>specs/ledger-policy.rkt</code>)</a></li>
+        <li><a href="#lcf-isolation-compiler-vc-scope-rkt">LCF isolation (<code>compiler/vc-scope.rkt</code>)</a></li>
+        <li><a href="#linear-journal-protocol-compiler-protocol-rules-rkt">Linear journal protocol (<code>compiler/protocol-rules.rkt</code>)</a></li>
+        <li><a href="#unified-n-account-wire-format">Unified N-account wire format</a></li>
+      </ul></li>
+    <li class="nav-item"><a class="nav-link" href="queries.html">Queries &amp; Datalog (Q-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="rollout.html">Rollout &amp; Fenced Stores</a></li>
+    <li class="nav-item"><a class="nav-link" href="workers.html">Workers, DST &amp; Solo5</a></li>
+    <li class="nav-item"><a class="nav-link" href="cegis.html">CEGIS, Layout &amp; Harnesses</a></li>
+    <li class="nav-item"><a class="nav-link" href="boundaries.html">Proof Boundaries &amp; TCB</a></li>
+    </ul>
+  </details>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Guide navigation">
+      <a class="brand" href="index.html">Ledger projection</a>
+      <p class="brand-sub">Technical guide</p>
+      <ul class="nav-list">
+    <li class="nav-item"><a class="nav-link" href="index.html">Start &amp; Architecture</a></li>
+    <li class="nav-item"><a class="nav-link active" href="kernel.html">Ledger Kernels (K-IR)</a>
+      <ul class="toc-list">
+        <li><a href="#a-ledger-spec-in-practice">A ledger spec in practice</a></li>
+        <li><a href="#what-the-trusted-kernel-proves">What the trusted kernel proves</a></li>
+        <li><a href="#extensible-sequent-rules-specs-ledger-policy-rkt">Extensible sequent rules (<code>specs/ledger-policy.rkt</code>)</a></li>
+        <li><a href="#lcf-isolation-compiler-vc-scope-rkt">LCF isolation (<code>compiler/vc-scope.rkt</code>)</a></li>
+        <li><a href="#linear-journal-protocol-compiler-protocol-rules-rkt">Linear journal protocol (<code>compiler/protocol-rules.rkt</code>)</a></li>
+        <li><a href="#unified-n-account-wire-format">Unified N-account wire format</a></li>
+      </ul></li>
+    <li class="nav-item"><a class="nav-link" href="queries.html">Queries &amp; Datalog (Q-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="rollout.html">Rollout &amp; Fenced Stores</a></li>
+    <li class="nav-item"><a class="nav-link" href="workers.html">Workers, DST &amp; Solo5</a></li>
+    <li class="nav-item"><a class="nav-link" href="cegis.html">CEGIS, Layout &amp; Harnesses</a></li>
+    <li class="nav-item"><a class="nav-link" href="boundaries.html">Proof Boundaries &amp; TCB</a></li>
+      </ul>
+    </aside>
+    <main class="content">
+<h1>Ledger Kernels (<code>K-IR</code>)</h1>
+
+<p><code>compiler/core.rkt</code> is a small trusted Rosette kernel that checks N-account ledger transitions (<code>1 &lt;= accounts &lt;= 64</code>) for signed 64-bit arithmetic safety, array bounds, balance conservation, and non-negativity, then emits standalone C99 (<code>kernel.c</code>) and Erlang (<code>ledger_ref.erl</code>) from the same checked AST. User-supplied business rules run in an untrusted sequent layer (<code>compiler/sequent.rkt</code>) that can only narrow acceptance—never bypass kernel proofs.</p>
+
+<h2 id="a-ledger-spec-in-practice">A ledger spec in practice</h2>
+
+<p>Each transition in <code>specs/ledger.json</code> is a 6-element JSON tuple: <code>[name, guard, next-balances, next-frozen, conservation-mode, protocol-effects]</code>.</p>
+
+<pre><code class="language-json">{
+  &quot;accounts&quot;: 4,
+  &quot;transitions&quot;: [
+    [
+      &quot;withdraw&quot;,
+      [&quot;and&quot;,
+        [&quot;&lt;=&quot;, 0, &quot;from&quot;],
+        [&quot;&lt;=&quot;, &quot;from&quot;, 3],
+        [&quot;=&quot;, [&quot;get&quot;, &quot;frozen&quot;, &quot;from&quot;], 0],
+        [&quot;&gt;&quot;, &quot;amount&quot;, 0],
+        [&quot;&lt;=&quot;, &quot;amount&quot;, [&quot;get&quot;, &quot;balances&quot;, &quot;from&quot;]]],
+      [&quot;set&quot;, &quot;balances&quot;, &quot;from&quot;, [&quot;-&quot;, [&quot;get&quot;, &quot;balances&quot;, &quot;from&quot;], &quot;amount&quot;]],
+      &quot;frozen&quot;,
+      &quot;debit&quot;,
+      [[&quot;begin&quot;, &quot;tx&quot;], [&quot;journal-append&quot;, &quot;tx&quot;], [&quot;journal-sync&quot;, &quot;tx&quot;], [&quot;commit&quot;, &quot;tx&quot;]]
+    ]
+  ]
+}</code></pre>
+
+<p>Compile it with the policy module:</p>
+
+<pre><code class="language-sh">racket compiler/compiler.rkt specs/ledger.json /tmp/ledger-out specs/ledger-policy.rkt</code></pre>
+
+<p>The compiler writes three files into <code>/tmp/ledger-out/</code>:</p>
+
+<div class="table-wrap"><table><thead><tr><th>File</th><th>Role</th></tr></thead><tbody><tr><td><code>account_capacity.h</code></td><td>Defines <code>NUM_ACCOUNTS</code> (<code>4</code> for <code>specs/ledger.json</code>, <code>1..64</code> supported)</td></tr><tr><td><code>kernel.c</code></td><td>Pure C99 <code>step(...)</code> function with zero libc or heap dependencies</td></tr><tr><td><code>ledger_ref.erl</code></td><td>Pure Erlang reference oracle used by differential tests and mutation checks</td></tr></tbody></table></div>
+
+<h2 id="what-the-trusted-kernel-proves">What the trusted kernel proves</h2>
+
+<p>For every transition, <code>compiler/core.rkt</code> introduces fresh symbolic signed 64-bit pre-states (<code>balances[0..N-1]</code>, <code>frozen[0..N-1]</code>) and symbolic inputs (<code>from</code>, <code>to</code>, <code>amount</code>) inside <code>fresh-vc</code> (<code>compiler/vc-scope.rkt</code>), assuming the pre-state invariant (<code>0 &lt;= balances[i] &lt;= INT64_MAX</code>, <code>0 &lt;= frozen[i] &lt;= 1</code>). It then asks Z3 to prove:</p>
+
+<ol>
+<li><strong>No signed 64-bit overflow or underflow:</strong> Every <code>+</code> and <code>-</code> subexpression stays within <code>[-2^63, 2^63 - 1]</code> whenever the transition guard holds.</li>
+<li><strong>Array bounds safety:</strong> Every <code>get</code> and <code>set</code> index satisfies <code>0 &lt;= idx &lt; N</code>.</li>
+<li><strong>Post-state preservation:</strong> Every post-state balance remains non-negative and within signed 64-bit bounds, and every <code>frozen[i]</code> stays in <code>{0, 1}</code>.</li>
+<li><strong>Conservation mode:</strong> Total balance <code>sum(balances')</code> matches the declared mode relative to <code>sum(balances)</code>:</li>
+</ol>
+
+<div class="table-wrap"><table><thead><tr><th>Mode</th><th>Proven obligation when guard holds</th></tr></thead><tbody><tr><td><code>&quot;credit&quot;</code></td><td><code>sum(balances') = sum(balances) + amount</code> and <code>sum(balances') &lt;= INT64_MAX</code></td></tr><tr><td><code>&quot;debit&quot;</code></td><td><code>sum(balances') = sum(balances) - amount</code></td></tr><tr><td><code>&quot;preserve&quot;</code></td><td><code>sum(balances') = sum(balances)</code> (used by <code>transfer</code> and <code>freeze</code>)</td></tr></tbody></table></div>
+
+<p>If any guard fails at runtime, the generated <code>step</code> function returns the pre-state unchanged with tag <code>-1</code>. Otherwise it returns the new state with the 0-based transition index (<code>0=deposit</code>, <code>1=withdraw</code>, <code>2=transfer</code>, <code>3=freeze</code>).</p>
+
+<h2 id="extensible-sequent-rules-specs-ledger-policy-rkt">Extensible sequent rules (<code>specs/ledger-policy.rkt</code>)</h2>
+
+<p>Domain policies live outside the trusted kernel as <code>define-rule</code> clauses in <code>compiler/ledger-rules.rkt</code> and user modules like <code>specs/ledger-policy.rkt</code>. For example, <code>specs/ledger-policy.rkt</code> enforces that withdrawals from frozen accounts are impossible and that <code>transfer</code> always requires <code>amount &gt; 0</code>:</p>
+
+<pre><code class="language-racket">(define-rule (withdraw-unfrozen G recur) (list 'policy 'withdraw guard nb nf) ()
+  =&gt; (begin
+       (unless (unsat? (fresh-vc
+                        (define-values (b f from to a) (symbolic-env))
+                        (verify (assert (implies (eval-bool guard b f from to a)
+                                                 (= (list-ref f from) 0))))))
+         (raise-diagnostic &quot;frozen account may withdraw&quot;))
+       (term 'policy-ok #t)))</code></pre>
+
+<p>Policies are checked with a bounded sequent derivation fuel of <code>128</code> steps (<code>compiler/sequent.rkt</code>).</p>
+
+<h2 id="lcf-isolation-compiler-vc-scope-rkt">LCF isolation (<code>compiler/vc-scope.rkt</code>)</h2>
+
+<p>Because policy modules are user-extensible, the compiler enforces an LCF-style trusted boundary:</p>
+
+<ul>
+<li><strong>Concrete ASTs only:</strong> <code>core.rkt</code> rejects any non-concrete (symbolic) AST node before verification or code emission.</li>
+<li><strong>Isolated solver contexts:</strong> Every verification condition runs inside <code>(fresh-vc ...)</code>, which installs a clean <code>vc</code>, checks that no ambient path condition leaked in, and restores state on exit.</li>
+<li><strong>Explicit rejection tests:</strong> <code>compiler/compiler.rkt</code> ships unit tests verifying that three hostile policy patterns—<code>unchecked</code> (trying to emit code without kernel checking), <code>ambient</code> (leaking a Rosette <code>assume</code> from a rule into the kernel), and <code>nested-symbolic</code> (smuggling a symbolic AST term)—are all rejected.</li>
+</ul>
+
+<blockquote><p>A buggy policy module can falsely reject a valid spec, or fail to catch a domain bug, but it can never trick <code>core.rkt</code> into emitting C99 code with unchecked overflow, out-of-bounds indexing, or broken conservation.</p></blockquote>
+
+<h2 id="linear-journal-protocol-compiler-protocol-rules-rkt">Linear journal protocol (<code>compiler/protocol-rules.rkt</code>)</h2>
+
+<p>The sixth element of each transition specifies its host durability protocol as a sequence of operations on a linear transaction token (<code>tx</code>). <code>compiler/protocol-rules.rkt</code> verifies every trace using a linear state machine before code generation:</p>
+
+<div class="table-wrap"><table><thead><tr><th>Operation</th><th>Required token state</th><th>Next token state</th></tr></thead><tbody><tr><td><code>[&quot;begin&quot;, &quot;tx&quot;]</code></td><td>absent</td><td><code>open</code></td></tr><tr><td><code>[&quot;journal-append&quot;, &quot;tx&quot;]</code></td><td><code>open</code></td><td><code>appended</code></td></tr><tr><td><code>[&quot;journal-sync&quot;, &quot;tx&quot;]</code></td><td><code>appended</code></td><td><code>synced</code></td></tr><tr><td><code>[&quot;commit&quot;, &quot;tx&quot;]</code></td><td><code>synced</code></td><td>consumed (must be empty at end)</td></tr></tbody></table></div>
+
+<p>Omitting <code>journal-sync</code> before <code>commit</code>, duplicating <code>commit</code>, or leaving an uncommitted token produces a <code>&quot;stage&quot;: &quot;protocol&quot;</code> JSON diagnostic that <code>compiler/cegis.rkt</code> can repair automatically.</p>
+
+<h2 id="unified-n-account-wire-format">Unified N-account wire format</h2>
+
+<p>The POSIX worker (<code>worker/platform_posix.c</code>) and Erlang controller (<code>runtime/ledger_wire.erl</code>) exchange newline-delimited decimal lines carrying the full N-account frame:</p>
+
+<div class="table-wrap"><table><thead><tr><th>Direction</th><th>Fields (<code>N = NUM_ACCOUNTS</code>)</th></tr></thead><tbody><tr><td>Request (controller → worker)</td><td><code>b0 .. b(N-1) f0 .. f(N-1) event from to amount</code> (<code>2*N + 4</code> signed 64-bit ints)</td></tr><tr><td>Response (worker → controller)</td><td><code>b0 .. b(N-1) f0 .. f(N-1) tag</code> (<code>2*N + 1</code> signed 64-bit ints; <code>tag = -1</code> on reject)</td></tr></tbody></table></div>
+
+<p>Because <code>N</code> is parameterized cleanly from <code>1</code> to <code>64</code>, single-account and multi-account ledgers share one ABI, one wire codec, one worker loop, and one set of verification proofs.</p>
+<nav class="pager" aria-label="Page navigation"><span><a href="index.html">&larr; Start &amp; Architecture</a></span><span><a href="queries.html">Queries &amp; Datalog (Q-IR) &rarr;</a></span></nav>
+      <p class="colophon">Ledger projection — Rosette, Maude, C99, Erlang/OTP, PostgreSQL &amp; SQLite.</p>
+    </main>
+  </div>
+</body>
+</html>

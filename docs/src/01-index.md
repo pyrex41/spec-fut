@@ -1,0 +1,129 @@
+# Start & Architecture
+
+**Ledger projection** compiles declarative specifications in `specs/` into verified C99 workers, Erlang/OTP controllers, PostgreSQL/SQLite SQL, and responsive CSS. A small trusted Rosette kernel checks arithmetic, conservation, linear journal effects, bag-level SQL equivalence, and semantic tenant isolation; OTP supervises the live control plane and durable storage while tiny C99 workers execute pure transitions with zero mutable state of their own.
+
+## Start
+
+With locked Nix inputs and build dependencies cached locally:
+
+```sh
+nix flake check --offline        # run all 9 formal, DST, Erlang, SQLite, Postgres, and docs checks
+nix build --offline              # build result/bin/ledger-worker (stripped C99 binary)
+nix build --offline .#queries    # emit verified PostgreSQL + SQLite SQL bundles
+nix build --offline .#checkout   # emit verified checkout CSS
+nix build --offline .#docs       # build static HTML guide into result/
+```
+
+Without Nix (requires Racket + Rosette, Z3, Maude, Erlang/OTP, a C99 compiler, SQLite, and PostgreSQL in `PATH`):
+
+```sh
+./check.sh
+```
+
+On Linux with `solo5` available in nixpkgs, you can also cross-build the freestanding unikernel targets:
+
+```sh
+nix build --offline .#ledger-solo5   # emits result/share/ledger.{hvt,spt}
+```
+
+## First steps
+
+Compile the default 4-account ledger specification (`specs/ledger.json`) with its policy module (`specs/ledger-policy.rkt`):
+
+```sh
+racket compiler/compiler.rkt --json specs/ledger.json /tmp/out specs/ledger-policy.rkt
+```
+
+```json
+{"ok":true}
+```
+
+Inspect the generated C99 transition kernel (`/tmp/out/kernel.c`) and Erlang reference oracle (`/tmp/out/ledger_ref.erl`). Then break a guard—for example, remove the `frozen` check from `withdraw`—and re-run:
+
+```json
+{
+  "ok": false,
+  "stage": "sequent",
+  "rule": "withdraw-unfrozen",
+  "transition": "withdraw",
+  "expr": "(guard ...)",
+  "reason": "sequent premise failed",
+  "model": { "balance0": 100, "frozen0": 1, "from": 0, "amount": 1 }
+}
+```
+
+Every compiler front end (`compiler.rkt`, `q-compiler.rkt`, `layout.rkt`, `rollout-compiler.rkt`) uses the same `--json` diagnostic envelope. Counterexamples are concrete inputs that violate the rule and can be fed directly to `compiler/cegis.rkt` or an external proposer.
+
+## Two-plane architecture
+
+The runtime splits into two strictly separated planes so durable state never lives inside native C code and hot-path arithmetic never depends on OTP scheduling:
+
+```text
+  specs/*.json, *.rkt
+        │
+        ▼
+  compiler/ (Rosette + Z3 + Maude)
+   ├── K-IR  ──▶ kernel.c, ledger_ref.erl
+   ├── Q-IR  ──▶ queries.pg.sql, queries.sqlite.sql, queries.manifest.json
+   ├── T-IR  ──▶ rollout.maude, ledger_rollout.erl, rollout.h
+   └── CSS   ──▶ checkout.css
+        │
+        ▼
+  ┌────────────────────────────────────────────┐
+  │ Control plane (Erlang/OTP: runtime/)       │
+  │  ledger_sup ─▶ ledger_ctl ─▶ ledger_store  │
+  │               (active + shadow workers)    │
+  └──────────────────────┬─────────────────────┘
+                         │ pure frame I/O
+                         ▼
+  ┌────────────────────────────────────────────┐
+  │ Data plane (C99: worker/)                  │
+  │  worker_app.c + kernel.c                   │
+  │  backends: POSIX | DST | Solo5 (HVT/SPT)   │
+  └────────────────────────────────────────────┘
+```
+
+1. **Control plane (`runtime/`):** Plain Erlang/OTP (`ledger_sup`, `ledger_ctl`, `ledger_store`). Owns account state, command-ID idempotency receipts, shadow rollout coordination, crash recovery, and fenced durable commits (`disk_log` or PostgreSQL via `pg_port.c`).
+2. **Data plane (`worker/`):** Pure C99 state machine (`worker_app.c` + generated `kernel.c`). Reads one `InputFrame`, evaluates one verified transition, writes one `OutputFrame`, and exits cleanly on EOF or stop frame. It holds no disk handles, no sockets, and no mutable state across frames.
+
+## Flake checks and packages
+
+All nine checks run offline via `nix flake check --offline`:
+
+| Check | Script or command | What it qualifies |
+| --- | --- | --- |
+| `compiler` | `raco test compiler/*.rkt` | Kernel proofs, LCF isolation, Q-IR, Datalog, rollout, layout, CEGIS |
+| `rollout` | `checks/check-rollout.sh` | Maude 6-property finite model check + generated artifact parity |
+| `layout` | `checks/check-layout.sh` | Z3 checkout layout optimization + integer viewport sweep (`320..2560px`) |
+| `solo5-abi` | `checks/check-solo5.sh` | Freestanding Solo5 C99 worker against mocked `solo5_*` ABI |
+| `dst` | `checks/check-dst.sh` | 2,000 × 64 seeded schedules with fault injection and replay |
+| `ledger` | `checks/check-ledger.sh` | Native worker, 10,000-step oracle, 4 mutation tests, Erlang OTP & migration |
+| `query` | `checks/check-query.sh` | Q-IR SQLite differential oracle (bag equality) + CEGIS repair loops |
+| `postgres` | `checks/check-postgres.sh` | Offline ephemeral PostgreSQL + SQLite + `q-core` 3-way parity + epoch fencing |
+| `docs` | `checks/check-docs.sh` | Rebuilds static HTML guide and checks byte-for-byte parity + internal links |
+
+Buildable Nix packages:
+
+| Package | Command | Output |
+| --- | --- | --- |
+| `default` | `nix build --offline` | Stripped POSIX C99 worker (`result/bin/ledger-worker`) |
+| `queries` | `nix build --offline .#queries` | Verified PostgreSQL + SQLite SQL and JSON manifest |
+| `checkout` | `nix build --offline .#checkout` | Verified responsive checkout CSS |
+| `docs` | `nix build --offline .#docs` | Static multi-page HTML guide (`index.html` … `boundaries.html`) |
+| `ledger-solo5` | `nix build --offline .#ledger-solo5` | Linux-only freestanding `ledger.hvt` and `ledger.spt` images |
+
+## Repository layout
+
+| Directory | Contents |
+| --- | --- |
+| `specs/` | Declarative inputs: `ledger.json`, `ledger-v2.json`, `ledger-policy.rkt`, `q-schema.json`, `queries.json`, `rollout-spec.rkt`, `checkout.json` |
+| `compiler/` | Trusted Rosette kernels (`core.rkt`, `q-core.rkt`), sequent engine (`sequent.rkt`, `vc-scope.rkt`), compilers, and `cegis.rkt` |
+| `runtime/` | Plain Erlang/OTP control plane (`ledger_sup.erl`, `ledger_ctl.erl`, `ledger_store*.erl`, `ledger_wire.erl`, `pg_port.c`) |
+| `worker/` | C99 worker loop (`worker_app.c`) and platform backends (`platform_posix.c`, `platform_dst.c`, `platform_solo5.c`) |
+| `generated/` | Checked-in reference outputs verified against the compilers (`rollout.maude`, `ledger_rollout.erl`, `schema.sql`) |
+| `checks/` | Qualification scripts, differential oracles (`oracle.rkt`, `q-oracle.rkt`), fault injectors, and SQLite/PostgreSQL C runners |
+| `docs/` | Markdown guide sources (`docs/src/`), zero-dependency Racket builder (`docs/build.rkt`), stylesheet, and checked-in HTML |
+
+## Reading order
+
+Continue to [Ledger Kernels (K-IR)](kernel.html) for the expression kernel and sequent rules, [Queries & Datalog (Q-IR)](queries.html) for relational verification and SQL code generation, or jump straight to [Proof Boundaries & TCB](boundaries.html) for an exact table of every proof bound and assumption.

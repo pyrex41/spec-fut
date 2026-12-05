@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CEGIS, Layout &amp; Harnesses — Ledger projection</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <details class="mobile-nav">
+    <summary>Ledger projection <span>Contents</span></summary>
+    <ul class="nav-list">
+    <li class="nav-item"><a class="nav-link" href="index.html">Start &amp; Architecture</a></li>
+    <li class="nav-item"><a class="nav-link" href="kernel.html">Ledger Kernels (K-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="queries.html">Queries &amp; Datalog (Q-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="rollout.html">Rollout &amp; Fenced Stores</a></li>
+    <li class="nav-item"><a class="nav-link" href="workers.html">Workers, DST &amp; Solo5</a></li>
+    <li class="nav-item"><a class="nav-link active" href="cegis.html">CEGIS, Layout &amp; Harnesses</a>
+      <ul class="toc-list">
+        <li><a href="#structured-json-diagnostic-schema">Structured JSON diagnostic schema</a></li>
+        <li><a href="#running-compiler-cegis-rkt">Running <code>compiler/cegis.rkt</code></a></li>
+        <li><a href="#connecting-an-external-llm-or-solver-harness">Connecting an external LLM or solver harness</a></li>
+        <li><a href="#verified-responsive-layout-compiler-layout-rkt">Verified responsive layout (<code>compiler/layout.rkt</code>)</a></li>
+      </ul></li>
+    <li class="nav-item"><a class="nav-link" href="boundaries.html">Proof Boundaries &amp; TCB</a></li>
+    </ul>
+  </details>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Guide navigation">
+      <a class="brand" href="index.html">Ledger projection</a>
+      <p class="brand-sub">Technical guide</p>
+      <ul class="nav-list">
+    <li class="nav-item"><a class="nav-link" href="index.html">Start &amp; Architecture</a></li>
+    <li class="nav-item"><a class="nav-link" href="kernel.html">Ledger Kernels (K-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="queries.html">Queries &amp; Datalog (Q-IR)</a></li>
+    <li class="nav-item"><a class="nav-link" href="rollout.html">Rollout &amp; Fenced Stores</a></li>
+    <li class="nav-item"><a class="nav-link" href="workers.html">Workers, DST &amp; Solo5</a></li>
+    <li class="nav-item"><a class="nav-link active" href="cegis.html">CEGIS, Layout &amp; Harnesses</a>
+      <ul class="toc-list">
+        <li><a href="#structured-json-diagnostic-schema">Structured JSON diagnostic schema</a></li>
+        <li><a href="#running-compiler-cegis-rkt">Running <code>compiler/cegis.rkt</code></a></li>
+        <li><a href="#connecting-an-external-llm-or-solver-harness">Connecting an external LLM or solver harness</a></li>
+        <li><a href="#verified-responsive-layout-compiler-layout-rkt">Verified responsive layout (<code>compiler/layout.rkt</code>)</a></li>
+      </ul></li>
+    <li class="nav-item"><a class="nav-link" href="boundaries.html">Proof Boundaries &amp; TCB</a></li>
+      </ul>
+    </aside>
+    <main class="content">
+<h1>CEGIS, Layout &amp; Harnesses</h1>
+
+<p>Every verifier in <code>compiler/</code> emits machine-readable JSON diagnostics with concrete counterexample models when invoked with <code>--json</code>. <code>compiler/cegis.rkt</code> wraps those verifiers in a Counterexample-Guided Inductive Synthesis (CEGIS) loop that feeds <code>(spec, diagnostic)</code> to either a deterministic offline proposer (<code>--proposer mock</code>) or any external command (<code>--proposer-cmd</code>), including an LLM agent—while holding the formal contracts fixed.</p>
+
+<h2 id="structured-json-diagnostic-schema">Structured JSON diagnostic schema</h2>
+
+<p>On success, every compiler prints <code>{&quot;ok&quot;:true}</code> to stdout and exits <code>0</code>. On failure, it prints a single JSON object to stderr and exits non-zero:</p>
+
+<div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead><tbody><tr><td><code>ok</code></td><td><code>false</code></td><td>Verification failed</td></tr><tr><td><code>stage</code></td><td>string</td><td>Pipeline stage (see table below)</td></tr><tr><td><code>rule</code></td><td>string</td><td>Specific kernel check, sequent rule, or protocol rule that failed</td></tr><tr><td><code>transition</code></td><td>string or null</td><td>Transition or query name where the violation occurred</td></tr><tr><td><code>expr</code></td><td>string</td><td>S-expression or AST slice of the offending term</td></tr><tr><td><code>reason</code></td><td>string</td><td>Human-readable explanation</td></tr><tr><td><code>model</code></td><td>object</td><td>Concrete solver counterexample (inputs, tables, leaking columns, or state)</td></tr></tbody></table></div>
+
+<p>All eight diagnostic stages across the repository:</p>
+
+<div class="table-wrap"><table><thead><tr><th>Stage</th><th>Emitted by</th><th>Example <code>model</code> payload</th></tr></thead><tbody><tr><td><code>&quot;core&quot;</code></td><td><code>compiler/core.rkt</code></td><td><code>{&quot;balance0&quot;: 9223372036854775807, &quot;to&quot;: 0, &quot;amount&quot;: 1}</code></td></tr><tr><td><code>&quot;sequent&quot;</code></td><td><code>compiler/ledger-rules.rkt</code>, <code>specs/ledger-policy.rkt</code></td><td><code>{&quot;balance0&quot;: 100, &quot;frozen0&quot;: 1, &quot;from&quot;: 0, &quot;amount&quot;: 1}</code></td></tr><tr><td><code>&quot;protocol&quot;</code></td><td><code>compiler/protocol-rules.rkt</code></td><td><code>{&quot;expected&quot;: &quot;synced&quot;, &quot;actual&quot;: &quot;appended&quot;, &quot;op&quot;: [&quot;commit&quot;, &quot;tx&quot;]}</code></td></tr><tr><td><code>&quot;layout&quot;</code></td><td><code>compiler/layout.rkt</code></td><td><code>{&quot;minViewport&quot;: 299, &quot;required&quot;: 300}</code></td></tr><tr><td><code>&quot;query-sequent&quot;</code></td><td><code>compiler/q-rules.rkt</code></td><td><code>{&quot;tenant_id&quot;: 1, &quot;leaking_tables&quot;: [&quot;accounts&quot;]}</code> or <code>{&quot;scope&quot;: &quot;public&quot;, &quot;pii_columns&quot;: [&quot;contact&quot;]}</code></td></tr><tr><td><code>&quot;query-equiv&quot;</code></td><td><code>compiler/q-core.rkt</code></td><td><code>{&quot;params&quot;: {&quot;tenant_id&quot;: 1}, &quot;tables&quot;: {&quot;accounts&quot;: [{&quot;_mult&quot;: 2, ...}]}}</code></td></tr><tr><td><code>&quot;datalog&quot;</code></td><td><code>compiler/q-datalog.rkt</code></td><td>Negative-cycle predicate dependency details</td></tr><tr><td><code>&quot;rollout&quot;</code></td><td><code>compiler/rollout-compiler.rkt</code></td><td>Malformed transition or field reference</td></tr></tbody></table></div>
+
+<h2 id="running-compiler-cegis-rkt">Running <code>compiler/cegis.rkt</code></h2>
+
+<p>Run the built-in offline proposer (<code>--proposer mock</code>) against any target:</p>
+
+<pre><code class="language-sh"># 1. Ledger spec repair (core overflow or missing journal-sync)
+racket compiler/cegis.rkt --proposer mock --policy specs/ledger-policy.rkt \
+  broken-ledger.json /tmp/cegis-ledger
+
+# 2. Q-IR repair (tenant leak or broken Cosette opt rewrite)
+racket compiler/cegis.rkt --query --proposer mock --schema specs/q-schema.json \
+  broken-queries.json /tmp/cegis-queries
+
+# 3. Layout spec repair (infeasible viewport width)
+racket compiler/cegis.rkt --layout --proposer mock \
+  broken-checkout.json /tmp/cegis-layout</code></pre>
+
+<p>When verification succeeds, <code>cegis.rkt</code> writes the repaired spec to <code>&lt;output&gt;/verified.json</code> and prints:</p>
+
+<pre><code class="language-text">verified after 2 iteration(s)</code></pre>
+
+<p>Full CLI flag reference:</p>
+
+<div class="table-wrap"><table><thead><tr><th>Flag</th><th>Purpose</th></tr></thead><tbody><tr><td><code>--policy PATH</code></td><td>Policy rule module for ledger mode (e.g. <code>specs/ledger-policy.rkt</code>)</td></tr><tr><td><code>--schema PATH</code></td><td>Schema catalog JSON for <code>--query</code> mode (defaults to <code>specs/q-schema.json</code>)</td></tr><tr><td><code>--layout</code></td><td>Switch verifier target to <code>compiler/layout.rkt</code></td></tr><tr><td><code>--query</code></td><td>Switch verifier target to <code>compiler/q-compiler.rkt</code></td></tr><tr><td><code>--max-iters N</code></td><td>Maximum synthesis iterations before failing (default <code>4</code>)</td></tr><tr><td><code>--proposer mock</code></td><td>Use built-in deterministic offline proposer (zero network)</td></tr><tr><td><code>--proposer-cmd EXE</code></td><td>Pipe <code>{&quot;spec&quot;: ..., &quot;diagnostic&quot;: ...}</code> to an external executable on stdin and read replacement spec JSON from stdout</td></tr></tbody></table></div>
+
+<h2 id="connecting-an-external-llm-or-solver-harness">Connecting an external LLM or solver harness</h2>
+
+<p>Any executable that reads <code>{&quot;spec&quot;: ..., &quot;diagnostic&quot;: ...}</code> on <code>stdin</code> and writes one candidate JSON spec to <code>stdout</code> plugs straight into <code>--proposer-cmd</code>:</p>
+
+<pre><code class="language-sh">racket compiler/cegis.rkt --query --schema specs/q-schema.json \
+  --proposer-cmd ./my-proposer.sh --max-iters 6 \
+  broken-queries.json /tmp/cegis-out</code></pre>
+
+<p>Because <code>cegis.rkt</code> never lets the proposer edit <code>compiler/core.rkt</code>, <code>compiler/q-core.rkt</code>, <code>specs/ledger-policy.rkt</code>, or <code>specs/q-schema.json</code>, an untrusted LLM proposer can iterate freely on candidate specs or query optimizations without any way to weaken the proof obligations.</p>
+
+<p><code>raco test compiler/cegis.rkt</code> exercises five offline regression loops: missing <code>transfer</code> overflow guard, missing <code>journal-sync</code> before <code>commit</code>, infeasible <code>minViewport</code> in <code>checkout.json</code>, missing <code>tenant_id</code> filter caught by <code>Rule:Tenant-Isolation</code>, and both <code>distinct</code>-drop and predicate-drop bugs caught by <code>verify-q-equiv</code>.</p>
+
+<h2 id="verified-responsive-layout-compiler-layout-rkt">Verified responsive layout (<code>compiler/layout.rkt</code>)</h2>
+
+<p>The same Rosette + Z3 machinery compiles <code>specs/checkout.json</code> into responsive CSS (<code>checkout.css</code>) with guaranteed touch targets and non-overlapping geometry:</p>
+
+<pre><code class="language-json">{
+  &quot;minViewport&quot;: 320,
+  &quot;maxViewport&quot;: 2560,
+  &quot;padding&quot;: 16,
+  &quot;minGap&quot;: 12,
+  &quot;maxGap&quot;: 24,
+  &quot;minHeight&quot;: 44,
+  &quot;buttons&quot;: [128, 128]
+}</code></pre>
+
+<p>Compile and verify:</p>
+
+<pre><code class="language-sh">racket compiler/layout.rkt specs/checkout.json /tmp/checkout.css
+sh checks/check-layout.sh</code></pre>
+
+<p><code>compiler/layout.rkt</code> uses Z3 optimization to pick the largest integer gap in <code>[minGap, maxGap]</code> that satisfies non-overlap and padding bounds across <code>[minViewport, maxViewport]</code> while enforcing <code>min-height &gt;= 44px</code>. <code>checks/check-layout.rkt</code> then independently sweeps every integer viewport width from <code>320px</code> to <code>2560px</code> against the emitted CSS file to confirm geometry without trusting the optimizer's emitter.</p>
+<nav class="pager" aria-label="Page navigation"><span><a href="workers.html">&larr; Workers, DST &amp; Solo5</a></span><span><a href="boundaries.html">Proof Boundaries &amp; TCB &rarr;</a></span></nav>
+      <p class="colophon">Ledger projection — Rosette, Maude, C99, Erlang/OTP, PostgreSQL &amp; SQLite.</p>
+    </main>
+  </div>
+</body>
+</html>
