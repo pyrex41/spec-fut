@@ -18,9 +18,9 @@ function escapeHtml(s) {
 }
 
 function renderPage() {
-  const schema = readJson('q-schema.json');
-  const queries = readJson('queries.json');
-  const ledger = readJson('ledger.json');
+  const schema = readJson('specs/q-schema.json');
+  const queries = readJson('specs/queries.json');
+  const ledger = readJson('specs/ledger.json');
 
   const tablesHtml = schema.tables
     .map(
@@ -105,18 +105,18 @@ function renderPage() {
   <main>
     <h2>Offline Qualification Commands</h2>
     <div class="cmds">
-      <div class="cmd">./check-query.sh</div>
-      <div class="cmd">./check-postgres.sh</div>
+      <div class="cmd">sh checks/check-query.sh</div>
+      <div class="cmd">sh checks/check-postgres.sh</div>
       <div class="cmd">./check.sh</div>
       <div class="cmd">nix flake check --offline</div>
       <div class="cmd">nix build --offline .#queries</div>
-      <div class="cmd">racket cegis.rkt --query --proposer mock ...</div>
+      <div class="cmd">racket compiler/cegis.rkt --query --proposer mock ...</div>
     </div>
 
-    <h2>Q-IR Schema Catalog (q-schema.json)</h2>
+    <h2>Q-IR Schema Catalog (specs/q-schema.json)</h2>
     <div class="grid">${tablesHtml}</div>
 
-    <h2>Verified Relational &amp; Datalog RBAC Queries (queries.json)</h2>
+    <h2>Verified Relational &amp; Datalog RBAC Queries (specs/queries.json)</h2>
     <div class="stack">${queriesHtml}</div>
   </main>
 </body>

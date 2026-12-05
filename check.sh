@@ -1,10 +1,13 @@
 #!/bin/sh
 set -eu
-raco test core.rkt sequent.rkt compiler.rkt protocol-rules.rkt layout.rkt rollout-compiler.rkt cegis.rkt q-core.rkt q-rules.rkt q-datalog.rkt q-compiler.rkt
-./check-rollout.sh
-sh check-dst.sh
-sh check-layout.sh
-sh check-solo5.sh
-sh check-ledger.sh
-sh check-query.sh
-sh check-postgres.sh
+raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt \
+  compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt \
+  compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt \
+  compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt
+sh checks/check-rollout.sh
+sh checks/check-dst.sh
+sh checks/check-layout.sh
+sh checks/check-solo5.sh
+sh checks/check-ledger.sh
+sh checks/check-query.sh
+sh checks/check-postgres.sh
