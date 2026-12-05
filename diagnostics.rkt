@@ -1,6 +1,6 @@
 #lang racket
 (require json)
-(provide current-stage current-rule current-transition current-expr raise-diagnostic
+(provide (struct-out exn:diagnostic) current-stage current-rule current-transition current-expr raise-diagnostic
          with-diagnostics run-cli)
 (struct exn:diagnostic exn:fail (payload) #:transparent)
 (define current-stage (make-parameter "core"))

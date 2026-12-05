@@ -10,5 +10,5 @@
        (evidence (+ (- threshold remaining) 1))) commit_promote_and_close_old)
     (shadow_mismatch shadow true ((phase idle) (remaining 0)) close_shadow)
     (shadow_exit shadow true ((phase idle) (remaining 0)) close_shadow)
-    (active_crash_restart any true ((active persisted) (phase idle) (remaining 0)) stop_active)
+    (active_crash_restart any true ((active persisted) (phase idle) (remaining 0) (threshold evidence)) stop_active)
     (event idle true () commit_event)))

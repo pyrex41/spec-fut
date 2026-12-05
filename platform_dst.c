@@ -213,8 +213,9 @@ static void simulate(uint64_t seed, int broken) {
             c->fault = "torn_tail";
             c->disk[c->disk_bytes++] = 0xab;
             unsigned char before[sizeof c->disk];
-            memcpy(before, c->disk, c->disk_bytes);
-            require(c, recover(c, &state, &policy) == -1 && !memcmp(before, c->disk, c->disk_bytes),
+            size_t damaged_bytes = c->disk_bytes;
+            memcpy(before, c->disk, damaged_bytes);
+            require(c, recover(c, &state, &policy) == -1 && c->disk_bytes == damaged_bytes && !memcmp(before, c->disk, damaged_bytes),
                     "torn_tail_refusal");
             c->disk_bytes--; /* fork the next step from the undamaged test image */
         }
