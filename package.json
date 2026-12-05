@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "node preview/server.mjs",
     "start": "node preview/server.mjs",
-    "build": "node --check preview/server.mjs && node -e \"import('node:fs').then(fs=>{for(const f of ['specs/q-schema.json','specs/queries.json','specs/ledger.json'])JSON.parse(fs.readFileSync(f,'utf8'));for(const f of ['docs/README.md','docs/kernel.md','docs/queries.md','docs/rollout.md','docs/workers.md','docs/cegis.md','docs/boundaries.md','docs/style.css'])fs.accessSync(f);console.log('build ok');})\"",
+    "build": "node --check preview/server.mjs && node -e \"import('node:fs').then(fs=>{for(const f of ['specs/q-schema.json','specs/queries.json','specs/ledger.json'])JSON.parse(fs.readFileSync(f,'utf8'));for(const f of ['docs/README.md','docs/kernel.md','docs/queries.md','docs/rollout.md','docs/workers.md','docs/cegis.md','docs/lynx.md','docs/boundaries.md','docs/style.css'])fs.accessSync(f);console.log('build ok');})\"",
     "lint": "node --check preview/server.mjs"
   }
 }

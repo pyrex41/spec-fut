@@ -107,4 +107,4 @@ The POSIX worker (`worker/platform_posix.c`) and Erlang controller (`runtime/led
 | Request (controller → worker) | `b0 .. b(N-1) f0 .. f(N-1) event from to amount` (`2*N + 4` signed 64-bit ints) |
 | Response (worker → controller) | `b0 .. b(N-1) f0 .. f(N-1) tag` (`2*N + 1` signed 64-bit ints; `tag = -1` on reject) |
 
-Because `N` is parameterized cleanly from `1` to `64`, single-account and multi-account ledgers share one ABI, one wire codec, one worker loop, and one set of verification proofs.
+Because `N` is parameterized cleanly from `1` to `64`, single-account and multi-account ledgers share one ABI, one wire codec, one worker loop, and one set of verification proofs. For optional Lean 4 translation validation directly on the compiled BEAM bytecode of `ledger_ref.erl` and `ledger_ref_v2.erl`, see [Lean 4 BEAM Proofs (Lynx)](lynx.md).

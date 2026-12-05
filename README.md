@@ -110,6 +110,7 @@ racket compiler/cegis.rkt --query --proposer mock specs/queries.json /tmp/repair
 * [Rollout, migration & stores (`T-IR`)](docs/rollout.md) — Shared Maude/Erlang/C rollout table, `equiv` vs `migrate`, `disk_log` & PostgreSQL fencing
 * [Workers, DST & Solo5](docs/workers.md) — `platform.h`, seeded crash simulation, `--replay-seed`, freestanding Solo5 ABI
 * [CEGIS, layout & harnesses](docs/cegis.md) — `--json` diagnostic schema, `--proposer-cmd`, outer LLM repair loops, CSS layout verification
+* [Lean 4 BEAM proofs (`lynx/`)](docs/lynx.md) — Unbounded `K > 0` rollout proofs, compiled `ledger_ref`/`v2` validation, concurrent OTP interleavings
 * [Proof boundaries & TCB](docs/boundaries.md) — Exact proof bounds (`M`, `D`, `NOT NULL`, `INT64`), what is proved vs. tested vs. trusted
 
 ## Tier 1.5: Lean 4 BEAM verification (`lynx/`)

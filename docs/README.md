@@ -26,6 +26,13 @@ On Linux with `solo5` available in nixpkgs, you can also cross-build the freesta
 nix build --offline .#ledger-solo5   # emits result/share/ledger.{hvt,spt}
 ```
 
+For optional Tier 1.5 Lean 4 BEAM verification (requires Lean `>= 4.36.0` via `elan`):
+
+```sh
+nix develop .#lynx
+sh checks/check-lynx.sh
+```
+
 ## First steps
 
 Compile the default 4-account ledger specification (`specs/ledger.json`) with its policy module (`specs/ledger-policy.rkt`):
@@ -132,6 +139,7 @@ Buildable Nix packages:
 * [Rollout & Fenced Stores](rollout.md) — Shared Maude/Erlang/C rollout table, `equiv` vs `migrate`, `disk_log` & PostgreSQL fencing
 * [Workers, DST & Solo5](workers.md) — 7-function `platform.h` ABI, seeded crash simulation, freestanding Solo5 unikernel
 * [CEGIS, Layout & Harnesses](cegis.md) — `--json` diagnostic schema, `--proposer-cmd` repair loops, verified checkout CSS
+* [Lean 4 BEAM Proofs (Lynx)](lynx.md) — Unbounded `K > 0` rollout proofs, compiled `ledger_ref`/`v2` translation validation, concurrent OTP interleavings
 * [Proof Boundaries & TCB](boundaries.md) — Exact proof bounds (`M`, `D`, `NOT NULL`, `INT64`), caveats, and trusted computing base
 
 To build the static HTML version for deployment (e.g. GitHub Pages), run `nix build --offline .#docs` or `racket docs/build.rkt docs/_site`—relative `.md` links are rewritten automatically to `.html`.

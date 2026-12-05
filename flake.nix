@@ -33,7 +33,7 @@
         ./docs/build.rkt ./docs/style.css
         ./docs/README.md ./docs/kernel.md ./docs/queries.md
         ./docs/rollout.md ./docs/workers.md ./docs/cegis.md
-        ./docs/boundaries.md
+        ./docs/lynx.md ./docs/boundaries.md
       ];
       env = p: { PLTCOLLECTS = "${rosette}:"; nativeBuildInputs = [ p.racket p.z3 ]; };
       sqliteDeps = p: [ p.sqlite ]

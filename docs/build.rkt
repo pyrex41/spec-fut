@@ -19,6 +19,7 @@
     ("rollout.md"    "rollout.html"    "Rollout & Fenced Stores")
     ("workers.md"    "workers.html"    "Workers, DST & Solo5")
     ("cegis.md"      "cegis.html"      "CEGIS, Layout & Harnesses")
+    ("lynx.md"       "lynx.html"       "Lean 4 BEAM Proofs (Lynx)")
     ("boundaries.md" "boundaries.html" "Proof Boundaries & TCB")))
 
 (define (escape-html s)
@@ -268,7 +269,7 @@
     <main class=\"content\">
 ~a
 ~a
-      <p class=\"colophon\">Ledger projection — Rosette, Maude, C99, Erlang/OTP, PostgreSQL &amp; SQLite.</p>
+      <p class=\"colophon\">Ledger projection — Rosette, Maude, Lean 4 (Lynx), C99, Erlang/OTP, PostgreSQL &amp; SQLite.</p>
     </main>
   </div>
 </body>
