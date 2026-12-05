@@ -1,16 +1,23 @@
 mod ROLLOUT is
-  protecting NAT .
-  sorts Port Phase Ctl .
-  ops old candidate : -> Port [ctor] .
-  ops idle shadow : -> Phase [ctor] .
-  op ctl : Port Phase Nat Nat -> Ctl [ctor] .
-  --- Fields are active port, phase, matches in this attempt, promotion evidence.
-  var N : Nat .
-  rl [start] : ctl(old, idle, 0, 0) => ctl(old, shadow, 0, 0) .
-  rl [match] : ctl(old, shadow, 0, 0) => ctl(old, shadow, 1, 0) .
-  rl [promote] : ctl(old, shadow, 1, 0) => ctl(candidate, idle, 0, 2) .
-  rl [abort] : ctl(old, shadow, N, 0) => ctl(old, idle, 0, 0) .
+ protecting NAT .
+ sorts Port Phase Ctl .
+ ops old candidate : -> Port [ctor] .
+ ops idle shadow : -> Phase [ctor] .
+ op ctl : Port Phase Nat Port Nat Nat Bool -> Ctl [ctor] .
+ vars ACTIVE PERSISTED : Port .
+ var PHASE : Phase .
+ vars REMAINING EVIDENCE THRESHOLD : Nat .
+ var ABORTED : Bool .
+ crl [upgrade] : ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, shadow, 2, PERSISTED, EVIDENCE, 2, ABORTED) if (2 > 0) .
+ crl [shadow_match] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, shadow, sd(REMAINING, 1), PERSISTED, EVIDENCE, THRESHOLD, ABORTED) if (REMAINING > 1) .
+ crl [shadow_promote] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(candidate, idle, 0, candidate, (sd(THRESHOLD, REMAINING) + 1), THRESHOLD, ABORTED) if (REMAINING == 1) .
+ rl [shadow_mismatch] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, idle, 0, PERSISTED, EVIDENCE, THRESHOLD, (ABORTED or (ACTIVE == old))) .
+ rl [shadow_exit] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, idle, 0, PERSISTED, EVIDENCE, THRESHOLD, (ABORTED or (ACTIVE == old))) .
+ rl [active_crash_restart] : ctl(ACTIVE, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(PERSISTED, idle, 0, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) .
+ rl [event] : ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) .
 endm
-search [1] ctl(old, idle, 0, 0) =>* ctl(candidate, idle, 0, N:Nat) such that N:Nat < 2 = true .
-search [1] ctl(old, idle, 0, 0) =>* ctl(candidate, idle, 0, 2) .
+search [1] ctl(old, idle, 0, old, 0, 0, false) =>* ctl(candidate, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) such that EVIDENCE < 2 = true .
+search [1] ctl(old, idle, 0, old, 0, 0, false) =>* ctl(candidate, idle, 0, candidate, 2, 2, false) .
+search [1] ctl(candidate, idle, 0, candidate, 2, 2, false) =>* ctl(old, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) .
+search [1] ctl(old, idle, 0, old, 0, 0, false) =>* ctl(candidate, idle, 0, candidate, 2, 2, true) .
 quit

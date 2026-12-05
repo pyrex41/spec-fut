@@ -20,6 +20,8 @@ recover(Name,Cursor,State) ->
         Other -> error({invalid_journal_chunk,Other})
     end.
 
+apply_record({promotion_v1,Path,{matched_v1,K,Record}},{B,F,Receipts,_}) when is_integer(K), K > 0 ->
+    apply_record(Record,{B,F,Receipts,{Path,K}});
 apply_record({promotion_v1,Path,Record},{B,F,Receipts,_}) ->
     apply_record(Record,{B,F,Receipts,Path});
 apply_record({v1,Id,Event,Amount,{B,F,_}=Result},{_,_,Receipts,Selected}) ->
@@ -30,7 +32,11 @@ remember(Id,E,A,R,Receipts) when is_binary(Id) -> Receipts#{Id => {E,A,R}}.
 
 commit(Name,Id,{E,A},Result,Receipts,Promotion) ->
     Event = {v1,Id,E,A,Result},
-    Record = case Promotion of none -> Event; Path -> {promotion_v1,Path,Event} end,
+    Record = case Promotion of
+        none -> Event;
+        {Path,K} when is_integer(K), K > 0 -> {promotion_v1,Path,{matched_v1,K,Event}};
+        Path when is_list(Path); is_binary(Path) -> {promotion_v1,Path,Event}
+    end,
     ok = disk_log:log(Name,Record),
     ok = disk_log:sync(Name),
     remember(Id,E,A,Result,Receipts).

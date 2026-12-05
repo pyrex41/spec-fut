@@ -3,17 +3,23 @@
 
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 10000)))
-(require "vc-scope.rkt" "core.rkt" "sequent.rkt" "ledger-rules.rkt")
+(require "diagnostics.rkt" "protocol-rules.rkt" "vc-scope.rkt" "core.rkt" "sequent.rkt" "ledger-rules.rkt")
 (define derive-default (make-judgment ledger-rules))
 (define derive derive-default)
 
 (define (checked-transition row id [derive derive-default])
-  (match-define (list name guard b f output) row)
+  (match-define (list* name guard b f output options) row)
+  (parameterize ([current-transition name] [diagnostic-vars vars])
+    (check-protocol (match options ['() default-effects] [(list effects) effects]))
+    (check-fields name guard b f id derive)))
+
+(define (check-fields name guard b f id derive)
   (define (checked source sort path)
-    (define expr (term-value (fresh-vc (expect (derive path source 128) sort))))
+    (define expr (term-value (with-diagnostics "sequent" "elaborate" (~s source) (fresh-vc (expect (derive path source 128) sort)))))
     (unless (concrete? expr) (error 'core "expected a concrete expression tree"))
     (define value (term-value (expect (fresh-vc (eval-core expr vars path #:check? #t)) sort)))
     (values expr value))
+  (with-diagnostics "core" "transition" (~s (list guard b f))
   (define-values (g enabled?) (checked guard 'bool domain))
   (define context (&& domain enabled?))
   (define (field expr limit)
@@ -22,7 +28,7 @@
     tree)
   (define nb (field b hi))
   (define nf (field f 1))
-  (list id g nb nf))
+  (list id g nb nf)))
 
 (define (reachable? clause)
   (define guard (second clause))
@@ -39,7 +45,7 @@
 
 (provide checked-transition make-judgment ledger-rules)
 
-(module+ main
+(define (compile-cli)
   (define-values (input out extra)
     (match (vector->list (current-command-line-arguments))
       [(list input out) (values input out (list))]
@@ -59,6 +65,8 @@
         (map first rendered) '("  return (Result){balance, frozen, -1};" "}"))
   (emit "ledger_ref.lfe" '("(defmodule ledger_ref (export (step 4)))" "(defun step")
         (map second rendered) '("  ((balance frozen _ _) (tuple balance frozen -1)))")))
+
+(module+ main (run-cli "core" compile-cli))
 
 (module+ test
   (require rackunit)

@@ -1,5 +1,5 @@
 #lang rosette
-(require "vc-scope.rkt" json racket/file rosette/solver/smt/z3)
+(require "diagnostics.rkt" "vc-scope.rkt" json racket/file rosette/solver/smt/z3)
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 10000)))
 (define (stylesheet spec) (fresh-vc (checked-stylesheet spec)))
@@ -19,15 +19,23 @@
                                       (<= (+ fixed gap) (field 'minViewport))))))
   (unless (sat? solution) (error 'layout "no verified gap: ~a" solution))
   (define g (evaluate gap solution))
-  (unless (unsat? (verify (assert (=> (<= (field 'minViewport) viewport (field 'maxViewport))
-                                      (<= (+ fixed g) viewport)))))
-    (error 'layout "viewport obligation failed"))
+  (define checked
+    (verify (assert (=> (<= (field 'minViewport) viewport (field 'maxViewport))
+                        (<= (+ fixed g) viewport)))))
+  (unless (unsat? checked)
+    (raise-diagnostic "viewport obligation failed"
+                      (if (sat? checked)
+                          (hasheq 'viewport (evaluate viewport (complete-solution checked (list viewport)))
+                                  'gap g)
+                          (hasheq))))
   (format ".checkout { box-sizing:border-box; width:100%; display:flex; padding-inline:~apx; gap:~apx; }\n.checkout button { box-sizing:border-box; flex:none; min-height:44px; }\n.checkout button:first-child { width:~apx; }\n.checkout button:last-child { width:~apx; }\n"
           (field 'padding) g (first buttons) (second buttons)))
-(module+ main
+(define (layout-cli)
   (define args (current-command-line-arguments))
-  (display-to-file (stylesheet (call-with-input-file (vector-ref args 0) read-json))
+  (define spec (call-with-input-file (vector-ref args 0) read-json))
+  (display-to-file (with-diagnostics "layout" "viewport-fit" spec (stylesheet spec))
                    (vector-ref args 1) #:exists 'replace))
+(module+ main (run-cli "layout" layout-cli))
 (module+ test
   (require rackunit)
   (define cfg (call-with-input-file "checkout.json" read-json))

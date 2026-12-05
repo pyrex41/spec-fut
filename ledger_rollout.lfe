@@ -1,0 +1,11 @@
+(defmodule ledger_rollout (export (new 1) (step 2)))
+(defun new (((tuple persisted evidence)) (tuple persisted 'idle 0 persisted evidence evidence)) ((persisted) (tuple persisted 'idle 0 persisted 0 0)))
+(defun step
+  (((tuple active 'idle _ persisted evidence _) (tuple 'upgrade k)) (when (andalso (is_integer k) (> k 0))) (tuple 'start_shadow (tuple active 'shadow k persisted evidence k)))
+  (((tuple active 'shadow remaining persisted evidence threshold) 'shadow_match) (when (> remaining 1)) (tuple 'commit_event (tuple active 'shadow (- remaining 1) persisted evidence threshold)))
+  (((tuple _ 'shadow remaining _ _ threshold) 'shadow_promote) (when (=:= remaining 1)) (tuple 'commit_promote_and_close_old (tuple 'candidate 'idle 0 'candidate (+ (- threshold remaining) 1) threshold)))
+  (((tuple active 'shadow _ persisted evidence threshold) 'shadow_mismatch) (when 'true) (tuple 'close_shadow (tuple active 'idle 0 persisted evidence threshold)))
+  (((tuple active 'shadow _ persisted evidence threshold) 'shadow_exit) (when 'true) (tuple 'close_shadow (tuple active 'idle 0 persisted evidence threshold)))
+  (((tuple _ _ _ persisted evidence threshold) 'active_crash_restart) (when 'true) (tuple 'stop_active (tuple persisted 'idle 0 persisted evidence threshold)))
+  (((tuple active 'idle remaining persisted evidence threshold) 'event) (when 'true) (tuple 'commit_event (tuple active 'idle remaining persisted evidence threshold)))
+  ((s _) (tuple 'invalid s)))

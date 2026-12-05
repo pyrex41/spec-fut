@@ -1,0 +1,255 @@
+#include "platform.h"
+#include "rollout.h"
+#include <errno.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { STEPS = 64 };
+typedef struct {
+    int64_t b, f, tag;
+} Reply;
+typedef struct {
+    int id;
+    int64_t e, a;
+    Reply reply;
+    int selected, evidence;
+} Record;
+typedef struct {
+    Record records[STEPS];
+    size_t count;
+} Log;
+struct PlatCtx {
+    uint64_t seed, rng, clock;
+    unsigned step;
+    const char *fault;
+    unsigned char disk[STEPS * sizeof(Record) + 1], pending[sizeof(Record)];
+    size_t disk_bytes, pending_bytes;
+    Log index;
+    int disable_sync, ready;
+    int64_t frame[4];
+    Reply result;
+};
+static void require(PlatCtx *c, int ok, const char *property) {
+    if (!ok) {
+        printf("{\"seed\":%" PRIu64
+               ",\"step\":%u,\"fault_injected\":\"%s\",\"invariant_violated\":\"%s\"}\n",
+               c->seed, c->step, c->fault, property);
+        exit(1);
+    }
+}
+uint64_t plat_rand_u64(PlatCtx *c) {
+    uint64_t z = (c->rng += UINT64_C(0x9e3779b97f4a7c15));
+    z = (z ^ (z >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)) * UINT64_C(0x94d049bb133111eb);
+    return z ^ (z >> 31);
+}
+uint64_t plat_clock_monotonic_ns(PlatCtx *c) { return c->clock; }
+void plat_yield(PlatCtx *c) { c->clock += 1 + plat_rand_u64(c) % 100; }
+int plat_recv_frame(PlatCtx *c, int64_t *b, int64_t *f, int64_t *e, int64_t *a) {
+    if (!c->ready)
+        return 0;
+    c->ready = 0;
+    *b = c->frame[0];
+    *f = c->frame[1];
+    *e = c->frame[2];
+    *a = c->frame[3];
+    return 1;
+}
+int plat_send_frame(PlatCtx *c, int64_t b, int64_t f, int64_t tag) {
+    c->result = (Reply){b, f, tag};
+    return 0;
+}
+int plat_wal_append(PlatCtx *c, const void *buf, size_t n) {
+    if (c->pending_bytes || n != sizeof(Record) || c->disk_bytes + n > sizeof c->disk)
+        return -1;
+    memcpy(c->pending, buf, n);
+    c->pending_bytes = n;
+    return 0;
+}
+int plat_wal_sync(PlatCtx *c) {
+    if (!c->pending_bytes)
+        return -1;
+    if (!c->disable_sync) {
+        memcpy(c->disk + c->disk_bytes, c->pending, c->pending_bytes);
+        c->disk_bytes += c->pending_bytes;
+    }
+    c->pending_bytes = 0;
+    return 0;
+}
+static int same(Reply a, Reply b) { return a.b == b.b && a.f == b.f && a.tag == b.tag; }
+static int lookup(const Log *l, int id, int64_t e, int64_t a, Reply *out) {
+    for (size_t i = 0; i < l->count; i++) {
+        Record r = l->records[i];
+        if (r.id == id) {
+            if (r.e != e || r.a != a)
+                return -1;
+            *out = r.reply;
+            return 1;
+        }
+    }
+    return 0;
+}
+static int recover(PlatCtx *c, Reply *state, Rollout *policy) {
+    c->pending_bytes = 0;
+    if (c->disk_bytes % sizeof(Record))
+        return -1;
+    c->index.count = c->disk_bytes / sizeof(Record);
+    memcpy(c->index.records, c->disk, c->disk_bytes);
+    Record last = {0};
+    if (c->index.count)
+        last = c->index.records[c->index.count - 1];
+    *state = last.reply;
+    policy->persisted = last.selected;
+    policy->evidence = policy->threshold = last.evidence;
+    return rollout_step(policy, active_crash_restart, 0) == stop_active ? 0 : -1;
+}
+static Reply compute(PlatCtx *c, Reply state, int64_t e, int64_t a) {
+    uint64_t start = plat_clock_monotonic_ns(c);
+    c->frame[0] = state.b;
+    c->frame[1] = state.f;
+    c->frame[2] = e;
+    c->frame[3] = a;
+    c->ready = 1;
+    require(c, worker_app(c) == 0 && plat_clock_monotonic_ns(c) > start, "worker_frame");
+    return c->result;
+}
+static void simulate(uint64_t seed, int broken) {
+    PlatCtx ctx = {.seed = seed, .rng = seed, .disable_sync = broken};
+    PlatCtx *c = &ctx;
+    Rollout policy = {0};
+    Reply state = {0};
+    Log acknowledged = {0};
+    int matches = 0, threshold = 1, selected = OLD;
+    for (c->step = 0; c->step < STEPS; c->step++) {
+        unsigned fault = (unsigned)(plat_rand_u64(c) % 12);
+        c->fault = "none";
+        if (policy.phase == IDLE && fault % 2 == 0) {
+            threshold = 1 + (int)(plat_rand_u64(c) % 6);
+            matches = 0;
+            require(c, rollout_step(&policy, upgrade, threshold) == start_shadow, "upgrade");
+        }
+        int64_t e = plat_rand_u64(c) % 3, a = (int64_t)(plat_rand_u64(c) % 1000) - 10;
+        Reply result = compute(c, state, e, a);
+        Rollout next = policy;
+        if (policy.phase == SHADOW) {
+            Reply candidate_result = compute(c, state, e, a);
+            enum signal sig = shadow_match;
+            if (fault == 1) {
+                c->fault = "shadow_exit";
+                sig = shadow_exit;
+            }
+            uint64_t deadline = plat_clock_monotonic_ns(c) + 1000;
+            if (fault == 2) {
+                c->fault = "timeout";
+                c->clock = deadline + 1;
+            }
+            if (plat_clock_monotonic_ns(c) > deadline)
+                sig = shadow_mismatch;
+            if (fault == 3) {
+                c->fault = "divergence";
+                candidate_result.tag = -7;
+            }
+            if (!same(result, candidate_result))
+                sig = shadow_mismatch;
+            enum command cmd = rollout_step(&next, sig, 0);
+            if (sig == shadow_match) {
+                matches++;
+                if (cmd == invalid)
+                    cmd = rollout_step(&next, shadow_promote, 0);
+                require(c,
+                        cmd == (matches == threshold ? commit_promote_and_close_old : commit_event),
+                        "promotion_threshold");
+                if (matches == threshold)
+                    require(c, next.persisted == CANDIDATE && next.evidence == threshold,
+                            "promotion_evidence");
+            } else
+                require(c, cmd == close_shadow, "shadow_abort");
+        }
+        Record r = {(int)c->step, e, a, result, next.persisted, next.evidence};
+        require(c, plat_wal_append(c, &r, sizeof r) == 0, "append");
+        if (fault == 4 && !broken) {
+            c->fault = "power_loss_before_sync";
+            require(c, recover(c, &state, &policy) == 0, "reopen");
+        } else {
+            require(c, plat_wal_sync(c) == 0, "sync");
+            c->index.records[c->index.count++] = r;
+            acknowledged.records[acknowledged.count++] = r;
+            state = result;
+            policy = next;
+            selected = next.active;
+            if (fault % 4 == 0 || broken) {
+                c->fault = broken ? "disabled_sync" : "crash_after_ack";
+                require(c, recover(c, &state, &policy) == 0, "restart");
+            }
+        }
+        require(c, c->index.count == acknowledged.count, "acknowledged_record_count");
+        require(c, policy.active == selected && policy.persisted == selected, "persisted_worker");
+        Reply expected = {0};
+        for (size_t i = 0; i < acknowledged.count; i++) {
+            Record actual = c->index.records[i], wanted = acknowledged.records[i];
+            require(c,
+                    actual.id == wanted.id && actual.e == wanted.e && actual.a == wanted.a &&
+                        actual.selected == wanted.selected && actual.evidence == wanted.evidence &&
+                        same(actual.reply, wanted.reply),
+                    "acknowledged_history");
+        }
+        if (acknowledged.count)
+            expected = acknowledged.records[acknowledged.count - 1].reply;
+        require(c, same(state, expected) && state.b >= 0 && (state.f == 0 || state.f == 1),
+                "recovered_state");
+        if (acknowledged.count) {
+            Record old = acknowledged.records[plat_rand_u64(c) % acknowledged.count];
+            Reply receipt;
+            require(c,
+                    lookup(&c->index, old.id, old.e, old.a, &receipt) == 1 &&
+                        same(receipt, old.reply),
+                    "retry_receipt");
+            require(c, lookup(&c->index, old.id, old.e, old.a + 1, &receipt) == -1,
+                    "command_id_conflict");
+        }
+        if (fault == 5) {
+            c->fault = "torn_tail";
+            c->disk[c->disk_bytes++] = 0xab;
+            unsigned char before[sizeof c->disk];
+            memcpy(before, c->disk, c->disk_bytes);
+            require(c, recover(c, &state, &policy) == -1 && !memcmp(before, c->disk, c->disk_bytes),
+                    "torn_tail_refusal");
+            c->disk_bytes--; /* fork the next step from the undamaged test image */
+        }
+    }
+}
+static uint64_t number(const char *s) {
+    char *end;
+    errno = 0;
+    unsigned long long n = strtoull(s, &end, 10);
+    if (errno || *end || *s < '0' || *s > '9')
+        exit(2);
+    return (uint64_t)n;
+}
+int main(int argc, char **argv) {
+    uint64_t seed = 1, runs = 2000;
+    int broken = 0, replay = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--selftest-fault"))
+            broken = 1;
+        else if (!strcmp(argv[i], "--runs") && i + 1 < argc)
+            runs = number(argv[++i]);
+        else if (!strcmp(argv[i], "--seed") && i + 1 < argc)
+            seed = number(argv[++i]);
+        else if (!strcmp(argv[i], "--replay-seed") && i + 1 < argc) {
+            seed = number(argv[++i]);
+            replay = 1;
+        } else
+            return 2;
+    }
+    if (replay)
+        runs = 1;
+    if (!runs)
+        return 2;
+    for (uint64_t i = 0; i < runs; i++)
+        simulate(seed + i, broken);
+    printf("PASS %" PRIu64 " deterministic schedules\n", runs);
+    return 0;
+}

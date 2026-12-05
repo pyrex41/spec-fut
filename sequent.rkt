@@ -1,15 +1,22 @@
 #lang rosette
-(require "vc-scope.rkt" racket/match (for-syntax syntax/parse))
+(require "diagnostics.rkt" "vc-scope.rkt" racket/match (for-syntax syntax/parse))
 (provide (all-defined-out))
 
 (struct term (sort value) #:transparent)
 (define hi (sub1 (expt 2 63)))
 (define lo (- (expt 2 63)))
 
+(define diagnostic-vars (make-parameter (hash)))
 (define (discharge gamma proposition source)
   (define result (fresh-vc (verify (assert (=> gamma proposition)))))
   (unless (unsat? result)
-    (error 'range "cannot derive safety for ~s: ~a" source result)))
+    (parameterize ([current-expr (~s source)] [current-rule "signed-range"])
+      (define model (if (sat? result)
+                        (for/hasheq ([(key var) (in-hash (diagnostic-vars))])
+                          (values (string->symbol key)
+                                  (evaluate var (complete-solution result (list var)))))
+                        (hash)))
+      (raise-diagnostic (format "cannot derive safety for ~s" source) model))))
 
 (define (expect t sort)
   (unless (eq? (term-sort t) sort)
