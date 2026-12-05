@@ -1,23 +1,31 @@
 mod ROLLOUT is
  protecting NAT .
- sorts Port Phase Ctl .
+ sorts Port Phase Mode Version Ctl .
  ops old candidate : -> Port [ctor] .
  ops idle shadow : -> Phase [ctor] .
- op ctl : Port Phase Nat Port Nat Nat Bool -> Ctl [ctor] .
+ ops equiv migrate : -> Mode [ctor] .
+ ops v1 v2 : -> Version [ctor] .
+ op ctl : Port Phase Nat Port Nat Nat Mode Version Bool -> Ctl [ctor] .
  vars ACTIVE PERSISTED : Port .
  var PHASE : Phase .
  vars REMAINING EVIDENCE THRESHOLD : Nat .
+ var MODE : Mode .
+ var VERSION : Version .
  var ABORTED : Bool .
- crl [upgrade] : ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, shadow, 2, PERSISTED, EVIDENCE, 2, ABORTED) if (2 > 0) .
- crl [shadow_match] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, shadow, sd(REMAINING, 1), PERSISTED, EVIDENCE, THRESHOLD, ABORTED) if (REMAINING > 1) .
- crl [shadow_promote] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(candidate, idle, 0, candidate, (sd(THRESHOLD, REMAINING) + 1), THRESHOLD, ABORTED) if (REMAINING == 1) .
- rl [shadow_mismatch] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, idle, 0, PERSISTED, EVIDENCE, THRESHOLD, (ABORTED or (ACTIVE == old))) .
- rl [shadow_exit] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, idle, 0, PERSISTED, EVIDENCE, THRESHOLD, (ABORTED or (ACTIVE == old))) .
- rl [active_crash_restart] : ctl(ACTIVE, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(PERSISTED, idle, 0, PERSISTED, EVIDENCE, EVIDENCE, ABORTED) .
- rl [event] : ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) => ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) .
+ crl [upgrade] : ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) => ctl(ACTIVE, shadow, 2, PERSISTED, EVIDENCE, 2, equiv, VERSION, ABORTED) if (2 > 0) .
+ crl [upgrade_migrate] : ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) => ctl(ACTIVE, shadow, 2, PERSISTED, EVIDENCE, 2, migrate, VERSION, ABORTED) if ((2 > 0) and (VERSION == v1)) .
+ crl [shadow_match] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) => ctl(ACTIVE, shadow, sd(REMAINING, 1), PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) if (REMAINING > 1) .
+ crl [shadow_promote] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) => ctl(candidate, idle, 0, candidate, (sd(THRESHOLD, REMAINING) + 1), THRESHOLD, MODE, VERSION, ABORTED) if ((REMAINING == 1) and (MODE == equiv)) .
+ crl [migrate_promote] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) => ctl(candidate, idle, 0, candidate, (sd(THRESHOLD, REMAINING) + 1), THRESHOLD, MODE, v2, ABORTED) if ((REMAINING == 1) and (MODE == migrate)) .
+ rl [shadow_mismatch] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) => ctl(ACTIVE, idle, 0, PERSISTED, EVIDENCE, THRESHOLD, equiv, VERSION, (ABORTED or ((ACTIVE == old) and (MODE == migrate)))) .
+ rl [shadow_exit] : ctl(ACTIVE, shadow, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) => ctl(ACTIVE, idle, 0, PERSISTED, EVIDENCE, THRESHOLD, equiv, VERSION, (ABORTED or ((ACTIVE == old) and (MODE == migrate)))) .
+ rl [active_crash_restart] : ctl(ACTIVE, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) => ctl(PERSISTED, idle, 0, PERSISTED, EVIDENCE, EVIDENCE, equiv, VERSION, ABORTED) .
+ rl [event] : ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) => ctl(ACTIVE, idle, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) .
 endm
-search [1] ctl(old, idle, 0, old, 0, 0, false) =>* ctl(candidate, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) such that EVIDENCE < 2 = true .
-search [1] ctl(old, idle, 0, old, 0, 0, false) =>* ctl(candidate, idle, 0, candidate, 2, 2, false) .
-search [1] ctl(candidate, idle, 0, candidate, 2, 2, false) =>* ctl(old, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, ABORTED) .
-search [1] ctl(old, idle, 0, old, 0, 0, false) =>* ctl(candidate, idle, 0, candidate, 2, 2, true) .
+search [1] ctl(old, idle, 0, old, 0, 0, equiv, v1, false) =>* ctl(candidate, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) such that EVIDENCE < 2 = true .
+search [1] ctl(old, idle, 0, old, 0, 0, equiv, v1, false) =>* ctl(candidate, idle, 0, candidate, 2, 2, equiv, v1, false) .
+search [1] ctl(old, idle, 0, old, 0, 0, equiv, v1, false) =>* ctl(candidate, idle, 0, candidate, 2, 2, migrate, v2, false) .
+search [1] ctl(candidate, idle, 0, candidate, 2, 2, migrate, v2, false) =>* ctl(old, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, VERSION, ABORTED) .
+search [1] ctl(candidate, idle, 0, candidate, 2, 2, migrate, v2, false) =>* ctl(ACTIVE, PHASE, REMAINING, PERSISTED, EVIDENCE, THRESHOLD, MODE, v1, ABORTED) .
+search [1] ctl(old, idle, 0, old, 0, 0, equiv, v1, false) =>* ctl(candidate, idle, 0, candidate, 2, 2, migrate, v2, true) .
 quit

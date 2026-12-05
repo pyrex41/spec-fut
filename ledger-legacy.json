@@ -1,0 +1,5 @@
+[
+  ["deposit", ["and", ["positive-amount", "amount"], ["<=", "amount", ["-", 9223372036854775807, "balance"]]], ["+", "balance", "amount"], "frozen", "deposited", [["begin", "tx"], ["journal-append", "tx"], ["journal-sync", "tx"], ["commit", "tx"]]],
+  ["withdraw", ["and", ["=", "frozen", 0], ["positive-amount", "amount"], ["<=", "amount", "balance"]], ["-", "balance", "amount"], "frozen", "withdrawn", [["begin", "tx"], ["journal-append", "tx"], ["journal-sync", "tx"], ["commit", "tx"]]],
+  ["freeze", true, "balance", 1, "frozen", [["begin", "tx"], ["journal-append", "tx"], ["journal-sync", "tx"], ["commit", "tx"]]]
+]

@@ -1,11 +1,14 @@
 #!/bin/sh
 set -eu
 . ./check-native.sh
+racket store-schema.rkt > "$out/schema.sql"
+cmp schema.sql "$out/schema.sql"
 cc -std=c99 -Wall -Wextra -Werror -O0 -I"$out" worker_app.c platform_posix.c -o "$out/worker0"
 cc -std=c99 -Wall -Wextra -Werror -O2 -I"$out" worker_app.c platform_posix.c -o "$out/worker2"
 sanitized platform_posix.c -o "$out/worker-san"
 cc -std=c99 -Wall -Wextra -Werror shadow-fault.c -o "$out/fault"
-erlc -Werror -o "$out" ledger_journal.erl
+erlc -Werror -o "$out" ledger_wire.erl ledger_journal.erl ledger_store.erl
+erlc -Werror -pa "$out" -o "$out" ledger_store_journal.erl ledger_store_sim.erl ledger_store_pg.erl
 lfec -o "$out" "$out/ledger_rollout.lfe" "$out/ledger_ref.lfe" ledger_ctl.lfe ledger_sup.lfe
 racket oracle.rkt > "$out/oracle.terms"
 # Convert the concrete oracle terms {B,E,A,{Next,Frozen,Tag}} to worker frames.
@@ -60,7 +63,7 @@ Await=fun Retry(0)->error(no_child); Retry(N)->
  _ -> timer:sleep(10),Retry(N-1) end end,
 Recovered=Await(500), R=gen_server:call(Recovered,{event,Id,0,7}),
 command_id_conflict=gen_server:call(Recovered,{event,Id,0,1}),
-{candidate,idle,0,candidate,100,100}=element(3,element(1,sys:get_state(Recovered))),
+{candidate,idle,0,candidate,100,100,equiv,v1}=element(3,element(1,sys:get_state(Recovered))),
 {Restored,none,0,NextBal,1}=Runtime(Recovered),
 Worker2=filename:join(D,"worker2"), {name,Worker2}=erlang:port_info(Restored,name),
 io:format("PASS 10000 transitions, live promotion, overflow and frozen withdrawal~n"),halt().'
@@ -78,3 +81,5 @@ erl -noshell -pa "$out" -eval '
 try ledger_journal:open(os:getenv("JOURNAL")) of _ -> halt(1)
 catch error:{journal_open,{error,{need_repair,_}}} -> halt(0) end.'
 cmp "$out/before" "$JOURNAL"
+
+sh check-multi.sh

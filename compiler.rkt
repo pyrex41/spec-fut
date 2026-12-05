@@ -3,7 +3,7 @@
 
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 10000)))
-(require "diagnostics.rkt" "protocol-rules.rkt" "vc-scope.rkt" "core.rkt" "sequent.rkt" "ledger-rules.rkt")
+(require "diagnostics.rkt" "protocol-rules.rkt" "vc-scope.rkt" "core.rkt" "sequent.rkt" "ledger-rules.rkt" "multi-compiler.rkt")
 (define derive-default (make-judgment ledger-rules))
 (define derive derive-default)
 
@@ -16,7 +16,7 @@
 (define (check-fields name guard b f id derive)
   (define (checked source sort path)
     (define expr (term-value (with-diagnostics "sequent" "elaborate" (~s source) (fresh-vc (expect (derive path source 128) sort)))))
-    (unless (concrete? expr) (error 'core "expected a concrete expression tree"))
+    (unless (concrete-tree? expr) (error 'core "expected a concrete expression tree"))
     (define value (term-value (expect (fresh-vc (eval-core expr vars path #:check? #t)) sort)))
     (values expr value))
   (with-diagnostics "core" "transition" (~s (list guard b f))
@@ -50,8 +50,11 @@
     (match (vector->list (current-command-line-arguments))
       [(list input out) (values input out (list))]
       [(list input out rules) (values input out (dynamic-require (path->complete-path rules) (quote rules)))]))
+  (define spec (call-with-input-file input read-json))
+  (if (hash? spec) (compile-multi spec out extra)
+  (let ()
   (define judge (make-judgment (append extra ledger-rules)))
-  (define clauses (filter reachable? (for/list ([row (call-with-input-file input read-json)]
+  (define clauses (filter reachable? (for/list ([row spec]
                                              [id (in-naturals)])
                                    (checked-transition row id judge))))
   (define rendered (map emit-clause clauses))
@@ -64,7 +67,7 @@
                      "Result step(int64_t balance, int64_t frozen, int64_t event, int64_t amount) {")
         (map first rendered) '("  return (Result){balance, frozen, -1};" "}"))
   (emit "ledger_ref.lfe" '("(defmodule ledger_ref (export (step 4)))" "(defun step")
-        (map second rendered) '("  ((balance frozen _ _) (tuple balance frozen -1)))")))
+        (map second rendered) '("  ((balance frozen _ _) (tuple balance frozen -1)))")))))
 
 (module+ main (run-cli "core" compile-cli))
 

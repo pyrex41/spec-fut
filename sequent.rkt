@@ -7,10 +7,10 @@
 (define lo (- (expt 2 63)))
 
 (define diagnostic-vars (make-parameter (hash)))
-(define (discharge gamma proposition source)
+(define (discharge gamma proposition source [rule "signed-range"])
   (define result (fresh-vc (verify (assert (=> gamma proposition)))))
   (unless (unsat? result)
-    (parameterize ([current-expr (~s source)] [current-rule "signed-range"])
+    (parameterize ([current-expr (~s source)] [current-rule rule])
       (define model (if (sat? result)
                         (for/hasheq ([(key var) (in-hash (diagnostic-vars))])
                           (values (string->symbol key)
@@ -35,7 +35,7 @@
          (match source
            [pattern
             (let* ([binding (expect (recur context input) sort)] ...)
-              (discharge gamma obligation (list 'name source)) ...
+              (discharge gamma obligation (list 'name source) (~a 'name)) ...
               conclusion)]
            [_ #f]))]))
 
@@ -46,3 +46,14 @@
     (or (for/or ([rule rules]) (rule gamma recur source))
         (error 'derive "no rule for ~s" source)))
   derive)
+
+(module+ test
+  (require rackunit)
+  (define-rule (custom-obligation G recur) (list "custom-obligation") ()
+    (verify #f)
+    => (term 'bool #t))
+  (check-exn
+   (lambda (e)
+     (and (exn:diagnostic? e)
+          (equal? (hash-ref (exn:diagnostic-payload e) 'rule) "custom-obligation")))
+   (lambda () (custom-obligation #t void '("custom-obligation")))))

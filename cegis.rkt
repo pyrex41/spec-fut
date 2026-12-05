@@ -71,7 +71,7 @@
            (search (call-with-input-file input read-json) output policy limit propose target))))
 (module+ test
   (require rackunit)
-  (define data (call-with-input-file "ledger.json" read-json))
+  (define data (call-with-input-file "ledger-legacy.json" read-json))
   (define dir (make-temporary-file "cegis~a" 'directory))
   (dynamic-wind void (lambda ()
     (for ([row (list (list-set (first data) 1 '("positive-amount" "amount"))

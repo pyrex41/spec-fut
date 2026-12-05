@@ -4,7 +4,7 @@
 ;; must agree with these concrete evaluations of the application expression tree.
 (define judge (make-judgment (append rules ledger-rules)))
 (define clauses
-  (for/hash ([row (call-with-input-file "ledger.json" read-json)] [id (in-naturals)])
+  (for/hash ([row (call-with-input-file "ledger-legacy.json" read-json)] [id (in-naturals)])
     (values id (checked-transition row id judge))))
 (define (step b f event amount)
   (define env (hash "balance" b "frozen" f "amount" amount))
