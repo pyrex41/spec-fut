@@ -123,7 +123,7 @@ cc -std=c99 -Wall -Wextra -Werror $pg_cflags runtime/pg_port.c $pg_ldflags -o "$
 
 erlc -Werror -o "$out" runtime/ledger_wire.erl runtime/ledger_journal.erl runtime/ledger_store.erl \
   "$out/ledger_ref.erl" "$out/v2/ledger_ref_v2.erl" "$out/ledger_rollout.erl" \
-  runtime/ledger_ctl.erl runtime/ledger_sup.erl
+  runtime/ledger_transport_port.erl runtime/ledger_ctl.erl runtime/ledger_sup.erl
 erlc -Werror -pa "$out" -o "$out" runtime/ledger_store_journal.erl runtime/ledger_store_sim.erl \
   runtime/ledger_store_pg.erl runtime/ledger_pg_port.erl checks/ledger_pg_check.erl
 

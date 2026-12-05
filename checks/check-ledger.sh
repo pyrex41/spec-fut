@@ -17,7 +17,7 @@ cc -std=c99 -Wall -Wextra -Werror checks/shadow-fault.c -o "$out/fault"
 
 erlc -Werror -o "$out" runtime/ledger_wire.erl runtime/ledger_journal.erl runtime/ledger_store.erl \
   "$out/ledger_rollout.erl" "$out/ledger_ref.erl" "$out/v2/ledger_ref_v2.erl" \
-  runtime/ledger_ctl.erl runtime/ledger_sup.erl
+  runtime/ledger_transport_port.erl runtime/ledger_ctl.erl runtime/ledger_sup.erl
 erlc -Werror -pa "$out" -o "$out" runtime/ledger_store_journal.erl runtime/ledger_store_sim.erl \
   runtime/ledger_store_pg.erl checks/ledger_store_check.erl checks/ledger_migration_check.erl
 

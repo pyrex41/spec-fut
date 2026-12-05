@@ -91,8 +91,17 @@ Three store implementations share this exact contract and pass the same recovery
 
 When running `ledger_store_pg`, two controllers could briefly believe they are both primary during a network partition or slow restart. `ledger_store_pg` prevents split-brain corruption at the database level:
 
-1. On `open/1`, the new controller atomically increments the monotonic `epoch` column in `ledger_meta` (`UPDATE ledger_meta SET epoch = epoch + 1 RETURNING epoch`).
-2. On every `commit/6`, `runtime/pg_port.c` opens a PostgreSQL transaction, locks the metadata row with `SELECT epoch FROM ledger_meta WHERE id = 1 FOR UPDATE`, and verifies `current_epoch == my_epoch`.
-3. If a newer controller has taken over, the stale controller's `commit` rolls back immediately and returns `{error, fenced}` without writing a single ledger row or receipt.
+1. On `open/1`, the new controller atomically increments the monotonic `epoch` column in `leases` (`UPDATE leases SET epoch = $2 WHERE ledger_id = $1`).
+2. On every `commit/6`, `runtime/pg_port.c` opens a PostgreSQL transaction, locks the lease row with `SELECT epoch FROM leases WHERE ledger_id = $1 FOR UPDATE`, and verifies `current_epoch == my_epoch`.
+3. If a newer controller has taken over, the stale controller's `commit` rolls back immediately and returns `{error, stale_epoch}` without writing a single ledger row or receipt.
 
-`checks/check-postgres.sh` verifies this end-to-end against an offline ephemeral PostgreSQL instance (`checks/ledger_pg_check.erl`): controller A opens epoch 1, commits, controller B opens epoch 2, controller A attempts a stale commit and receives `{error, fenced}`, and controller B continues committing cleanly with idempotent command-ID receipts intact.
+`checks/check-postgres.sh` verifies this end-to-end against an offline ephemeral PostgreSQL instance (`checks/ledger_pg_check.erl`): controller A opens epoch 1, commits, controller B opens epoch 2, controller A attempts a stale commit and receives `{error, stale_epoch}`, and controller B continues committing cleanly with idempotent command-ID receipts intact.
+
+## Unbounded Lean 4 BEAM proofs (`lynx/`)
+
+While `generated/rollout.maude` exhaustively checks `K = 1, 2, 5` offline, the optional self-contained Mix project in `lynx/` uses `josevalim/lynx` to verify compiled BEAM bytecode directly in Lean 4:
+
+* **Unbounded `K > 0` rollout proofs (`lynx/test/ledger_rollout_proof_test.exs`):** proves totality, no early promotion, exact promotion evidence, monotonic `v2` & persisted worker, and abort safety directly on compiled `ledger_rollout.beam` for all `K > 0`.
+* **Worker transport seam (`runtime/ledger_transport_port.erl` + `lynx/lib/ledger_transport_proc.erl`):** `ledger_ctl:init/1` defaults to OS ports (`ledger_transport_port`) and accepts a pure OTP process transport (`ledger_transport_proc`) so `lynx/test/ledger_ctl_concurrent_proof_test.exs` can exhaustively verify split-brain epoch fencing, idempotent retries, shadow crash/mismatch isolation, and live 2-match promotion reachability (`reaches:`) across every BEAM interleaving.
+
+Run `nix develop .#lynx` (with Lean `>= 4.36.0` via `elan`) followed by `sh checks/check-lynx.sh`.

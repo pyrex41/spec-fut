@@ -95,10 +95,11 @@ racket compiler/cegis.rkt --query --proposer mock specs/queries.json /tmp/repair
 | :--- | :--- |
 | `specs/` | Declarative inputs (`ledger.json`, `ledger-v2.json`, `ledger-policy.rkt`, `rollout-spec.rkt`, `q-schema.json`, `queries.json`, `checkout.json`) |
 | `compiler/` | Compile-time formal brain—small trusted kernels (`core.rkt`, `q-core.rkt`), sequent engine (`sequent.rkt`, `vc-scope.rkt`), Datalog, `cogen`, and `cegis.rkt` |
-| `runtime/` | Living Erlang/OTP control plane (`ledger_sup`, `ledger_ctl`, `ledger_wire`, `ledger_store*`, `pg_port.c`) |
+| `runtime/` | Living Erlang/OTP control plane (`ledger_sup`, `ledger_ctl`, `ledger_transport_port`, `ledger_wire`, `ledger_store*`, `pg_port.c`) |
 | `worker/` | Replaceable C99 compute plane (`platform.h`, `worker_app.c`, POSIX, DST, and Solo5 backends) |
 | `generated/` | Checked-in reference snapshots verified for drift (`rollout.maude`, `ledger_rollout.erl`, `schema.sql`) |
 | `checks/` | Offline qualification scripts, differential oracles, and fault fixtures |
+| `lynx/` | Self-contained Mix + Lean 4 (`josevalim/lynx`) BEAM proof project and pure process transport |
 | `docs/` | Markdown guide (`docs/*.md`) + optional static HTML deploy builder (`docs/build.rkt`, `docs/style.css`) |
 
 ## Guide contents
@@ -110,3 +111,15 @@ racket compiler/cegis.rkt --query --proposer mock specs/queries.json /tmp/repair
 * [Workers, DST & Solo5](docs/workers.md) — `platform.h`, seeded crash simulation, `--replay-seed`, freestanding Solo5 ABI
 * [CEGIS, layout & harnesses](docs/cegis.md) — `--json` diagnostic schema, `--proposer-cmd`, outer LLM repair loops, CSS layout verification
 * [Proof boundaries & TCB](docs/boundaries.md) — Exact proof bounds (`M`, `D`, `NOT NULL`, `INT64`), what is proved vs. tested vs. trusted
+
+## Tier 1.5: Lean 4 BEAM verification (`lynx/`)
+
+An optional, self-contained Mix project in [`lynx/`](lynx/README.md) uses [`josevalim/lynx`](https://github.com/josevalim/lynx) to prove properties directly on compiled BEAM bytecode inside Lean 4's kernel (zero `sorry`, zero `native_decide`, exported via `LYNX_EXPORT=1`) without touching the 9 offline Nix checks:
+
+```sh
+nix develop .#lynx        # Erlang, Elixir, Racket, Z3 (install Lean >= 4.36.0 via elan)
+sh checks/check-lynx.sh   # stages BEAM targets, runs LYNX_EXPORT=1 mix test, checks 2 rollout mutations fail
+```
+
+* **Proved unconditionally in Lean 4:** unbounded `K > 0` rollout invariants on compiled `ledger_rollout.beam` (totality, no early promotion, exact evidence, monotonic `v2` & persisted worker, abort safety), translation validation of compiled `ledger_ref.beam` and `ledger_ref_v2.beam` (totality, invariants, transfer conservation, deposit/withdraw deltas, `v2` transfer cap `> 100`), pure `ledger_wire:migrate_v1_to_v2/2` and `valid_event/2`, and exhaustive OTP process interleavings of `ledger_ctl` + `ledger_store_sim` + `ledger_transport_proc` (split-brain epoch fencing, idempotent retry/conflict, shadow crash/mismatch isolation, and live promotion `reaches:`).
+* **Outside Lynx (covered by existing offline checks):** OS ports (`ledger_transport_port`), C99 workers, `disk_log`, `libpq`/PostgreSQL, Solo5 unikernels, and string/binary codec BIFs (`binary_to_integer` / `io_lib:format` in `ledger_wire:encode/decode`).

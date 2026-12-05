@@ -118,10 +118,11 @@ Buildable Nix packages:
 | --- | --- |
 | `specs/` | Declarative inputs: `ledger.json`, `ledger-v2.json`, `ledger-policy.rkt`, `q-schema.json`, `queries.json`, `rollout-spec.rkt`, `checkout.json` |
 | `compiler/` | Trusted Rosette kernels (`core.rkt`, `q-core.rkt`), sequent engine (`sequent.rkt`, `vc-scope.rkt`), compilers, and `cegis.rkt` |
-| `runtime/` | Plain Erlang/OTP control plane (`ledger_sup.erl`, `ledger_ctl.erl`, `ledger_store*.erl`, `ledger_wire.erl`, `pg_port.c`) |
+| `runtime/` | Plain Erlang/OTP control plane (`ledger_sup.erl`, `ledger_ctl.erl`, `ledger_transport_port.erl`, `ledger_store*.erl`, `ledger_wire.erl`, `pg_port.c`) |
 | `worker/` | C99 worker loop (`worker_app.c`) and platform backends (`platform_posix.c`, `platform_dst.c`, `platform_solo5.c`) |
 | `generated/` | Checked-in reference outputs verified against the compilers (`rollout.maude`, `ledger_rollout.erl`, `schema.sql`) |
-| `checks/` | Qualification scripts, differential oracles (`oracle.rkt`, `q-oracle.rkt`), fault injectors, and SQLite/PostgreSQL C runners |
+| `checks/` | Qualification scripts, differential oracles (`oracle.rkt`, `q-oracle.rkt`), fault injectors, `check-lynx.sh`, and SQLite/PostgreSQL C runners |
+| `lynx/` | Self-contained Mix + Lean 4 (`josevalim/lynx`) BEAM proof project (`ledger_rollout`, `ledger_ref`/`v2`, concurrent `ledger_ctl`) |
 | `docs/` | Markdown guide (`docs/*.md`) plus optional static HTML deploy builder (`docs/build.rkt`, `docs/style.css`) |
 
 ## Guide pages

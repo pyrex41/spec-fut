@@ -26,8 +26,8 @@
       solo5 = native ++ [ ./worker/platform_solo5.c ./worker/solo5_abi.h ./worker/vendor/solo5/solo5.h ];
       runtime = [
         ./runtime/ledger_ctl.erl ./runtime/ledger_sup.erl ./runtime/ledger_wire.erl
-        ./runtime/ledger_journal.erl ./runtime/ledger_store.erl ./runtime/ledger_store_journal.erl
-        ./runtime/ledger_store_sim.erl ./runtime/ledger_store_pg.erl
+        ./runtime/ledger_transport_port.erl ./runtime/ledger_journal.erl ./runtime/ledger_store.erl
+        ./runtime/ledger_store_journal.erl ./runtime/ledger_store_sim.erl ./runtime/ledger_store_pg.erl
       ];
       docsSrc = [
         ./docs/build.rkt ./docs/style.css
@@ -124,6 +124,16 @@
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         docs = check "docs-check" (docsSrc ++ [ ./checks/check-docs.sh ])
           [] [] "sh checks/check-docs.sh";
+      });
+      devShells = each (system: let p = nixpkgs.legacyPackages.${system}; in {
+        lynx = p.mkShell {
+          PLTCOLLECTS = "${rosette}:";
+          packages = [ p.beam27Packages.erlang p.beam27Packages.elixir p.racket p.z3 p.git ];
+          shellHook = ''
+            echo "Lynx Tier 1.5 devShell ready (Erlang, Elixir, Racket, Z3)."
+            echo "Ensure Lean >= 4.36.0 is installed via elan, then run: sh checks/check-lynx.sh"
+          '';
+        };
       });
     };
 }
