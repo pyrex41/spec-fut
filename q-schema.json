@@ -1,0 +1,48 @@
+{
+  "tables": [
+    {
+      "name": "accounts",
+      "columns": [
+        { "name": "id", "type": "int", "not_null": true, "primary_key": true },
+        { "name": "tenant_id", "type": "int", "not_null": true, "tags": ["tenant-key"] },
+        { "name": "balance", "type": "int", "not_null": true, "check": { "min": 0 } },
+        { "name": "frozen", "type": "int", "not_null": true, "check": { "min": 0, "max": 1 } },
+        { "name": "owner_email", "type": "text", "not_null": true, "tags": ["pii"] }
+      ]
+    },
+    {
+      "name": "transfers",
+      "columns": [
+        { "name": "id", "type": "int", "not_null": true, "primary_key": true },
+        { "name": "tenant_id", "type": "int", "not_null": true, "tags": ["tenant-key"] },
+        { "name": "from_acct", "type": "int", "not_null": true },
+        { "name": "to_acct", "type": "int", "not_null": true },
+        { "name": "amount", "type": "int", "not_null": true, "check": { "gt": 0 } }
+      ]
+    },
+    {
+      "name": "org_edges",
+      "columns": [
+        { "name": "tenant_id", "type": "int", "not_null": true, "tags": ["tenant-key"] },
+        { "name": "parent_org", "type": "int", "not_null": true },
+        { "name": "child_org", "type": "int", "not_null": true }
+      ]
+    },
+    {
+      "name": "org_members",
+      "columns": [
+        { "name": "tenant_id", "type": "int", "not_null": true, "tags": ["tenant-key"] },
+        { "name": "user_id", "type": "int", "not_null": true },
+        { "name": "org_id", "type": "int", "not_null": true }
+      ]
+    },
+    {
+      "name": "org_accounts",
+      "columns": [
+        { "name": "tenant_id", "type": "int", "not_null": true, "tags": ["tenant-key"] },
+        { "name": "org_id", "type": "int", "not_null": true },
+        { "name": "acct_id", "type": "int", "not_null": true }
+      ]
+    }
+  ]
+}

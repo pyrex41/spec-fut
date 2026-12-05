@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+
+# 1. Run Q-IR kernel, sequent rules, stratified Datalog, SQL compiler, and CEGIS suites.
+raco test q-core.rkt q-rules.rkt q-datalog.rkt q-compiler.rkt cegis.rkt
+
+# 2. Compile verified PostgreSQL and SQLite artifacts.
+racket q-compiler.rkt q-schema.json queries.json "$out"
+
+# 3. Apply generated SQLite DDL and assert CHECK + NOT NULL constraints fail closed.
+db="$out/ledger.sqlite"
+sqlite3 "$db" < "$out/schema_sqlite.sql"
+
+if sqlite3 "$db" "INSERT INTO accounts VALUES (99, 10, -1, 0, 'neg@test');" >/dev/null 2>&1; then
+  echo "SQLite CHECK failed: negative balance accepted" >&2; exit 1
+fi
+if sqlite3 "$db" "INSERT INTO accounts VALUES (99, 10, 0, 2, 'badfrozen@test');" >/dev/null 2>&1; then
+  echo "SQLite CHECK failed: invalid frozen flag accepted" >&2; exit 1
+fi
+if sqlite3 "$db" "INSERT INTO transfers VALUES (999, 10, 1, 2, 0);" >/dev/null 2>&1; then
+  echo "SQLite CHECK failed: non-positive transfer amount accepted" >&2; exit 1
+fi
+if sqlite3 "$db" "INSERT INTO accounts VALUES (99, 10, 0, 0, NULL);" >/dev/null 2>&1; then
+  echo "SQLite NOT NULL failed: NULL owner_email accepted" >&2; exit 1
+fi
+
+# 4. Seed multi-tenant + cyclic/diamond org-hierarchy fixture data and generate oracle expectations.
+racket q-oracle.rkt --seed-sql q-schema.json | sqlite3 "$db"
+racket q-oracle.rkt --plan > "$out/plan.tsv"
+racket q-oracle.rkt --expected q-schema.json queries.json > "$out/oracle.out"
+
+# 5. Execute every generated SQLite query with true positional ?1, ?2 binding and assert 100% exact bag equality.
+sq_cflags=""
+sq_ldflags="-lsqlite3"
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sqlite3 2>/dev/null; then
+  sq_cflags=$(pkg-config --cflags sqlite3)
+  sq_ldflags=$(pkg-config --libs sqlite3)
+fi
+# shellcheck disable=SC2086
+cc -std=c99 -Wall -Wextra -Werror $sq_cflags q_sqlite_runner.c $sq_ldflags -o "$out/q-sqlite"
+"$out/q-sqlite" "$db" "$out/queries_sqlite.sql" "$out/plan.tsv" > "$out/sqlite.out"
+
+cmp "$out/oracle.out" "$out/sqlite.out"
+echo "PASS Q-IR Rosette verification, CEGIS loops, SQLite CHECK constraints, and exact bag differential check"

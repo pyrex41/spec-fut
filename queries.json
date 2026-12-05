@@ -1,0 +1,187 @@
+{
+  "queries": [
+    {
+      "name": "list_unfrozen_accounts",
+      "scope": "tenant",
+      "params": [["tenant_id", "int"]],
+      "spec": [
+        "project",
+        ["id", "balance"],
+        [
+          "filter",
+          [
+            "and",
+            ["=", "tenant_id", ["param", "tenant_id", "int"]],
+            ["=", "frozen", 0]
+          ],
+          ["scan", "accounts"]
+        ]
+      ],
+      "opt": [
+        "project",
+        ["id", "balance"],
+        [
+          "filter",
+          ["=", "frozen", 0],
+          [
+            "filter",
+            ["=", "tenant_id", ["param", "tenant_id", "int"]],
+            ["scan", "accounts"]
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "tenant_balance_summary",
+      "scope": "tenant",
+      "params": [["tenant_id", "int"]],
+      "spec": [
+        "group-sum",
+        ["tenant_id"],
+        "balance",
+        "total_balance",
+        [
+          "filter",
+          ["=", "tenant_id", ["param", "tenant_id", "int"]],
+          ["scan", "accounts"]
+        ]
+      ]
+    },
+    {
+      "name": "outgoing_transfers_for_active",
+      "scope": "tenant",
+      "params": [["tenant_id", "int"], ["min_amount", "int"]],
+      "spec": [
+        "distinct",
+        [
+          "project",
+          [["as", "id", "account_id"], "to_acct", "amount"],
+          [
+            "filter",
+            [
+              "and",
+              [
+                "and",
+                ["=", "tenant_id", ["param", "tenant_id", "int"]],
+                ["=", "r_tenant_id", ["param", "tenant_id", "int"]]
+              ],
+              [
+                "and",
+                ["=", "frozen", 0],
+                [">=", "amount", ["param", "min_amount", "int"]]
+              ]
+            ],
+            [
+              "join",
+              ["scan", "accounts"],
+              ["scan", "transfers"],
+              [
+                "and",
+                ["=", ["col", "l", "tenant_id"], ["col", "r", "tenant_id"]],
+                ["=", ["col", "l", "id"], ["col", "r", "from_acct"]]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "opt": [
+        "distinct",
+        [
+          "project",
+          [["as", "id", "account_id"], "to_acct", "amount"],
+          [
+            "join",
+            [
+              "filter",
+              [
+                "and",
+                ["=", "tenant_id", ["param", "tenant_id", "int"]],
+                ["=", "frozen", 0]
+              ],
+              ["scan", "accounts"]
+            ],
+            [
+              "filter",
+              [
+                "and",
+                ["=", "tenant_id", ["param", "tenant_id", "int"]],
+                [">=", "amount", ["param", "min_amount", "int"]]
+              ],
+              ["scan", "transfers"]
+            ],
+            [
+              "and",
+              ["=", ["col", "l", "tenant_id"], ["col", "r", "tenant_id"]],
+              ["=", ["col", "l", "id"], ["col", "r", "from_acct"]]
+            ]
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "account_activity_ids",
+      "scope": "tenant",
+      "params": [["tenant_id", "int"]],
+      "spec": [
+        "union-all",
+        [
+          "project",
+          [["as", "from_acct", "acct_id"]],
+          [
+            "filter",
+            ["=", "tenant_id", ["param", "tenant_id", "int"]],
+            ["scan", "transfers"]
+          ]
+        ],
+        [
+          "project",
+          [["as", "to_acct", "acct_id"]],
+          [
+            "filter",
+            ["=", "tenant_id", ["param", "tenant_id", "int"]],
+            ["scan", "transfers"]
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "can_view_account",
+      "scope": "tenant",
+      "kind": "datalog",
+      "params": [["tenant_id", "int"], ["user_id", "int"]],
+      "rules": [
+        ["rule", ["reachable-org", "t", "u", "o"], ["org-members", "t", "u", "o"]],
+        [
+          "rule",
+          ["reachable-org", "t", "u", "child"],
+          ["reachable-org", "t", "u", "parent"],
+          ["org-edges", "t", "parent", "child"]
+        ],
+        [
+          "rule",
+          ["can-view-account", "t", "u", "a"],
+          ["reachable-org", "t", "u", "o"],
+          ["org-accounts", "t", "o", "a"]
+        ]
+      ],
+      "goal": [
+        "can-view-account",
+        ["param", "tenant_id", "int"],
+        ["param", "user_id", "int"],
+        "a"
+      ]
+    },
+    {
+      "name": "public_balance_totals",
+      "scope": "analytics",
+      "params": [],
+      "spec": [
+        "group-sum",
+        ["tenant_id"],
+        "balance",
+        "total_balance",
+        ["scan", "accounts"]
+      ]
+    }
+  ]
+}

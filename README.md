@@ -1,6 +1,6 @@
 # Ledger projection
 
-The compiler elaborates a guarded ledger specification to checked core expression trees. Rosette checks each tree independently of the user-extensible sequent rules, and deterministic emitters generate C99 and LFE. OTP owns worker processes, receipts, and durable commits. The native worker has no mutable application state or journal authority of its own.
+The compiler elaborates a guarded ledger specification to checked core expression trees and a verified relational/Datalog query layer (`Q-IR`). Rosette checks each expression tree and query independently of user-extensible sequent rules, and deterministic emitters generate C99, LFE, PostgreSQL SQL, and SQLite SQL. OTP owns worker processes, receipts, and durable commits. The native worker has no mutable application state or journal authority of its own.
 
 ## Build and qualify
 
@@ -10,9 +10,10 @@ With the locked Nix inputs and build dependencies available locally:
 nix flake check --offline
 nix build --offline
 nix build --offline .#checkout
+nix build --offline .#queries
 ```
 
-The default package contains the four-account worker. The legacy scalar worker remains available as `ledger-worker-legacy`. The checkout package contains CSS. Six independently cached checks cover the compiler, rollout model, deterministic simulation, ledger/OTP, CSS and the Solo5 ABI. With Racket, Rosette, Z3, Maude, LFE, Erlang and a C99 compiler on PATH, run `./check.sh`. Darwin 27 uses UBSan because the pinned ASan runtime hangs during initialization; Linux uses ASan and UBSan.
+The default package contains the four-account worker. The legacy scalar worker remains available as `ledger-worker-legacy`. The `checkout` package contains CSS, and the `queries` package emits the verified `schema_pg.sql`, `queries_pg.sql`, `schema_sqlite.sql`, and `queries_sqlite.sql` artifacts. Eight independently cached checks cover the compiler, rollout model, deterministic simulation, ledger/OTP, CSS, the Solo5 ABI, `Q-IR` + SQLite differential verification (`checks.query`), and ephemeral real PostgreSQL qualification (`checks.postgres`). With Racket, Rosette, Z3, Maude, LFE, Erlang, PostgreSQL, SQLite, and a C99 compiler on PATH, run `./check.sh` (or `./check-query.sh` and `./check-postgres.sh` individually). Darwin 27 uses UBSan because the pinned ASan runtime hangs during initialization; Linux uses ASan and UBSan.
 
 ## Account semantics and proof boundary
 
@@ -21,6 +22,27 @@ The default package contains the four-account worker. The legacy scalar worker r
 The trusted core verifies array indexes and values, every arithmetic node under its path condition, successor ranges, and the exact mathematical conservation or credit/debit delta. From an initial zero state, inductive total supply stays within INT64_MAX. The local arithmetic proof domain also admits independently valid account balances whose mathematical total exceeds INT64_MAX. This requires explicit destination overflow safety even for transfers; it does not enlarge the reachable supply invariant. Both transfer mutations are rejected with concrete counterexamples. Rule names identify failed custom obligations. The compiler checks concrete tree shape and fresh verification conditions independently of the elaborating rule.
 
 A named transaction progresses through begin, journal-append, journal-sync and commit, or aborts from a live state. Tokens must be consumed. This proves the declared sequence, while OTP tests exercise actual durable event ordering. The exact C and LFE emissions are tested against the concrete interpreter over 10,000 inputs. The compiler, emitted code, native compiler, OTP and operating system define the execution boundary; no end-to-end machine-code proof is claimed.
+
+## Verified relational & stratified Datalog layer (`Q-IR`)
+
+`q-schema.json` and `q-schema.rkt` define the multi-tenant ledger and RBAC catalog (`accounts`, `transfers`, `org_edges`, `org_members`, `org_accounts`) with mandatory `NOT NULL` columns, `K-IR`-derived `CHECK` constraints (`balance >= 0`, `0 <= frozen <= 1`, `amount > 0`), safe SQL identifier validation, and column security tags (`tenant-key`, `pii`).
+
+`q-core.rkt` is the small trusted relational kernel (mirroring `core.rkt`). All ASTs must be `concrete?`, all SMT proofs execute under `fresh-vc`, and only `q-core.rkt` renders SQL. Generated SQL emits only verified catalog identifiers, validated static integer/boolean literals, and strict positional bind parameters (`$1, $2, ...` for PostgreSQL; `?1, ?2, ...` for SQLite) — runtime values are never interpolated, preventing SQL injection by construction.
+
+- **Cosette-style K-relation bag equivalence (`verify-q-equiv`):** Evaluates `spec` and optional optimized rewrite `opt` over bounded symbolic K-relations (`(krow tuple mult)` with `mult >= 0`) satisfying the table `CHECK` constraints, verifying exact output bag equality across all tuples and bind parameters. On counterexample (`sat?`), only concrete rows with `mult > 0` are extracted into a structured `stage: "query-equiv"` JSON diagnostic.
+- **Semantic tenant non-interference (`Rule:Tenant-Isolation`):** Wired into `sequent.rkt` (`q-rules.rkt`), constructs two symbolic databases `DB_1` and `DB_2` agreeing identically on all rows where `row.tenant_id = ctx.tenant_id` while allowing cross-tenant rows (`row.tenant_id != ctx.tenant_id`) to vary arbitrarily in values and multiplicities, and verifies exact bag equality `eval-krel(Q, DB_1) == eval-krel(Q, DB_2)`. Missing tenant filters, cross-tenant join leaks, `OR` bypasses, and leaky aggregates fail compilation with concrete leaking cross-tenant rows (`stage: "query-sequent"`, `rule: "tenant-isolation"`).
+- **PII column tainting (`Rule:No-PII-Leak`):** Statically rejects projecting any `pii`-tagged column (including through aliases or unions) in `public` or `analytics` scopes (`stage: "query-sequent"`, `rule: "no-pii-leak"`).
+- **Stratified Datalog RBAC (`q-datalog.rkt`):** Checks range-restriction safety and Bellman-Ford stratification (statically rejecting cyclic negation) before elaborating Horn-clause rules (e.g., `reachable-org` and `can-view-account`) down to `q-core.rkt` `fixpoint` + `join` + `distinct`. Elaborated Datalog queries pass the exact same `Rule:Tenant-Isolation` and schema checks and compile to standard `WITH RECURSIVE ... UNION ...` CTEs in both PostgreSQL and SQLite.
+
+### Exact `Q-IR` proof bounds
+
+The Rosette symbolic proofs are **bounded model checks**, not unbounded first-order theorem proofs:
+
+1. **Bounded K-relation table size `M`:** Symbolic tables have `M = 3` symbolic rows (each with symbolic multiplicity `mult >= 0`) for non-recursive queries, and `M = 2` rows for recursive (`fixpoint`) queries. For `Rule:Tenant-Isolation`, rows are partitioned into shared in-tenant rows (`M - 1`) and independent cross-tenant rows (`1` per database) per table.
+2. **Bounded symbolic recursion depth `D`:** `fixpoint` unrolls up to symbolic depth `D = 3` during Rosette verification, while compiling to unbounded set-fixpoint `WITH RECURSIVE ... UNION` in PostgreSQL and SQLite (and unbounded exact least-fixpoint iteration in `eval-q-concrete`).
+3. **`NOT NULL` 2-valued logic assumption:** All schema columns are enforced `NOT NULL` in generated DDL and `q-schema.rkt`, so `q-core.rkt` models exact 2-valued SQL logic (3-valued `NULL` semantics and nullable `OUTER JOIN`s are outside the trusted kernel).
+4. **String modeling:** `text` columns are modeled as symbolic interned integer IDs in Rosette (exact for `=`/`!=`, projection, grouping, and distinct; string collation, `LIKE`, and regex predicates are out of scope).
+5. **Differential qualification:** `./check-query.sh` and `./check-postgres.sh` execute the exact emitted `schema_sqlite.sql`, `queries_sqlite.sql`, `schema_pg.sql`, and `queries_pg.sql` against real SQLite (`sqlite3_prepare_v2`/`sqlite3_bind_*`) and real ephemeral PostgreSQL (`PQexecParams` over a short Unix domain socket, zero TCP) on a shared multi-tenant + cyclic/diamond org-hierarchy dataset, asserting 100% exact bag equality against `q-core.rkt`'s `eval-q-concrete` and asserting `CHECK`/`NOT NULL` rejection directly inside both engines.
 
 ## Rollout, migration and recovery
 
@@ -32,7 +54,7 @@ Start a four-account journal-backed ledger with `ledger_sup:start_link(WorkerPat
 
 The default disk_log store refuses repair and preserves idempotent receipts. `ledger_store` dispatches to a store callback via `{StoreMod, StoreArg}` passed as the controller's second argument. The in-memory serializable simulator takes `{Server, LedgerId, Capacity}`; opening increments an epoch and immediately fences the previous owner. A stale controller receives `{error,stale_epoch}` and stops. The PostgreSQL adapter takes `{Tx, BinaryLedgerId, Capacity}`. `Tx(Fun)` supplies a parameterized `Query(Sql, Params)` and returns after COMMIT; normalize driver results to `{rows, Rows}` or `{updated, Count}`, use SQL NULL for the atom null, and raise on errors so the transaction rolls back. See `ledger_store_pg.erl` for the query contract.
 
-Generate the SQL schema with `racket store-schema.rkt > schema.sql` and apply it to a provisioned database. The lease row is locked with FOR UPDATE before checking the epoch, and each event, unique command receipt, state and selected worker is committed in the same transaction. Offline tests exercise the simulator's two-controller split brain and the adapter's query contract using a transactional callback emulator. `./check-pg.sh` optionally checks the schema and receipt constraint in a private real PostgreSQL instance. A production epgsql/pgo runner, real service failover and database durability remain deployment qualifications.
+Generate the store schema with `racket store-schema.rkt > schema.sql` (or use `schema_pg.sql` from `q-compiler.rkt`, which includes `leases`, `ledger_state`, and `ledger_events`). The lease row is locked with `FOR UPDATE` before checking the epoch, and each event, unique command receipt, state and selected worker is committed in the same transaction. Offline tests exercise both the in-memory simulator and a live ephemeral PostgreSQL instance via `./check-postgres.sh` (and `checks.postgres` in Nix), which connects `ledger_store_pg.erl` over an offline C99 `libpq` Erlang port (`pg_port.c` + `ledger_pg_port.erl`) to qualify atomic commits, idempotent retries, `command_id_conflict`, live v2 promotion with `SIGKILL` crash recovery, and two-controller split-brain epoch fencing (`stale_epoch`) directly against real PostgreSQL. Multi-host service failover and production pool management remain deployment qualifications.
 
 ## Driving synthesis from an LLM harness
 
@@ -41,9 +63,10 @@ Run Pi, Codex or OpenCode as the outer authoring loop. Give it the intended beha
 ```sh
 racket compiler.rkt --json ledger.json /tmp/ledger-build ledger-policy.rkt
 racket layout.rkt --json checkout.json /tmp/checkout.css
+racket q-compiler.rkt --json q-schema.json queries.json /tmp/queries-build
 ```
 
-Use a fresh output directory for each attempt. Success produces JSON on stdout; failure produces one JSON diagnostic on stderr containing the stage, rule, transition, expression, reason and concrete model where available. Keep acceptance examples and contracts fixed while repairing candidates. The harness can repeat the verifier and run `./check.sh` before committing. The regression script checks missing distinct-account and destination guards, inspects their concrete models and restores only the missing guard. No model credentials or API calls are part of the build. The original deterministic `cegis.rkt --proposer mock` regressions remain available for the scalar and layout candidates.
+Use a fresh output directory for each attempt. Success produces JSON on stdout; failure produces one JSON diagnostic on stderr containing the stage, rule, transition, expression, reason and concrete model where available. Keep acceptance examples and contracts fixed while repairing candidates. The harness can repeat the verifier and run `./check.sh` before committing. `cegis.rkt` supports `--query` (with `--proposer mock` or `--proposer-cmd`) alongside the existing scalar and layout modes, with unit tests covering automated 2-iteration repair of both tenant-isolation leaks and Cosette query-optimization bag-equivalence violations. No model credentials or API calls are part of the build.
 
 ## Deterministic simulation and Solo5
 

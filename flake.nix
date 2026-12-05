@@ -13,16 +13,30 @@
                ./ledger-rules.rkt ./ledger-policy.rkt ./ledger.json ./ledger-legacy.json ./ledger-v2.json ./diagnostics.rkt ];
       layout = [ ./layout.rkt ./checkout.json ./vc-scope.rkt ./diagnostics.rkt ];
       rollout = [ ./rollout-compiler.rkt ./rollout-spec.rkt ./diagnostics.rkt ];
+      qcore = [ ./q-schema.json ./q-schema.rkt ./q-core.rkt ./q-rules.rkt ./q-datalog.rkt ./q-compiler.rkt ./queries.json
+                ./sequent.rkt ./vc-scope.rkt ./diagnostics.rkt ./store-schema.rkt ];
       native = [ ./platform.h ./worker_app.c ];
       posix = native ++ [ ./platform_posix.c ];
       solo5 = native ++ [ ./platform_solo5.c ./solo5_abi.h ./vendor/solo5/solo5.h ];
       env = p: { PLTCOLLECTS = "${rosette}:"; nativeBuildInputs = [ p.racket p.z3 ]; };
+      sqliteDeps = p: [ p.sqlite ]
+        ++ nixpkgs.lib.optional (p.sqlite ? dev) p.sqlite.dev
+        ++ nixpkgs.lib.optional (p.sqlite ? bin) p.sqlite.bin;
+      pgDeps = p: [ p.postgresql ]
+        ++ nixpkgs.lib.optional (p.postgresql ? dev) p.postgresql.dev
+        ++ nixpkgs.lib.optional (p.postgresql ? lib) p.postgresql.lib
+        ++ nixpkgs.lib.optional (p.postgresql ? pg_config) p.postgresql.pg_config;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         checkout = p.runCommand "checkout-css" (env p) ''
           cd ${source layout}
           mkdir -p $out
           racket layout.rkt checkout.json $out/checkout.css
+        '';
+        queries = p.runCommand "verified-queries" (env p) ''
+          cd ${source qcore}
+          mkdir -p $out
+          racket q-compiler.rkt q-schema.json queries.json $out
         '';
         ledger-worker-legacy = p.runCommandCC "ledger-worker-legacy" (env p) ''
           work=$PWD
@@ -62,9 +76,10 @@
       });
       checks = each (system: let
         p = nixpkgs.legacyPackages.${system};
-        check = name: files: tools: cmd: p.runCommandCC name {
+        check = name: files: tools: libs: cmd: p.runCommandCC name {
           PLTCOLLECTS = "${rosette}:";
           nativeBuildInputs = [ p.racket p.z3 ] ++ tools;
+          buildInputs = libs;
         } ''
           export PLTUSERHOME="$TMPDIR/racket-user"
           cd ${source files}
@@ -72,16 +87,24 @@
           touch $out
         '';
       in {
-        compiler = check "compiler-check" (core ++ rollout ++ layout ++ [ ./cegis.rkt ])
-          [ p.maude ] "raco test core.rkt sequent.rkt compiler.rkt protocol-rules.rkt layout.rkt rollout-compiler.rkt cegis.rkt";
+        compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./cegis.rkt ])
+          [ p.maude ] [] "raco test core.rkt sequent.rkt compiler.rkt protocol-rules.rkt layout.rkt rollout-compiler.rkt cegis.rkt q-core.rkt q-rules.rkt q-datalog.rkt q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./check-rollout.sh ./rollout.maude ./ledger_rollout.lfe ])
-          [ p.maude ] "sh check-rollout.sh";
-        layout = check "layout-check" (layout ++ [ ./check-layout.sh ./check-layout.rkt ]) [] "sh check-layout.sh";
-        solo5-abi = check "solo5-abi-check" (core ++ solo5 ++ [ ./check-solo5.sh ./solo5-mock.c ]) [] "sh check-solo5.sh";
-        dst = check "dst-check" (core ++ rollout ++ native ++ [ ./platform_dst.c ./check-dst.sh ./check-native.sh ]) [] "sh check-dst.sh";
+          [ p.maude ] [] "sh check-rollout.sh";
+        layout = check "layout-check" (layout ++ [ ./check-layout.sh ./check-layout.rkt ]) [] [] "sh check-layout.sh";
+        solo5-abi = check "solo5-abi-check" (core ++ solo5 ++ [ ./check-solo5.sh ./solo5-mock.c ]) [] [] "sh check-solo5.sh";
+        dst = check "dst-check" (core ++ rollout ++ native ++ [ ./platform_dst.c ./check-dst.sh ./check-native.sh ]) [] [] "sh check-dst.sh";
         ledger = check "ledger-check" (core ++ rollout ++ posix ++ [ ./check-ledger.sh ./check-native.sh ./ledger_ctl.lfe ./ledger_sup.lfe
-          ./ledger_wire.erl ./ledger_journal.erl ./ledger_store.erl ./ledger_store_journal.erl ./ledger_store_sim.erl ./ledger_store_pg.erl ./store-schema.rkt ./schema.sql ./ledger_store_check.erl ./ledger_migration_check.erl ./shadow-fault.c ./oracle.rkt ./check-multi.sh ./multi-oracle.rkt ./check-mutations.rkt ]) [ p.beam27Packages.lfe p.beam27Packages.erlang ]
+          ./ledger_wire.erl ./ledger_journal.erl ./ledger_store.erl ./ledger_store_journal.erl ./ledger_store_sim.erl ./ledger_store_pg.erl ./store-schema.rkt ./schema.sql ./ledger_store_check.erl ./ledger_migration_check.erl ./shadow-fault.c ./oracle.rkt ./check-multi.sh ./multi-oracle.rkt ./check-mutations.rkt ]) [ p.beam27Packages.lfe p.beam27Packages.erlang ] []
           "sh check-ledger.sh";
+        query = check "query-check" (qcore ++ core ++ layout ++ rollout ++ [ ./cegis.rkt ./q-oracle.rkt ./q_sqlite_runner.c ./check-query.sh ])
+          ([ p.maude p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p)
+          "sh check-query.sh";
+        postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ [ ./check-postgres.sh ./q-oracle.rkt ./q_pg_runner.c ./q_sqlite_runner.c ./pg_port.c
+          ./ledger_ctl.lfe ./ledger_sup.lfe ./ledger_wire.erl ./ledger_journal.erl ./ledger_store.erl ./ledger_store_journal.erl ./ledger_store_sim.erl ./ledger_store_pg.erl ./ledger_pg_port.erl ./ledger_pg_check.erl ])
+          ([ p.beam27Packages.lfe p.beam27Packages.erlang p.pkg-config ] ++ pgDeps p ++ sqliteDeps p)
+          (pgDeps p ++ sqliteDeps p)
+          "sh check-postgres.sh";
       });
     };
 }
