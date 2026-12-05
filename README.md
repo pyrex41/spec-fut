@@ -4,7 +4,7 @@ A compiler and live runtime that specializes declarative specs into verified C99
 
 You write behavioral transitions (`K-IR`), relational and Datalog queries (`Q-IR`), rollout state machines (`T-IR`), and layout constraints in `specs/`. Small trusted Rosette kernels (`compiler/core.rkt` and `compiler/q-core.rkt`) check signed 64-bit arithmetic, conservation, linear journal effects, bag-level SQL equivalence, and semantic tenant isolation independently of user-extensible sequent rules. Erlang/OTP supervises the live control plane and durable commits; tiny, replaceable C99 workers execute pure transitions with zero mutable state of their own.
 
-Full guide: [`docs/index.html`](docs/index.html) (source pages in [`docs/src/`](docs/src/)).
+Full guide: [`docs/README.md`](docs/README.md) (browse directly as Markdown, or build deployable HTML with `nix build --offline .#docs`).
 
 ## Start
 
@@ -77,7 +77,7 @@ racket compiler/cegis.rkt --query --proposer mock specs/queries.json /tmp/repair
 | `postgres` | `checks/check-postgres.sh` | Ephemeral offline PostgreSQL: `CHECK` constraints, `Postgres == SQLite == q-core`, real `FOR UPDATE` epoch fencing |
 | `solo5-abi` | `checks/check-solo5.sh` | Freestanding C99 compilation against vendored `solo5.h` + mock tender execution |
 | `layout` | `checks/check-layout.sh` | Rosette gap optimization + independent CSS box-model sweep across `320px..2560px` |
-| `docs` | `checks/check-docs.sh` | Static HTML regeneration drift check (`cmp`) + broken internal link & anchor verification |
+| `docs` | `checks/check-docs.sh` | Builds deploy HTML from `docs/*.md` + verifies every internal link and anchor |
 
 ## Packages
 
@@ -86,7 +86,7 @@ racket compiler/cegis.rkt --query --proposer mock specs/queries.json /tmp/repair
 | `.#default` | `bin/ledger-worker` | Stripped C99 4-account POSIX worker |
 | `.#queries` | `{schema,queries}_{pg,sqlite}.sql` | Verified DDL + parameterized queries + `WITH RECURSIVE` RBAC |
 | `.#checkout` | `checkout.css` | Verified flexbox layout stylesheet |
-| `.#docs` | `index.html`, `*.html`, `style.css` | Offline static HTML guide (zero external assets) |
+| `.#docs` | `index.html`, `*.html`, `style.css` | Deployable static HTML site built from `docs/*.md` (zero external assets) |
 | `.#ledger-solo5` *(Linux)* | `share/ledger.{hvt,spt}`, `bin/solo5-run` | Freestanding Solo5 unikernel images + Albatross manifest |
 
 ## Repository layout
@@ -99,14 +99,14 @@ racket compiler/cegis.rkt --query --proposer mock specs/queries.json /tmp/repair
 | `worker/` | Replaceable C99 compute plane (`platform.h`, `worker_app.c`, POSIX, DST, and Solo5 backends) |
 | `generated/` | Checked-in reference snapshots verified for drift (`rollout.maude`, `ledger_rollout.erl`, `schema.sql`) |
 | `checks/` | Offline qualification scripts, differential oracles, and fault fixtures |
-| `docs/` | Multi-page static guide (`docs/src/*.md`, `docs/build.rkt`, `docs/*.html`, `docs/style.css`) |
+| `docs/` | Markdown guide (`docs/*.md`) + optional static HTML deploy builder (`docs/build.rkt`, `docs/style.css`) |
 
 ## Guide contents
 
-* [Start & architecture](docs/index.html) — Two-plane runtime, build & verify, first steps
-* [Ledger kernels (`K-IR`)](docs/kernel.html) — Multi-account transitions, custom sequent rules, overflow & conservation proofs
-* [Queries & Datalog (`Q-IR`)](docs/queries.html) — Cosette K-relation equivalence, tenant non-interference, PII tainting, Postgres & SQLite
-* [Rollout, migration & stores (`T-IR`)](docs/rollout.html) — Shared Maude/Erlang/C rollout table, `equiv` vs `migrate`, `disk_log` & PostgreSQL fencing
-* [Workers, DST & Solo5](docs/workers.html) — `platform.h`, seeded crash simulation, `--replay-seed`, freestanding Solo5 ABI
-* [CEGIS, layout & harnesses](docs/cegis.html) — `--json` diagnostic schema, `--proposer-cmd`, outer LLM repair loops, CSS layout verification
-* [Proof boundaries & TCB](docs/boundaries.html) — Exact proof bounds (`M`, `D`, `NOT NULL`, `INT64`), what is proved vs. tested vs. trusted
+* [Start & architecture](docs/README.md) — Two-plane runtime, build & verify, first steps
+* [Ledger kernels (`K-IR`)](docs/kernel.md) — Multi-account transitions, custom sequent rules, overflow & conservation proofs
+* [Queries & Datalog (`Q-IR`)](docs/queries.md) — Cosette K-relation equivalence, tenant non-interference, PII tainting, Postgres & SQLite
+* [Rollout, migration & stores (`T-IR`)](docs/rollout.md) — Shared Maude/Erlang/C rollout table, `equiv` vs `migrate`, `disk_log` & PostgreSQL fencing
+* [Workers, DST & Solo5](docs/workers.md) — `platform.h`, seeded crash simulation, `--replay-seed`, freestanding Solo5 ABI
+* [CEGIS, layout & harnesses](docs/cegis.md) — `--json` diagnostic schema, `--proposer-cmd`, outer LLM repair loops, CSS layout verification
+* [Proof boundaries & TCB](docs/boundaries.md) — Exact proof bounds (`M`, `D`, `NOT NULL`, `INT64`), what is proved vs. tested vs. trusted

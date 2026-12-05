@@ -10,17 +10,16 @@
 (provide build-docs verify-docs-links pages)
 
 (define-runtime-path docs-dir ".")
-(define-runtime-path src-dir "src")
 (define-runtime-path css-file "style.css")
 
 (define pages
-  '(("01-index.md"      "index.html"      "Start & Architecture")
-    ("02-kernel.md"     "kernel.html"     "Ledger Kernels (K-IR)")
-    ("03-queries.md"    "queries.html"    "Queries & Datalog (Q-IR)")
-    ("04-rollout.md"    "rollout.html"    "Rollout & Fenced Stores")
-    ("05-workers.md"    "workers.html"    "Workers, DST & Solo5")
-    ("06-cegis.md"      "cegis.html"      "CEGIS, Layout & Harnesses")
-    ("07-boundaries.md" "boundaries.html" "Proof Boundaries & TCB")))
+  '(("README.md"     "index.html"      "Start & Architecture")
+    ("kernel.md"     "kernel.html"     "Ledger Kernels (K-IR)")
+    ("queries.md"    "queries.html"    "Queries & Datalog (Q-IR)")
+    ("rollout.md"    "rollout.html"    "Rollout & Fenced Stores")
+    ("workers.md"    "workers.html"    "Workers, DST & Solo5")
+    ("cegis.md"      "cegis.html"      "CEGIS, Layout & Harnesses")
+    ("boundaries.md" "boundaries.html" "Proof Boundaries & TCB")))
 
 (define (escape-html s)
   (string-replace
@@ -36,15 +35,29 @@
   (define cleaned (regexp-replace* #px"[^a-z0-9]+" lowered "-"))
   (string-trim cleaned "-"))
 
+(define (rewrite-md-href href)
+  (cond
+    [(or (string-prefix? href "http://")
+         (string-prefix? href "https://")
+         (string-prefix? href "#"))
+     href]
+    [(string-contains? href "#")
+     (match-define (list target anc) (string-split href "#"))
+     (format "~a#~a" (rewrite-md-href target) anc)]
+    [(equal? href "README.md") "index.html"]
+    [(string-suffix? href ".md")
+     (string-append (substring href 0 (- (string-length href) 3)) ".html")]
+    [else href]))
+
 (define (render-inline-noncode s)
   (let* ([esc (escape-html s)]
-         ;; Markdown links [label](href)
+         ;; Markdown links [label](href), rewriting relative .md links to .html
          [linked
           (regexp-replace*
            #px"\\[([^\\]]+)\\]\\(([^\\)]+)\\)"
            esc
            (lambda (_ label href)
-             (format "<a href=\"~a\">~a</a>" href label)))]
+             (format "<a href=\"~a\">~a</a>" (rewrite-md-href href) label)))]
          ;; Bold **text**
          [bolded
           (regexp-replace*
@@ -284,13 +297,13 @@
            (unless (hash-has-key? anchors-map m)
              (error 'docs "broken page link ~a in ~a" m page-name))])))))
 
-(define (build-docs [out-dir docs-dir])
+(define (build-docs [out-dir (build-path docs-dir "_site")])
   (make-directory* out-dir)
   (define html-map (make-hash))
   (define anchors-map (make-hash))
   (for ([p pages] [idx (in-naturals)])
     (match-define (list md-file html-name title) p)
-    (define md-text (file->string (build-path src-dir md-file)))
+    (define md-text (file->string (build-path docs-dir md-file)))
     (define-values (body toc anchors) (render-markdown md-text))
     (define full (render-page idx title html-name body toc))
     (hash-set! html-map html-name full)
@@ -306,7 +319,7 @@
 (module+ main
   (define out-dir
     (match (vector->list (current-command-line-arguments))
-      ['() docs-dir]
+      ['() (build-path docs-dir "_site")]
       [(list dir) dir]
       [other (error 'docs "usage: build.rkt [out-dir], got ~s" other)]))
   (define count (build-docs out-dir))

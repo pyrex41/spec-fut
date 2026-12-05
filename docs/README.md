@@ -100,7 +100,7 @@ All nine checks run offline via `nix flake check --offline`:
 | `ledger` | `checks/check-ledger.sh` | Native worker, 10,000-step oracle, 4 mutation tests, Erlang OTP & migration |
 | `query` | `checks/check-query.sh` | Q-IR SQLite differential oracle (bag equality) + CEGIS repair loops |
 | `postgres` | `checks/check-postgres.sh` | Offline ephemeral PostgreSQL + SQLite + `q-core` 3-way parity + epoch fencing |
-| `docs` | `checks/check-docs.sh` | Rebuilds static HTML guide and checks byte-for-byte parity + internal links |
+| `docs` | `checks/check-docs.sh` | Builds deploy HTML from `docs/*.md` and checks all internal links & anchors |
 
 Buildable Nix packages:
 
@@ -109,7 +109,7 @@ Buildable Nix packages:
 | `default` | `nix build --offline` | Stripped POSIX C99 worker (`result/bin/ledger-worker`) |
 | `queries` | `nix build --offline .#queries` | Verified PostgreSQL + SQLite SQL and JSON manifest |
 | `checkout` | `nix build --offline .#checkout` | Verified responsive checkout CSS |
-| `docs` | `nix build --offline .#docs` | Static multi-page HTML guide (`index.html` … `boundaries.html`) |
+| `docs` | `nix build --offline .#docs` | Deployable static HTML site (`index.html` … `boundaries.html`, `style.css`) |
 | `ledger-solo5` | `nix build --offline .#ledger-solo5` | Linux-only freestanding `ledger.hvt` and `ledger.spt` images |
 
 ## Repository layout
@@ -122,8 +122,15 @@ Buildable Nix packages:
 | `worker/` | C99 worker loop (`worker_app.c`) and platform backends (`platform_posix.c`, `platform_dst.c`, `platform_solo5.c`) |
 | `generated/` | Checked-in reference outputs verified against the compilers (`rollout.maude`, `ledger_rollout.erl`, `schema.sql`) |
 | `checks/` | Qualification scripts, differential oracles (`oracle.rkt`, `q-oracle.rkt`), fault injectors, and SQLite/PostgreSQL C runners |
-| `docs/` | Markdown guide sources (`docs/src/`), zero-dependency Racket builder (`docs/build.rkt`), stylesheet, and checked-in HTML |
+| `docs/` | Markdown guide (`docs/*.md`) plus optional static HTML deploy builder (`docs/build.rkt`, `docs/style.css`) |
 
-## Reading order
+## Guide pages
 
-Continue to [Ledger Kernels (K-IR)](kernel.html) for the expression kernel and sequent rules, [Queries & Datalog (Q-IR)](queries.html) for relational verification and SQL code generation, or jump straight to [Proof Boundaries & TCB](boundaries.html) for an exact table of every proof bound and assumption.
+* [Ledger Kernels (K-IR)](kernel.md) — Multi-account transitions, custom sequent rules, overflow & conservation proofs
+* [Queries & Datalog (Q-IR)](queries.md) — Cosette K-relation equivalence, semantic tenant isolation, PII tainting, Postgres & SQLite
+* [Rollout & Fenced Stores](rollout.md) — Shared Maude/Erlang/C rollout table, `equiv` vs `migrate`, `disk_log` & PostgreSQL fencing
+* [Workers, DST & Solo5](workers.md) — 7-function `platform.h` ABI, seeded crash simulation, freestanding Solo5 unikernel
+* [CEGIS, Layout & Harnesses](cegis.md) — `--json` diagnostic schema, `--proposer-cmd` repair loops, verified checkout CSS
+* [Proof Boundaries & TCB](boundaries.md) — Exact proof bounds (`M`, `D`, `NOT NULL`, `INT64`), caveats, and trusted computing base
+
+To build the static HTML version for deployment (e.g. GitHub Pages), run `nix build --offline .#docs` or `racket docs/build.rkt docs/_site`—relative `.md` links are rewritten automatically to `.html`.
