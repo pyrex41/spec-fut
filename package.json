@@ -1,0 +1,13 @@
+{
+  "name": "spec-fut",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Verified ledger projection compiler and Q-IR relational/Datalog layer",
+  "scripts": {
+    "dev": "node preview/server.mjs",
+    "start": "node preview/server.mjs",
+    "build": "node --check preview/server.mjs && node -e \"import('node:fs').then(fs=>{JSON.parse(fs.readFileSync('q-schema.json','utf8'));JSON.parse(fs.readFileSync('queries.json','utf8'));JSON.parse(fs.readFileSync('ledger.json','utf8'));console.log('build ok');})\"",
+    "lint": "node --check preview/server.mjs"
+  }
+}
