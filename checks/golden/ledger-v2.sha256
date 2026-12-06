@@ -1,0 +1,6 @@
+# oracle corpus (seed 42) for specs/ledger-v2.json
+# blessed by checks/bless-golden.sh, SEMANTICS_VERSION 1
+# env racket=/nix/store/l1q527l9vfcy0kgi2nw4ajvjkdda8gwf-racket-9.3/bin/racket
+88b6b4dfc62b048b8f14de579c1727cade0b0a0e2043fd1edb194a5be777d8e8  oracle-input
+c9a4a6a945a21a803283ec23e3f63c29a033583f6bcb60fd3c3ba7ca8c1fd2d9  oracle-expected
+14bc775f1a6b391fedc3181b21cb0d4d8704c0d4f0820eedc023dd88a8e2f336  oracle.terms

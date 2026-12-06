@@ -1,0 +1,3 @@
+# DST reply digest (checks/check-dst.sh), SEMANTICS_VERSION 1
+# source log sha256 d81b10ae894bcd9f91a18bc4e4c40c612648ccb7b4e048e66c4dc74ce114c41e
+DIGEST fnv1a64 43e0f53d67e5e1ea seed 1 runs 2000 shadow_disagreements 0

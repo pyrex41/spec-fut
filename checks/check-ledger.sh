@@ -22,6 +22,14 @@ erlc -Werror -pa "$out" -o "$out" runtime/ledger_store_journal.erl runtime/ledge
   runtime/ledger_store_pg.erl checks/ledger_store_check.erl checks/ledger_migration_check.erl
 
 racket checks/oracle.rkt specs/ledger.json "$out"
+# Golden pins (G1-03). Failures are deferred so the independent catchers below
+# (worker cmp, Erlang replay, literal asserts) still run and report.
+golden=0
+sh checks/check-golden.sh files checks/golden/emit-old.sha256 "$out" || golden=1
+sh checks/check-golden.sh files checks/golden/ledger-v1.sha256 "$out" || golden=1
+mkdir -p "$out/v2-oracle"
+racket checks/oracle.rkt specs/ledger-v2.json "$out/v2-oracle"
+sh checks/check-golden.sh files checks/golden/ledger-v2.sha256 "$out/v2-oracle" || golden=1
 "$out/worker-san" < "$out/oracle-input" > "$out/oracle-results"
 cmp "$out/oracle-expected" "$out/oracle-results"
 
@@ -102,3 +110,8 @@ catch error:{journal_open,{error,{need_repair,_}}} -> halt(0) end.'
 cmp "$out/before" "$JOURNAL"
 
 racket checks/check-mutations.rkt "$out"
+
+if [ "$golden" -ne 0 ]; then
+  echo "FAIL golden pins (see GOLDEN FAIL above)" >&2
+  exit 1
+fi

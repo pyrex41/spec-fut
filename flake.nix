@@ -111,12 +111,17 @@
           [ p.maude ] [] "sh checks/check-rollout.sh";
         layout = check "layout-check" (layout ++ [ ./checks/check-layout.sh ./checks/check-layout.rkt ]) [] [] "sh checks/check-layout.sh";
         solo5-abi = check "solo5-abi-check" (core ++ solo5 ++ [ ./checks/check-solo5.sh ./checks/solo5-mock.c ]) [] [] "sh checks/check-solo5.sh";
-        dst = check "dst-check" (core ++ rollout ++ native ++ [ ./worker/platform_dst.c ./checks/check-dst.sh ./checks/check-native.sh ]) [] [] "sh checks/check-dst.sh";
+        dst = check "dst-check" (core ++ rollout ++ native ++ [
+          ./worker/platform_dst.c ./checks/check-dst.sh ./checks/check-native.sh
+          ./checks/check-golden.sh ./checks/golden/dst.digest ./checks/golden/SEMANTICS_VERSION
+        ]) [] [] "sh checks/check-dst.sh";
         ledger = check "ledger-check" (core ++ rollout ++ posix ++ runtime ++ [
           ./compiler/store-schema.rkt ./generated/schema.sql
           ./checks/check-ledger.sh ./checks/check-native.sh ./checks/oracle.rkt
           ./checks/check-mutations.rkt ./checks/shadow-fault.c
           ./checks/ledger_store_check.erl ./checks/ledger_migration_check.erl
+          ./checks/check-golden.sh ./checks/golden/SEMANTICS_VERSION ./checks/golden/emit-old.sha256
+          ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
         ]) [ p.beam27Packages.erlang ] [] "sh checks/check-ledger.sh";
         query = check "query-check" (qcore ++ core ++ layout ++ rollout ++ [
           ./compiler/cegis.rkt ./checks/q-oracle.rkt ./checks/q_sqlite_runner.c ./checks/check-query.sh

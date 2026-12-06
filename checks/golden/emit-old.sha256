@@ -1,0 +1,9 @@
+# old-pipeline emitted artifacts for v1 and v2 (retired at G1-12)
+# blessed by checks/bless-golden.sh, SEMANTICS_VERSION 1
+# env racket=/nix/store/l1q527l9vfcy0kgi2nw4ajvjkdda8gwf-racket-9.3/bin/racket
+0cf96a022dfa74e8afbf63edc1ade629bd0ed92f41d0e616ab226071a2aafacc  kernel.c
+74514b350f7ff837a21b0f3678edbc1dca9485805c5b9c159449ae92d7d4146c  account_capacity.h
+3fe1da0c1d379b94aadab12df4b39dbe649578eb24f746042582aebe17d47b56  ledger_ref.erl
+a40013889d0d93afa3289be51d097bd65cf3816a4d161f51922f579e99585111  v2/kernel.c
+74514b350f7ff837a21b0f3678edbc1dca9485805c5b9c159449ae92d7d4146c  v2/account_capacity.h
+4f4491e8b2a6f4cb2a67ec12d003b1b44aad0200f08359ddca59edfe4672511e  v2/ledger_ref_v2.erl

@@ -17,3 +17,4 @@ done
 cat "$out/digest"
 grep -Eqx 'PASS 2000 deterministic schedules' "$out/digest"
 grep -Eqx 'DIGEST fnv1a64 [0-9a-f]{16} seed 1 runs 2000 shadow_disagreements [0-9]+' "$out/digest"
+sh checks/check-golden.sh digest checks/golden/dst.digest "$out/digest"
