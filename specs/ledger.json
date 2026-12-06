@@ -1,5 +1,60 @@
 {
   "accounts": 4,
+  "signature": {
+    "state": [
+      {
+        "name": "balances",
+        "len": 4,
+        "min": 0,
+        "max": 9223372036854775807,
+        "diag": "balance",
+        "wire": "b",
+        "conserved": {
+          "delta": "amount"
+        }
+      },
+      {
+        "name": "frozen",
+        "len": 4,
+        "min": 0,
+        "max": 1,
+        "diag": "frozen",
+        "wire": "f"
+      }
+    ],
+    "selector": {
+      "name": "event",
+      "wire": "e"
+    },
+    "input": [
+      {
+        "name": "from",
+        "wire": "from"
+      },
+      {
+        "name": "to",
+        "wire": "to"
+      },
+      {
+        "name": "amount",
+        "wire": "a"
+      }
+    ],
+    "output": {
+      "tag": {
+        "wire": "tag",
+        "reject": -1
+      }
+    },
+    "contracts": {
+      "preserve": 0,
+      "credit": 1,
+      "debit": -1
+    },
+    "c_aliases": {
+      "NUM_ACCOUNTS": "balances.len"
+    }
+  },
   "transitions": [
     [
       "deposit",

@@ -115,8 +115,10 @@
 (module+ main (run-cli "core" compile-cli))
 
 (module+ test
-  (require rackunit)
-  (define (one-row row) (hasheq 'accounts 1 'transitions (list row)))
+  (require rackunit "test-fixtures/legacy-signature.rkt")
+  ;; Old-style single-row specs get the required signature from the test-only
+  ;; fixture (G1-04). checked-ledger does not read it yet.
+  (define (one-row row) (with-legacy-signature (hasheq 'accounts 1 'transitions (list row))))
   (define ok-effects default-effects)
 
   ;; 1. Single-account ledger (accounts: 1) works natively through the unified N-account kernel
