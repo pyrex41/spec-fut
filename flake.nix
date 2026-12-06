@@ -15,6 +15,7 @@
         ./compiler/diagnostics.rkt ./specs/ledger-policy.rkt ./specs/ledger.json ./specs/ledger-v2.json
         ./compiler/residual.rkt
         ./compiler/kir-sig.rkt ./compiler/test-fixtures/legacy-signature.rkt
+        ./compiler/prims.rkt ./compiler/kir-interp.rkt ./compiler/kir-dom.rkt
       ];
       layout = [ ./compiler/layout.rkt ./specs/checkout.json ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ];
       rollout = [ ./compiler/rollout-compiler.rkt ./specs/rollout-spec.rkt ./compiler/diagnostics.rkt ];
@@ -105,8 +106,13 @@
         # K-IR ledger-path unit tests only (G1-01). Green at G0, unlike `compiler`,
         # which is red on the Q-IR modules. New K-IR test modules and lint scripts
         # are appended to this command in the same commit that adds them.
-        kir = check "kir-check" core [] []
-          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt";
+        # G1-05: the interpreter differentials (test-only fixture, bound to the G1-03
+        # oracle goldens) and the binding-time lint of kir-interp.rkt run here too.
+        kir = check "kir-check" (core ++ [
+          ./compiler/test-fixtures/interp-differential.rkt ./checks/check-kir-lint.rkt
+          ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
+        ]) [] []
+          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/interp-differential.rkt checks/check-kir-lint.rkt";
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
           [ p.maude ] [] "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
