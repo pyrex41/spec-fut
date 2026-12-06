@@ -56,6 +56,9 @@ mismatch() {
   if [ -n "$drift" ]; then
     die "$golden: $1 [ENVIRONMENT DRIFT:$drift changed since bless; not proven a semantic change, do not re-bless silently]"
   fi
+  if [ -z "$envlines" ]; then
+    die "$golden: $1 [toolchain not recorded in this golden: semantic change or toolchain drift]"
+  fi
   die "$golden: $1 [SEMANTIC CHANGE: same toolchain, different output]"
 }
 
