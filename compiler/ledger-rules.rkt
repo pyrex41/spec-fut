@@ -1,12 +1,16 @@
 #lang rosette
-(require "sequent.rkt" "core.rkt" racket/match)
+(require "sequent.rkt" "kir-verify.rkt" "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt" racket/match)
 (provide ledger-rules rule-vars)
 
-(define rule-vars (make-parameter (hash)))
+;; These rules run under kir-verify, which supplies the signature (rule-sig) and
+;; the symbolic environment (rule-vars). Outside it they fail closed.
+(define (the-sig)
+  (or (rule-sig) (error 'derive "no signature in scope; these rules run only under kir-verify")))
+(define (state-field? x) (and (string? x) (eq? (sig-sort (the-sig) x) 'array)))
 
 (define-rule (truth G derive) #t () => (term 'bool #t))
 (define-rule (integer G derive) (? exact-integer? n) () => (term 'int n))
-(define-rule (array-var G derive) (and x (or "balances" "frozen")) () => (term 'array x))
+(define-rule (array-var G derive) (? state-field? x) () => (term 'array x))
 (define-rule (variable G derive) (? string? x) () => (term 'int x))
 
 (define-rule (array-get G derive) (list "get" a i)
@@ -23,7 +27,7 @@
 
 (define-rule (conjunction G derive) (list "and" a b rest ...)
   ([left <- G a 'bool]
-   [right <- (&& G (term-value (expect (eval-core (term-value left) (rule-vars)) 'bool)))
+   [right <- (&& G (term-value (expect (k-eval D-sym/no-check (the-sig) (term-value left) (rule-vars) #t) 'bool)))
           (if (null? rest) b (list* "and" b rest)) 'bool])
   => (term 'bool (list "and" (term-value left) (term-value right))))
 
