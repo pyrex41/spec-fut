@@ -62,6 +62,13 @@
          (unless (valid-ident? name)
            (error 'q-core "invalid parameter name: ~s" name))
          (cons name (parse-q-type type))]
+        ;; Already-normalized pair (name . type), as returned by this function.
+        ;; Accepting it makes normalization idempotent, so entry points that
+        ;; normalize and then call infer-q-schema do not reject their own output.
+        [(cons (? string? name) (? symbol? type))
+         (unless (valid-ident? name)
+           (error 'q-core "invalid parameter name: ~s" name))
+         (cons name (parse-q-type type))]
         [_ (error 'q-core "invalid parameter declaration: ~s" p)])))
   (define names (map car parsed))
   (unless (= (length names) (length (remove-duplicates names)))
@@ -78,9 +85,13 @@
 ;; ---------------------------------------------------------------------------
 
 (define (col-index-and-spec cols name)
-  (or (for/first ([c cols] [i (in-naturals)] #:when (equal? (q-col-name c) name))
-        (values i c))
-      (error 'q-core "unknown column: ~a" name)))
+  ;; for/first and or each pass a single value, so find the pair first and
+  ;; split it into two values afterwards.
+  (define hit
+    (for/first ([c cols] [i (in-naturals)] #:when (equal? (q-col-name c) name))
+      (cons i c)))
+  (unless hit (error 'q-core "unknown column: ~a" name))
+  (values (car hit) (cdr hit)))
 
 (define (fresh-right-name base used)
   (if (not (set-member? used base))
@@ -1319,4 +1330,22 @@
   ;; 7. Non-concrete AST is rejected by the trusted kernel
   (define-symbolic* sym-flag boolean?)
   (check-exn #rx"concrete query AST"
-             (lambda () (infer-q-schema (list 'scan (if sym-flag "accounts" "transfers")) s '()))))
+             (lambda () (infer-q-schema (list 'scan (if sym-flag "accounts" "transfers")) s '())))
+
+  ;; 8. normalize-params is idempotent and still validates normalized pairs
+  (define norm (normalize-params params))
+  (check-equal? norm '(("tenant_id" . int)))
+  (check-equal? (normalize-params norm) norm)
+  (check-exn #rx"invalid parameter name" (lambda () (normalize-params '(("Bad" . int)))))
+  (check-exn #rx"invalid column/parameter type" (lambda () (normalize-params '(("x" . float)))))
+  (check-exn #rx"duplicate parameter name"
+             (lambda () (normalize-params '(("tenant_id" . int) ("tenant_id" "int")))))
+  ;; Entry points accept already-normalized params (q-compiler passes them).
+  (check-true (verify-q-equiv q-spec q-opt-ok s norm))
+  (check-regexp-match #rx"\\$1" (render-sql-query q-spec s norm 'pg))
+
+  ;; 9. Column lookup returns the named columns (col-index-and-spec arity)
+  (check-equal? (map q-col-name (infer-q-schema '(project ("id" "balance") (scan "accounts")) s params))
+                '("id" "balance"))
+  (check-exn #rx"unknown column: nope"
+             (lambda () (infer-q-schema '(project ("nope") (scan "accounts")) s params))))
