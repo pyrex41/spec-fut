@@ -73,6 +73,23 @@ int plat_wal_sync(PlatCtx *c) {
     c->pending_bytes = 0;
     return 0;
 }
+/* --digest: FNV-1a 64 over every acknowledged active reply and every candidate
+ * reply (before fault injection), in run order across the pinned seeds. Each
+ * int64 is hashed as 8 little-endian bytes. Observation only: it draws no
+ * random numbers and does not change control flow or default output. */
+static uint64_t digest = UINT64_C(0xcbf29ce484222325), shadow_disagreements;
+static void digest_i64(int64_t v) {
+    uint64_t u = (uint64_t)v;
+    for (unsigned k = 0; k < 8; k++) {
+        digest ^= (u >> (8 * k)) & 0xff;
+        digest *= UINT64_C(0x100000001b3);
+    }
+}
+static void digest_reply(Reply r) {
+    for (size_t i = 0; i < NUM_ACCOUNTS; i++) digest_i64(r.b[i]);
+    for (size_t i = 0; i < NUM_ACCOUNTS; i++) digest_i64(r.f[i]);
+    digest_i64(r.tag);
+}
 static int same(Reply a, Reply b) {
     for (size_t i = 0; i < NUM_ACCOUNTS; i++)
         if (a.b[i] != b.b[i] || a.f[i] != b.f[i]) return 0;
@@ -162,6 +179,9 @@ static void simulate(uint64_t seed, int broken) {
                 expected = state;
                 expected.tag = -1;
             }
+            digest_reply(candidate_result);
+            if (!same(expected, candidate_result))
+                shadow_disagreements++;
             enum signal sig = shadow_match;
             if (fault == 1) {
                 c->fault = "shadow_exit";
@@ -199,6 +219,7 @@ static void simulate(uint64_t seed, int broken) {
             require(c, recover(c, &state, &policy) == 0, "reopen");
         } else {
             require(c, plat_wal_sync(c) == 0, "sync");
+            digest_reply(result);
             c->index.records[c->index.count++] = r;
             acknowledged.records[acknowledged.count++] = r;
             state = result;
@@ -259,10 +280,12 @@ static uint64_t number(const char *s) {
 }
 int main(int argc, char **argv) {
     uint64_t seed = 1, runs = 2000;
-    int broken = 0, replay = 0;
+    int broken = 0, replay = 0, want_digest = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--selftest-fault"))
             broken = 1;
+        else if (!strcmp(argv[i], "--digest"))
+            want_digest = 1;
         else if (!strcmp(argv[i], "--runs") && i + 1 < argc)
             runs = number(argv[++i]);
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc)
@@ -280,5 +303,9 @@ int main(int argc, char **argv) {
     for (uint64_t i = 0; i < runs; i++)
         simulate(seed + i, broken);
     printf("PASS %" PRIu64 " deterministic schedules\n", runs);
+    if (want_digest)
+        printf("DIGEST fnv1a64 %016" PRIx64 " seed %" PRIu64 " runs %" PRIu64
+               " shadow_disagreements %" PRIu64 "\n",
+               digest, seed, runs, shadow_disagreements);
     return 0;
 }

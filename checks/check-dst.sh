@@ -12,3 +12,8 @@ for mode in --seed --replay-seed; do
   grep -Fx '{"seed":19,"step":0,"fault_injected":"disabled_sync","invariant_violated":"acknowledged_record_count"}' "$out/failure"
 done
 "$out/dst" --runs 2000
+# Reply digest over the pinned seeds 1..2000 (harness only; see platform_dst.c --digest).
+"$out/dst" --digest --seed 1 --runs 2000 > "$out/digest"
+cat "$out/digest"
+grep -Eqx 'PASS 2000 deterministic schedules' "$out/digest"
+grep -Eqx 'DIGEST fnv1a64 [0-9a-f]{16} seed 1 runs 2000 shadow_disagreements [0-9]+' "$out/digest"
