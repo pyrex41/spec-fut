@@ -23,7 +23,8 @@
 # "error: interrupted by the user", or "builder failed") but no failure could be
 # parsed, and when the log has no builder output at all. An empty or unreadable
 # log is a usage error (exit 2). So an unknown failure mode cannot pass as
-# "no worse".
+# "no worse". Exception: with --rc 0 (nix reported success) an empty log or one
+# without builder output is a cached success and yields no tuples.
 #
 # Match granularity: rackunit failures key on file:line. Uncaught errors with
 # no "path:line: " prefix key on module (or "-") plus first message line only,
@@ -33,8 +34,9 @@
 # Host tool (run on logs by the check owner); not used inside any flake check.
 set -eu
 export LC_ALL=C
+unset RF_RC  # set only by --subset --rc
 
-usage() { sed -n '2,32p' "$0" >&2; exit 2; }
+usage() { sed -n '2,33p' "$0" >&2; exit 2; }
 
 normalize() {
   check=$1; shift
@@ -42,7 +44,8 @@ normalize() {
   # validate outside the pipeline below, where an exit would be lost
   for log in "$@"; do
     [ -r "$log" ] || { echo "red-four-normalize: cannot read $log" >&2; exit 2; }
-    [ -s "$log" ] || { echo "red-four-normalize: empty log $log" >&2; exit 2; }
+    # an empty log is only acceptable as a cached success (--rc 0)
+    [ -s "$log" ] || [ "${RF_RC:-}" = 0 ] || { echo "red-four-normalize: empty log $log" >&2; exit 2; }
   done
   for log in "$@"; do
     awk -v check="$check" -v rc="${RF_RC:-}" '
@@ -129,7 +132,8 @@ normalize() {
         # nix exited nonzero (--rc) but the log shows no nix error: truncated
         if (rc != "" && rc != 0 && !failed) emit("-", "UNPARSED NONZERO RC WITHOUT NIX ERROR")
         # no builder output at all (eval error, killed before the build ran)
-        if (n == 0 && n_emit == 0) emit("-", "UNPARSED NO BUILDER OUTPUT")
+        # (allowed only with --rc 0: a cached successful build prints nothing)
+        if (n == 0 && n_emit == 0 && !(rc != "" && rc == 0)) emit("-", "UNPARSED NO BUILDER OUTPUT")
       }
     ' "$log"
   done | sort -u
