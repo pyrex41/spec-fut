@@ -15,6 +15,11 @@
 ;;       - any function whose body mentions a tainted name;
 ;;       - the parameters of a lambda passed as an argument to a call whose head
 ;;         mentions a tainted name (e.g. the branch thunks of (dom-if D));
+;;       - the pattern variables of a match / match* / match-let on a tainted
+;;         value;
+;;       - the parameter of a locally defined function (define (f p ...) ...)
+;;         at the position of a tainted argument in some call of f, and an
+;;         optional parameter whose default is tainted;
 ;;     Names are tracked by spelling, ignoring scope, so the lint over-approximates.
 ;;     Submodules (module+ / module / module*) are not linted.
 ;;  2. the module refers to residual.rkt or kir-pe.rkt anywhere (the definition
@@ -90,16 +95,45 @@
           [(keyword? (car x)) (loop (cddr x))]
           [else (cons (car x) (loop (cdr x)))])))
 
+;; Positional parameters of every (define (f p ...) ...) by name, in order:
+;; each is (cons name default-or-#f); a rest parameter is (cons name 'rest).
+;; Keyword arguments are skipped.
+(define (formals->params fs)
+  (let loop ([fs fs])
+    (cond [(symbol? fs) (list (cons fs 'rest))]
+          [(null? fs) '()]
+          [(not (pair? fs)) '()]
+          [(keyword? (car fs)) (loop (if (pair? (cdr fs)) (cddr fs) '()))]
+          [(symbol? (car fs)) (cons (cons (car fs) #f) (loop (cdr fs)))]
+          [(and (list? (car fs)) (= (length (car fs)) 2) (symbol? (caar fs)))
+           (cons (cons (caar fs) (list (cadar fs))) (loop (cdr fs)))]
+          [else (loop (cdr fs))])))
+(define (collect-functions data)
+  (define table (make-hasheq))
+  (let walk ([d data])
+    (when (pair? d)
+      (match d
+        [(list* 'define (cons f formals) _) #:when (symbol? f)
+         (hash-set! table f (formals->params formals))]
+        [_ (void)])
+      (when (list? d) (for-each walk d))))
+  table)
+
+(define match-heads '(match match*))
+
 ;; One pass over a datum; returns the names to add to the tainted set.
-(define (taint-pass d tainted)
+(define (taint-pass d tainted functions)
   (define found '())
   (define (add! xs) (set! found (append xs found)))
   (define (m? x) (mentions? x tainted))
   (let walk ([d d])
     (when (and (pair? d) (list? d) (not (submodule? d)) (not (eq? (car d) 'quote)))
       (match d
-        [(list 'define (cons f _) body ...) #:when (symbol? f)
-         (when (m? body) (add! (list f)))]
+        [(list 'define (cons f formals) body ...) #:when (symbol? f)
+         (when (m? body) (add! (list f)))
+         ;; An optional parameter whose default is tainted.
+         (for ([p (formals->params formals)])
+           (when (and (pair? (cdr p)) (m? (cadr p))) (add! (list (car p)))))]
         [(list 'define x e) #:when (symbol? x)
          (when (m? e) (add! (list x)))]
         [(list (or 'define-values 'match-define) pat e)
@@ -123,18 +157,37 @@
            (when (m? (cadr c)) (add! (binder-vars (car c)))))
          (when (and (= (length clause-lists) 2) (m? body))
            (for ([c (bindings-of (car clause-lists))]) (add! (binder-vars (car c)))))]
+        [(list* head scrutinee clauses) #:when (and (memq head match-heads) (m? scrutinee))
+         ;; Every pattern variable of a match on a tainted value.
+         (for ([c clauses] #:when (pair? c))
+           (add! (if (eq? head 'match*)
+                     (if (list? (car c)) (append-map pattern-vars (car c)) '())
+                     (pattern-vars (car c)))))]
+        [(list 'match-let bindings body ...) #:when (list? bindings)
+         (for ([c bindings] #:when (and (list? c) (= (length c) 2)))
+           (when (m? (cadr c)) (add! (pattern-vars (car c)))))]
         [(list* head args) #:when (m? head)
          (for ([a args])
            (match a
              [(list* (or 'lambda 'λ) params _) (add! (pattern-vars (cons 'params (if (list? params) params (list params)))))]
              [_ (void)]))]
         [_ (void)])
+      ;; A call of a locally defined function taints the parameter at the
+      ;; position of each tainted argument (a rest parameter takes the rest).
+      (define params (and (symbol? (car d)) (hash-ref functions (car d) #f)))
+      (when params
+        (for ([a (cdr d)] [i (in-naturals)] #:when (m? a))
+          (define fixed (filter (lambda (p) (not (eq? (cdr p) 'rest))) params))
+          (define rest (findf (lambda (p) (eq? (cdr p) 'rest)) params))
+          (cond [(< i (length fixed)) (add! (list (car (list-ref fixed i))))]
+                [rest (add! (list (car rest)))])))
       (for-each walk d)))
   found)
 
 (define (taint-fixpoint data)
+  (define functions (collect-functions (filter (lambda (d) (not (submodule? d))) data)))
   (let loop ([tainted (for/hasheq ([s seed-names]) (values s #t))])
-    (define new (remove-duplicates (append-map (lambda (d) (taint-pass d tainted)) data)))
+    (define new (remove-duplicates (append-map (lambda (d) (taint-pass d tainted functions)) data)))
     (define added (filter (lambda (s) (not (hash-ref tainted s #f))) new))
     (if (null? added) tainted
         (loop (for/fold ([t tainted]) ([s added]) (hash-set t s #t))))))
@@ -241,6 +294,15 @@
   (check-true (flags? "(define (helper D x) ((dom-lit D) x))\n(define (f D) (case (helper D 1) [(1) 'a] [else 'b]))\n"))
   ;; Branch thunk parameters of (dom-if D) are paths: no host test on them.
   (check-true (flags? "(define (f D c) ((dom-if D) #t c (lambda (p) (if p 1 2)) (lambda (q) 0)))\n"))
+  ;; Pattern variables of a match on a domain value.
+  (check-true (flags? "(define (f D s e env p) (match (k-eval D s e env p) [(term _ v) (if v 1 2)]))\n"))
+  (check-true (flags? "(define (f D t) (match-let ([(list a b) (term-value t)]) (when a b)))\n"))
+  (check-equal? (lint "(define (f e) (match e [(list a b) (if a 1 2)]))\n") '())
+  ;; Parameters of a local helper called with a domain value.
+  (check-true (flags? "(define (truthy x) (if x 1 2))\n(define (f D) (truthy ((dom-lit D) 1)))\n"))
+  (check-true (flags? "(define (g y . more) (when (car more) 1))\n(define (f D) (g 0 1 ((dom-lit D) 1)))\n"))
+  (check-true (flags? "(define (h D [w path]) (unless w 1))\n"))
+  (check-equal? (lint "(define (truthy x) (if x 1 2))\n(define (f D) (truthy 3))\n") '())
   ;; The env and path parameters are domain-valued.
   (check-true (flags? "(define (f env x) (if (hash-ref env x) 1 2))\n"))
   ;; The canary from the must-fail control (b), appended to the real interpreter.
