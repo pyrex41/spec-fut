@@ -16,7 +16,7 @@
         ./compiler/residual.rkt
         ./compiler/kir-sig.rkt ./compiler/test-fixtures/legacy-signature.rkt
         ./compiler/prims.rkt ./compiler/kir-interp.rkt ./compiler/kir-dom.rkt
-        ./compiler/kir-verify.rkt
+        ./compiler/kir-verify.rkt ./compiler/kir-pe.rkt
       ];
       layout = [ ./compiler/layout.rkt ./specs/checkout.json ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ];
       rollout = [ ./compiler/rollout-compiler.rkt ./specs/rollout-spec.rkt ./compiler/diagnostics.rkt ];
@@ -110,12 +110,14 @@
         # G1-05: the interpreter differentials (test-only fixture, bound to the G1-03
         # oracle goldens) and the binding-time lint of kir-interp.rkt run here too.
         # G1-07: kir-verify's unit tests (test-only fixture, neutral names).
+        # G1-09: the partial evaluator's unit tests and its 10k-corpus differential
+        # on the shipped specs (test-only fixture, bound to the oracle goldens).
         kir = check "kir-check" (core ++ [
           ./compiler/test-fixtures/interp-differential.rkt ./checks/check-kir-lint.rkt
-          ./compiler/test-fixtures/kir-verify-test.rkt
+          ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
         ]) [] []
-          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/interp-differential.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt";
+          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/interp-differential.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt";
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
           [ p.maude ] [] "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
