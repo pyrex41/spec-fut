@@ -100,6 +100,11 @@
           touch $out
         '';
       in {
+        # K-IR ledger-path unit tests only (G1-01). Green at G0, unlike `compiler`,
+        # which is red on the Q-IR modules. New K-IR test modules and lint scripts
+        # are appended to this command in the same commit that adds them.
+        kir = check "kir-check" core [] []
+          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt";
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
           [ p.maude ] [] "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
@@ -126,6 +131,11 @@
           [] [] "sh checks/check-docs.sh";
       });
       devShells = each (system: let p = nixpkgs.legacyPackages.${system}; in {
+        # Light shell for focused `raco test compiler/<module>.rkt` runs (G1-01).
+        kir = p.mkShell {
+          PLTCOLLECTS = "${rosette}:";
+          packages = [ p.racket p.z3 ];
+        };
         lynx = p.mkShell {
           PLTCOLLECTS = "${rosette}:";
           packages = [ p.beam27Packages.erlang p.beam27Packages.elixir p.racket p.z3 p.git ];
