@@ -1,19 +1,19 @@
 #lang racket
-(require json "../compiler/compiler.rkt" "../compiler/core.rkt" "../specs/ledger-policy.rkt"
-         (only-in "../compiler/sequent.rkt" term-value hi))
+;; The ledger oracle I(S, d) (G1-06): the K-IR interpreter's k-step under the
+;; concrete domain D-conc, over the elaborated clauses from checked-ledger. There
+;; is no dispatch, guard or update logic here (G1-DESIGN I3); the seed-42 corpus
+;; and the three output files are unchanged and pinned by checks/golden/ (G1-03).
+(require json "../compiler/compiler.rkt" "../specs/ledger-policy.rkt"
+         "../compiler/kir-sig.rkt" "../compiler/kir-interp.rkt" "../compiler/kir-dom.rkt"
+         (only-in "../compiler/sequent.rkt" hi))
 (define args (current-command-line-arguments))
 (define spec (call-with-input-file (vector-ref args 0) read-json))
 (define out (vector-ref args 1))
 (define n (hash-ref spec 'accounts))
+(define spec-sig (parse-signature spec))
 (define clauses (checked-ledger spec rules))
 (define (step b f e from to a)
-  (define env (hash "balances" (bounded-array b hi) "frozen" (bounded-array f 1)
-                    "from" from "to" to "amount" a))
-  (define (value expr) (term-value (eval-core expr env)))
-  (match (findf (lambda (row) (= e (first row))) clauses)
-    [(list tag guard nb nf) #:when (value guard)
-     (list (bounded-array-cells (value nb)) (bounded-array-cells (value nf)) tag)]
-    [_ (list b f -1)]))
+  (k-step D-conc spec-sig clauses (k-env spec-sig (list b f) e (list from to a))))
 (define (frame xs) (string-join (map number->string xs)))
 (define (tuple xs) (format "{~a}" (string-join (map number->string xs) ",")))
 (random-seed 42)
