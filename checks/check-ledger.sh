@@ -23,54 +23,78 @@ erlc -Werror -pa "$out" -o "$out" runtime/ledger_store_journal.erl runtime/ledge
 
 racket checks/oracle.rkt specs/ledger.json "$out"
 # Golden pins (G1-03). Failures are deferred so the independent catchers below
-# (worker cmp, Erlang replay, literal asserts) still run and report.
+# (worker cmp, Erlang replay, literal asserts) still run and report. Since the
+# cutover (G1-12) the emitted C/Erlang are lowerings of the residual, and these
+# oracle pins and the DST digest (check-dst.sh) are the drift guard; the
+# old-pipeline emitted-artifact pin (emit-old.sha256) is retired.
 golden=0
-sh checks/check-golden.sh files checks/golden/emit-old.sha256 "$out" || golden=1
 sh checks/check-golden.sh files checks/golden/ledger-v1.sha256 "$out" || golden=1
 mkdir -p "$out/v2-oracle"
 racket checks/oracle.rkt specs/ledger-v2.json "$out/v2-oracle"
 sh checks/check-golden.sh files checks/golden/ledger-v2.sha256 "$out/v2-oracle" || golden=1
-"$out/worker-san" < "$out/oracle-input" > "$out/oracle-results"
-cmp "$out/oracle-expected" "$out/oracle-results"
 
-# Side-by-side pe backend (G1-11a): kernel.c is the C lowering of the residual,
-# written under <out>/pe/ by `--backend pe`, and worker_app.c takes its -DKIR_PE
-# path (abi_valid/abi_step). Only -I<dir>/pe: the legacy kernel.c and
-# account_capacity.h must not be reachable from these builds. `--backend pe`
-# also rewrites <dir>/pe/<module>.erl with the same bytes the templates compile
-# wrote there (G1-11b; pe-c-test.rkt pins the byte identity), so the pe Erlang
-# replay below runs on the pe backend's Erlang.
-racket compiler/compiler.rkt --backend pe specs/ledger.json "$out" specs/ledger-policy.rkt
-racket compiler/compiler.rkt --backend pe specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
-pe_cc() { # $1 pe dir, $2 optimization level, then extra cc arguments
-  pe_dir=$1 pe_opt=$2; shift 2
-  cc -std=c99 -Wall -Wextra -Werror "$pe_opt" -fsanitize="$sanitizers" -fno-sanitize-recover=all \
-    -fno-omit-frame-pointer -DKIR_PE -I"$pe_dir" -Iworker worker/worker_app.c "$@"
-}
+# The workers built from the residual's kernel.c answer the oracle corpora, v1
+# and v2, at -O0 and -O2 under UBSan. The cmp is the catcher; the exit code is
+# checked after it (a lowering bug in the validator would otherwise stop the
+# script before the cmp reports).
+for opt in -O0 -O2; do
+  cc -std=c99 -Wall -Wextra -Werror "$opt" -fsanitize="$sanitizers" -fno-sanitize-recover=all \
+    -fno-omit-frame-pointer -I"$out" -Iworker worker/worker_app.c worker/platform_posix.c \
+    -o "$out/worker-ubsan$opt"
+  cc -std=c99 -Wall -Wextra -Werror "$opt" -fsanitize="$sanitizers" -fno-sanitize-recover=all \
+    -fno-omit-frame-pointer -I"$out/v2" -Iworker worker/worker_app.c worker/platform_posix.c \
+    -o "$out/worker-ubsan-v2$opt"
+done
+for w in worker-san worker-ubsan-O0 worker-ubsan-O2; do
+  rc=0
+  "$out/$w" < "$out/oracle-input" > "$out/oracle-results-$w" || rc=$?
+  cmp "$out/oracle-expected" "$out/oracle-results-$w"
+  [ "$rc" -eq 0 ]
+done
+for w in worker-v2 worker-ubsan-v2-O0 worker-ubsan-v2-O2; do
+  rc=0
+  "$out/$w" < "$out/v2-oracle/oracle-input" > "$out/v2-oracle/oracle-results-$w" || rc=$?
+  cmp "$out/v2-oracle/oracle-expected" "$out/v2-oracle/oracle-results-$w"
+  [ "$rc" -eq 0 ]
+done
+
+# Every kernel.c symbol is static: the worker object's only defined global is
+# worker_app, and the v2 object built with check-dst.sh's renames
+# (-Dworker_app=worker_app_v2 -Dstep=step_v2) has only worker_app_v2.
 # Defined global symbols of an object, one per line (Darwin's leading _ stripped).
-pe_globals() { ${NM:-nm} -g "$1" | awk 'NF >= 3 && $2 ~ /^[A-TV-Z]$/ { print $3 }' | sed 's/^_//'; }
-cc -std=c99 -Wall -Wextra -Werror -O2 -DKIR_PE -I"$out/pe" -Iworker -c worker/worker_app.c -o "$out/pe.o"
-cc -std=c99 -Wall -Wextra -Werror -O2 -DKIR_PE -Dworker_app=worker_app_v2 -I"$out/v2/pe" -Iworker \
-  -c worker/worker_app.c -o "$out/pe-v2.o"
-for pe_pair in "pe.o worker_app" "pe-v2.o worker_app_v2"; do
-  set -- $pe_pair
-  pe_got=$(pe_globals "$out/$1")
-  [ "$pe_got" = "$2" ] || { echo "FAIL pe $1 global symbols: '$pe_got' (want only $2)" >&2; exit 1; }
+globals() { ${NM:-nm} -g "$1" | awk 'NF >= 3 && $2 ~ /^[A-TV-Z]$/ { print $3 }' | sed 's/^_//'; }
+cc -std=c99 -Wall -Wextra -Werror -O2 -I"$out" -Iworker -c worker/worker_app.c -o "$out/app.o"
+cc -std=c99 -Wall -Wextra -Werror -O2 -Dworker_app=worker_app_v2 -Dstep=step_v2 -I"$out/v2" -Iworker \
+  -c worker/worker_app.c -o "$out/app-v2.o"
+for pair in "app.o worker_app" "app-v2.o worker_app_v2"; do
+  set -- $pair
+  got=$(globals "$out/$1")
+  [ "$got" = "$2" ] || { echo "FAIL $1 global symbols: '$got' (want only $2)" >&2; exit 1; }
 done
-for pe_opt in -O0 -O2; do
-  pe_cc "$out/pe" "$pe_opt" worker/platform_posix.c -o "$out/worker-pe$pe_opt"
-  pe_cc "$out/v2/pe" "$pe_opt" worker/platform_posix.c -o "$out/worker-pe-v2$pe_opt"
-  # The cmp is the catcher; the exit code is checked after it (a lowering bug in
-  # the validator would otherwise stop the script before the cmp reports).
-  pe_rc=0
-  "$out/worker-pe$pe_opt" < "$out/oracle-input" > "$out/pe/oracle-results$pe_opt" || pe_rc=$?
-  cmp "$out/oracle-expected" "$out/pe/oracle-results$pe_opt"
-  [ "$pe_rc" -eq 0 ]
-  "$out/worker-pe-v2$pe_opt" < "$out/v2-oracle/oracle-input" > "$out/v2/pe/oracle-results$pe_opt" || pe_rc=$?
-  cmp "$out/v2-oracle/oracle-expected" "$out/v2/pe/oracle-results$pe_opt"
-  [ "$pe_rc" -eq 0 ]
+echo "PASS residual workers = oracle-expected (v1, v2) at -O0 and -O2 (UBSan), only worker_app global"
+
+# Determinism (G1-12): two more compiles of each spec into fresh directories
+# must give the same file set and the same bytes as the compile above, for every
+# artifact except evidence/tv-time.json (wall-clock timing). Run before
+# check-mutations.rkt, which compiles into $out.
+files_of() { (cd "$1" && find . -type f ! -path ./evidence/tv-time.json | LC_ALL=C sort); }
+sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+for spec in ledger ledger-v2; do
+  for k in 1 2; do
+    mkdir -p "$out/det-$spec-$k"
+    racket compiler/compiler.rkt "specs/$spec.json" "$out/det-$spec-$k" specs/ledger-policy.rkt
+  done
+  ref=$(files_of "$out/det-$spec-1")
+  [ -n "$ref" ] || { echo "FAIL determinism $spec: no artifacts" >&2; exit 1; }
+  [ "$(files_of "$out/det-$spec-2")" = "$ref" ] || { echo "FAIL determinism $spec: file sets differ" >&2; exit 1; }
+  if [ "$spec" = ledger ]; then first="$out"; else first="$out/v2"; fi
+  for f in $ref; do
+    a=$(sha_of "$out/det-$spec-1/$f") b=$(sha_of "$out/det-$spec-2/$f") c=$(sha_of "$first/$f")
+    [ "$a" = "$b" ] && [ "$a" = "$c" ] || { echo "FAIL determinism $spec: $f differs ($a $b $c)" >&2; exit 1; }
+  done
+  echo "PASS determinism $spec: $(printf '%s\n' "$ref" | wc -l | tr -d ' ') artifacts byte-identical across three compiles"
 done
-echo "PASS pe backend: worker-pe and worker-pe-v2 = oracle-expected at -O0 and -O2 (UBSan), only worker_app global"
+rm -rf "$out"/det-*
 
 OUT="$out" erl -noshell -pa "$out" -eval '
 D=os:getenv("OUT"),
@@ -150,23 +174,14 @@ cmp "$out/before" "$JOURNAL"
 
 racket checks/check-mutations.rkt "$out"
 
-# Side-by-side Erlang lowered from the residual (G1-11b): compiled warning-free,
-# then replayed in a separate VM whose code path holds only the pe modules (the
-# template-built ledger_ref.beam in $out is never on it) against the v1 and v2
-# oracle corpora. Only the side-by-side checks (this replay and the pe C build
-# above) consume $out/pe until the cutover (G1-12).
-erlc -Werror -o "$out/pe" "$out/pe/ledger_ref.erl"
-erlc -Werror -o "$out/v2/pe" "$out/v2/pe/ledger_ref_v2.erl"
-OUT="$out" erl -noshell -pa "$out/pe" -pa "$out/v2/pe" -eval '
+# The v2 Erlang module (compiled into $out with the runtime above) replays the
+# v2 oracle corpus; the v1 module replays the v1 corpus inside the VM above.
+OUT="$out" erl -noshell -pa "$out" -eval '
 D=os:getenv("OUT"),
-Replay=fun(M,Dir,Terms)->
- Beam=code:which(M), true=lists:prefix(filename:join(D,Dir),Beam),
- {ok,Cases}=file:consult(filename:join(D,Terms)),
- 10000=length(Cases),
- lists:foreach(fun({B,F,E,From,To,A,Expected})->Expected=M:step(B,F,E,From,To,A) end,Cases),
- io:format("PASS pe ~s replay: 10000 oracle cases (~s)~n",[M,Beam]) end,
-Replay(ledger_ref,"pe","oracle.terms"),
-Replay(ledger_ref_v2,"v2/pe","v2-oracle/oracle.terms"),
+{ok,Cases}=file:consult(filename:join(D,"v2-oracle/oracle.terms")),
+10000=length(Cases),
+lists:foreach(fun({B,F,E,From,To,A,Expected})->Expected=ledger_ref_v2:step(B,F,E,From,To,A) end,Cases),
+io:format("PASS ledger_ref_v2 replay: 10000 v2 oracle cases~n"),
 halt().'
 
 if [ "$golden" -ne 0 ]; then

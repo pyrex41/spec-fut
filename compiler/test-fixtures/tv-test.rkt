@@ -4,8 +4,10 @@
 ;;
 ;;  (1) compile-ledger prints nothing (the --json stdout contract: run-cli's one
 ;;      JSON object is the only stdout, check-mutations.rkt and cegis.rkt parse it);
-;;  (2) the emitted C/Erlang bytes are those of the old pipeline
-;;      (checks/golden/emit-old.sha256, G1-03): they still come from the templates;
+;;  (2) the emitted C/Erlang are the lowerings of the validated residuals that
+;;      <out>/<module>.rir records (G1-12: the residual is the only backend):
+;;      kernel.c = lower-kernel-c of the .rir step and valid, <module>.erl =
+;;      lower-erl of the .rir step, byte for byte;
 ;;  (3) <out>/<module>.rir holds the step and valid residuals, readable back;
 ;;      <out>/evidence/obligations.json reports TV1 and TV2 unsat, a positive
 ;;      range-node count, every row live, nothing pruned, and per row the erased
@@ -22,13 +24,13 @@
   (require rackunit json racket/runtime-path racket/match racket/list racket/string racket/file racket/port
            (only-in racket/base sha256-bytes) (only-in file/sha1 bytes->hex-string)
            "../compiler.rkt" "../residual.rkt" "../diagnostics.rkt"
+           (only-in "../kir-sig.rkt" parse-signature) (only-in "../lower-erl.rkt" lower-erl)
            (submod "../kir-pe.rkt" test-hooks)
            (only-in "../../specs/ledger-policy.rkt" rules))
   (current-bitwidth #f)
 
   (define-runtime-path v1-path "../../specs/ledger.json")
   (define-runtime-path v2-path "../../specs/ledger-v2.json")
-  (define-runtime-path emit-old "../../checks/golden/emit-old.sha256")
   (define (load p) (call-with-input-file p read-json))
   (define (sha256-file p) (call-with-input-file p (lambda (in) (bytes->hex-string (sha256-bytes in)))))
 
@@ -36,7 +38,7 @@
   (define (compile-quietly spec dir)
     (with-output-to-string (lambda () (compile-ledger spec dir rules))))
 
-  ;; v1 into tmp, v2 into tmp/v2: the layout of check-ledger.sh and emit-old.sha256.
+  ;; v1 into tmp, v2 into tmp/v2: the layout of check-ledger.sh.
   (for ([spec-path (list v1-path v2-path)] [dir (list tmp (build-path tmp "v2"))])
     (define spec (load spec-path))
     (define label (path->string spec-path))
@@ -53,6 +55,13 @@
     (check-equal? (map prog-name progs) '(step valid) (format "~a: .rir holds step then valid" label))
     (check-equal? (string-append (residual->string (first progs)) (residual->string (second progs))) rir
                   (format "~a: .rir is the stable printer's output" label))
+    ;; (2) the emitted C/Erlang are the lowerings of exactly these residuals
+    (check-equal? (file->string (build-path dir "kernel.c"))
+                  (lower-kernel-c (parse-signature spec) (first progs) (second progs))
+                  (format "~a: kernel.c = lower-kernel-c(.rir step, .rir valid)" label))
+    (check-equal? (file->string (build-path dir (string-append module-name ".erl")))
+                  (lower-erl (first progs) module-name)
+                  (format "~a: ~a.erl = lower-erl(.rir step)" label module-name))
     ;; (3) obligations
     (define ob (call-with-input-file (build-path dir "evidence" "obligations.json") read-json))
     (define tv (hash-ref ob 'translation_validation))
@@ -78,17 +87,6 @@
     (check-equal? (hash-ref tt 'module) module-name)
     (printf "TV-TIME ~a accounts=~a specialize_ms=~a translation_validation_ms=~a\n"
             module-name (hash-ref tt 'accounts) (hash-ref tt 'specialize_ms) (hash-ref tt 'translation_validation_ms)))
-
-  ;; (2) C/Erlang bytes unchanged (every emit-old line, v1 and v2).
-  (define pins
-    (for/list ([line (file->lines emit-old)] #:unless (or (string=? line "") (string-prefix? line "#")))
-      (match (regexp-match #px"^([0-9a-f]{64})  (\\S+)$" line)
-        [(list _ h rel) (cons rel h)]
-        [_ (error 'golden "unparsable line ~s" line)])))
-  (check-equal? (length pins) 6)
-  (for ([pin pins])
-    (check-equal? (sha256-file (build-path tmp (car pin))) (cdr pin)
-                  (format "~a matches checks/golden/emit-old.sha256" (car pin))))
 
   ;; (3) pruning is reported: v1 plus an unreachable row compiles, TV still holds
   ;; (it compares against the unpruned k-step), and obligations.json lists it.

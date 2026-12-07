@@ -1,18 +1,18 @@
 #lang rosette
-;; TEST-ONLY (G1-11b). The side-by-side Erlang lowering on the shipped specs, v1
-;; and v2, through compile-ledger (the CLI's code path):
+;; TEST-ONLY (G1-11b, cut over at G1-12). The Erlang lowering on the shipped
+;; specs, v1 and v2, through compile-ledger (the CLI's code path):
 ;;
-;;  (1) <out>/pe/<module>.erl is written, is lower-erl of the step residual
+;;  (1) <out>/<module>.erl is written, is lower-erl of the step residual
 ;;      recorded in <out>/<module>.rir, and is byte-identical across two compiles;
 ;;  (2) its clause heads are pinned: one clause per transition id with the id
 ;;      literal at the selector position, per-clause `_` for unread parameters
 ;;      (the freeze row reads neither `to` nor `amount`, as the template's
 ;;      compiler.rkt per-clause `_` does today), and a whole-tuple catch-all;
-;;  (3) the legacy template output in <out> is untouched (still the emit-old pin
-;;      checked by tv-test.rkt) and differs from the pe module.
+;;  (3) there is one Erlang module: no side-by-side <out>/pe/ directory is
+;;      written any more (G1-12 retired the template backend).
 ;;
-;; erlc -Werror and the 10000-case oracle replay of the pe module run in the
-;; ledger check (checks/check-ledger.sh); the kir check has no Erlang.
+;; erlc -Werror and the 10000-case oracle replays (v1 and v2) of the module run
+;; in the ledger check (checks/check-ledger.sh); the kir check has no Erlang.
 ;; It names ledger rows, so it lives under test-fixtures/ (lower-erl.rkt stays
 ;; app-neutral). Never require it outside a `test` submodule.
 (module+ test
@@ -43,15 +43,15 @@
     (define label (path->string spec-path))
     (define module-name (hash-ref spec 'module "ledger_ref"))
     (check-equal? (compile-quietly spec dir) "" (format "~a: compile-ledger prints nothing" label))
-    (define pe-file (build-path dir "pe" (string-append module-name ".erl")))
-    (check-true (file-exists? pe-file) (format "~a: pe module written" label))
-    (define text (file->string pe-file))
+    (define erl-file (build-path dir (string-append module-name ".erl")))
+    (check-true (file-exists? erl-file) (format "~a: module written" label))
+    (define text (file->string erl-file))
     ;; (1) lower-erl of the recorded step residual
     (define step
       (parameterize ([read-accept-reader #f] [read-accept-lang #f])
         (sexp->prog (call-with-input-file (build-path dir (string-append module-name ".rir")) read))))
     (check-equal? (prog-name step) 'step)
-    (check-equal? (lower-erl step module-name) text (format "~a: pe module = lower-erl(.rir step)" label))
+    (check-equal? (lower-erl step module-name) text (format "~a: module = lower-erl(.rir step)" label))
     (check-true (string-prefix? text (format "-module(~a).\n-export([step/6]).\n\n" module-name)))
     ;; (2)
     (check-equal? (filter (lambda (l) (string-prefix? l "step(")) (string-split text "\n")) expected-heads
@@ -59,12 +59,11 @@
     (check-true (string-suffix? text "step(Arg0,Arg1,_,_,_,_) ->\n    {Arg0,Arg1,-1}.\n")
                 (format "~a: whole-tuple catch-all returns the state and the reject tag" label))
     ;; (3)
-    (define legacy (file->string (build-path dir (string-append module-name ".erl"))))
-    (check-not-equal? legacy text)
+    (check-false (directory-exists? (build-path dir "pe")) (format "~a: no pe/ directory" label))
     ;; (1) determinism: a second compile writes the same bytes
     (define again (build-path tmp (format "again-~a" module-name)))
     (check-equal? (compile-quietly spec again) "")
-    (check-equal? (file->string (build-path again "pe" (string-append module-name ".erl"))) text
-                  (format "~a: pe module is deterministic" label)))
+    (check-equal? (file->string (build-path again (string-append module-name ".erl"))) text
+                  (format "~a: module is deterministic" label)))
 
   (delete-directory/files tmp))

@@ -31,8 +31,9 @@
 (struct kvec (field cells) #:transparent)
 
 ;; K-IR expression -> (term sort D-value); sort is 'int, 'bool or 'array (a kvec).
-;; The nine forms of core.rkt's eval-core, with variable sorts taken from the
-;; signature and array limits from the signature's per-field bounds.
+;; The nine forms of the old eval-core (core.rkt, deleted at G1-12), with
+;; variable sorts taken from the signature and array limits from the signature's
+;; per-field bounds.
 (define (k-eval D s expr env path)
   (define (lit v) ((dom-lit D) v))
   (define (prim op . args) (apply (dom-prim D) op args))
@@ -160,4 +161,5 @@
     (hash-set h name v)))
 
 ;; Tests: kir-dom.rkt's test submodule (it needs the domains, which require this
-;; module); the spec differentials live in test-fixtures/interp-differential.rkt.
+;; module); the spec-level checks live in test-fixtures/pe-differential.rkt (and
+;; the G1-03 oracle goldens, through checks/oracle.rkt).

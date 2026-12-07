@@ -3,9 +3,15 @@ set -eu
 . ./checks/check-native.sh
 mkdir -p "$out/v2"
 racket compiler/compiler.rkt specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
+# v1 and v2 are linked into one binary. Every kernel.c symbol is static since
+# the cutover (G1-12), so only worker_app needs renaming; -Dstep=step_v2 is kept
+# and is harmless (no kernel.c or worker_app.c token is `step`).
 cc -std=c99 -Wall -Wextra -Werror -O2 -Dworker_app=worker_app_v2 -Dstep=step_v2 \
   -I"$out/v2" -Iworker -fsanitize="$sanitizers" -fno-sanitize-recover=all -fno-omit-frame-pointer \
   -c worker/worker_app.c -o "$out/v2.o"
+v2_globals=$(${NM:-nm} -g "$out/v2.o" | awk 'NF >= 3 && $2 ~ /^[A-TV-Z]$/ { print $3 }' | sed 's/^_//')
+[ "$v2_globals" = worker_app_v2 ] || { echo "FAIL v2.o global symbols: '$v2_globals' (want only worker_app_v2)" >&2; exit 1; }
+echo "PASS v2.o defines only worker_app_v2"
 sanitized worker/platform_dst.c "$out/v2.o" -o "$out/dst"
 for mode in --seed --replay-seed; do
   if "$out/dst" "$mode" 19 --selftest-fault > "$out/failure"; then exit 1; fi

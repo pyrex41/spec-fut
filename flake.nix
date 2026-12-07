@@ -109,30 +109,32 @@
         # K-IR ledger-path unit tests only (G1-01). Green at G0, unlike `compiler`,
         # which is red on the Q-IR modules. New K-IR test modules and lint scripts
         # are appended to this command in the same commit that adds them.
-        # G1-05: the interpreter differentials (test-only fixture, bound to the G1-03
-        # oracle goldens) and the binding-time lint of kir-interp.rkt run here too.
+        # G1-05: the binding-time lint of kir-interp.rkt runs here too (its
+        # interpreter differentials against eval-core were retired with eval-core
+        # at G1-12; the G1-03 oracle goldens and the DST digest guard drift since).
         # G1-07: kir-verify's unit tests (test-only fixture, neutral names).
         # G1-09: the partial evaluator's unit tests and its 10k-corpus differential
         # on the shipped specs (test-only fixture, bound to the oracle goldens).
         # G1-10: translation validation's unit tests (M5/M6 hooks, neutral names) and
-        # the shipped-spec fixture (compile-ledger: stdout empty, C/Erlang bytes =
-        # emit-old golden, .rir and evidence/ artifacts). checks/tv-time.rkt is the
+        # the shipped-spec fixture (compile-ledger: stdout empty, C/Erlang = the
+        # lowerings of the .rir residuals, .rir and evidence/ artifacts). checks/tv-time.rkt is the
         # check owner's timing harness; it is in the fileset but run by no check.
         # G1-11b: lower-erl's unit tests (neutral names) and the shipped-spec
         # fixture (pe/<module>.erl = lower-erl of the .rir step, pinned clause heads,
         # deterministic). erlc -Werror and the pe oracle replay run in `ledger`.
         # G1-11a: the emitters' unit tests (lower, lower-c, abi), the emitter purity
-        # check, and the pe C fixture (compile-ledger --backend pe on the shipped
-        # specs; builds worker_app.c -DKIR_PE with cc -Werror/UBSan, nm, corpus run).
+        # check, and the C fixture (compile-ledger on the shipped specs; builds
+        # worker_app.c with cc -Werror/UBSan, nm, corpus run).
+        # G1-12 (cutover): the residual is the only backend; no new modules.
         kir = check "kir-check" (core ++ posix ++ [
-          ./compiler/test-fixtures/interp-differential.rkt ./checks/check-kir-lint.rkt
+          ./checks/check-kir-lint.rkt
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
-          ./compiler/test-fixtures/tv-test.rkt ./checks/golden/emit-old.sha256 ./checks/tv-time.rkt
+          ./compiler/test-fixtures/tv-test.rkt ./checks/tv-time.rkt
           ./compiler/test-fixtures/erl-lower-test.rkt
           ./checks/check-emitter-purity.rkt ./compiler/test-fixtures/pe-c-test.rkt
         ]) [] []
-          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/interp-differential.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt";
+          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt";
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
           [ p.maude ] [] "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
@@ -148,7 +150,7 @@
           ./checks/check-ledger.sh ./checks/check-native.sh ./checks/oracle.rkt
           ./checks/check-mutations.rkt ./checks/shadow-fault.c
           ./checks/ledger_store_check.erl ./checks/ledger_migration_check.erl
-          ./checks/check-golden.sh ./checks/golden/SEMANTICS_VERSION ./checks/golden/emit-old.sha256
+          ./checks/check-golden.sh ./checks/golden/SEMANTICS_VERSION
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
         ]) [ p.beam27Packages.erlang ] [] "sh checks/check-ledger.sh";
         query = check "query-check" (qcore ++ core ++ layout ++ rollout ++ [

@@ -12,8 +12,9 @@
 # with the racket on PATH (use the flake devShell: nix develop .#kir) and writes:
 #   ledger-v1.sha256  oracle-input, oracle-expected, oracle.terms (v1 spec)
 #   ledger-v2.sha256  the same files from a second oracle run on the v2 spec
-#   emit-old.sha256   kernel.c, account_capacity.h, ledger_ref.erl (v1) and
-#                     v2/kernel.c, v2/account_capacity.h, v2/ledger_ref_v2.erl
+#   (emit-old.sha256, the old pipeline's emitted kernel.c, account_capacity.h
+#   and Erlang, was retired at G1-12 and is no longer written: re-blessing it
+#   from the residual backend would pin new output under the old-pipeline label.)
 #   dst.digest        the DIGEST line from FILE
 #   SEMANTICS_VERSION N
 # The racket path is recorded as "# env racket=..." so a later mismatch can be
@@ -64,6 +65,7 @@ export PLTUSERHOME="$tmp/racket-user"
 out="$tmp/out" stage="$tmp/stage"
 mkdir -p "$out/v2" "$out/v2-oracle" "$stage"
 cd "$root"
+# The compiles are kept so that a spec the compiler rejects cannot be blessed.
 racket compiler/compiler.rkt specs/ledger.json "$out" specs/ledger-policy.rkt
 racket compiler/compiler.rkt specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
 racket checks/oracle.rkt specs/ledger.json "$out"
@@ -85,8 +87,6 @@ manifest ledger-v1.sha256 "oracle corpus (seed 42) for specs/ledger.json" "$out"
   oracle-input oracle-expected oracle.terms
 manifest ledger-v2.sha256 "oracle corpus (seed 42) for specs/ledger-v2.json" "$out/v2-oracle" \
   oracle-input oracle-expected oracle.terms
-manifest emit-old.sha256 "old-pipeline emitted artifacts for v1 and v2 (retired at G1-12)" "$out" \
-  kernel.c account_capacity.h ledger_ref.erl v2/kernel.c v2/account_capacity.h v2/ledger_ref_v2.erl
 {
   echo "# DST reply digest (checks/check-dst.sh), SEMANTICS_VERSION $semver"
   echo "# source log sha256 $(sha256 "$dstlog")"
@@ -95,7 +95,7 @@ manifest emit-old.sha256 "old-pipeline emitted artifacts for v1 and v2 (retired 
 echo "$semver" > "$stage/SEMANTICS_VERSION"
 
 mkdir -p "$gold"
-for f in ledger-v1.sha256 ledger-v2.sha256 emit-old.sha256 dst.digest SEMANTICS_VERSION; do
+for f in ledger-v1.sha256 ledger-v2.sha256 dst.digest SEMANTICS_VERSION; do
   mv "$stage/$f" "$gold/$f"
 done
 echo "blessed checks/golden at SEMANTICS_VERSION $semver (racket $racket)"

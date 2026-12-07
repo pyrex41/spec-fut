@@ -1,18 +1,18 @@
 #lang racket/base
-;; TEST-ONLY (G1-11a). The pe backend's C lowering on the shipped specs, v1 and
-;; v2, through compile-ledger #:backend 'pe (the code path of `--backend pe`):
+;; TEST-ONLY (G1-11a, cut over at G1-12). The residual's C lowering on the
+;; shipped specs, v1 and v2, through compile-ledger (the CLI's code path; since
+;; G1-12 the residual is the only backend):
 ;;
-;;  (1) compile-ledger prints nothing, and writes only under <out>/pe/:
-;;      kernel.c, account_capacity.h, <module>.erl, <module>.rir,
-;;      evidence/obligations.json and evidence/tv-time.json; nothing at the top
-;;      level of <out>. <module>.erl and <module>.rir are byte-identical to the
-;;      templates backend's <out>/pe/<module>.erl (the G1-11b side-by-side
-;;      Erlang, which check-ledger.sh replays) and <out>/<module>.rir;
-;;  (2) pe account_capacity.h is byte-identical to the old pipeline's (the
-;;      checks/golden/emit-old.sha256 pin), so platform.h sees the same frame;
+;;  (1) compile-ledger takes no backend keyword, prints nothing, and writes
+;;      exactly kernel.c, account_capacity.h, <module>.erl, <module>.rir,
+;;      evidence/obligations.json and evidence/tv-time.json at the top level of
+;;      <out> (no pe/ directory);
+;;  (2) account_capacity.h is "#define NUM_ACCOUNTS <accounts>\n", the bytes the
+;;      old pipeline wrote (the retired emit-old pin), so platform.h sees the
+;;      same frame;
 ;;  (3) kernel.c defines only static functions, kir_step, kir_valid, abi_pack,
-;;      abi_valid and abi_step, and none of the template's C type names;
-;;  (4) worker/worker_app.c -DKIR_PE builds against <out>/pe with
+;;      abi_valid and abi_step, and none of the old template's C type names;
+;;  (4) worker/worker_app.c builds against <out> with
 ;;      -std=c99 -Wall -Wextra -Werror at -O0 and -O2 with UBSan
 ;;      (-fno-sanitize-recover=all), and its object exports exactly one global
 ;;      symbol, worker_app (`nm`);
@@ -22,7 +22,8 @@
 ;;      clauses does (the oracle's semantics), and exits 2 on a frame outside the
 ;;      signature domain.
 ;; The 10k-corpus cmp against oracle-expected and the v2 cmp against the v2
-;; golden oracle-expected run in checks/check-ledger.sh.
+;; golden oracle-expected run in checks/check-ledger.sh, as do the v2 object's
+;; nm check and the double-compile determinism compare.
 ;;
 ;; It names ledger fields, so it lives under test-fixtures/ (the emitters stay
 ;; app-neutral). Never require it outside a `test` submodule.
@@ -37,15 +38,8 @@
 
   (define-runtime-path v1-path "../../specs/ledger.json")
   (define-runtime-path v2-path "../../specs/ledger-v2.json")
-  (define-runtime-path emit-old "../../checks/golden/emit-old.sha256")
   (define-runtime-path worker-dir "../../worker")
   (define (load p) (call-with-input-file p read-json))
-  (define (sha256-file p) (call-with-input-file p (lambda (in) (bytes->hex-string (sha256-bytes in)))))
-  (define pins
-    (for/list ([line (file->lines emit-old)] #:unless (or (string=? line "") (string-prefix? line "#")))
-      (match (regexp-match #px"^([0-9a-f]{64})  (\\S+)$" line)
-        [(list _ h rel) (cons rel h)]
-        [_ (error 'golden "unparsable line ~s" line)])))
 
   (define (tool name)
     (or (let ([env (getenv (string-upcase name))]) (and env (find-executable-path env)))
@@ -79,68 +73,62 @@
     (check-equal? rc 0 label)
     o)
 
-  (define tmp (make-temporary-directory "g1-11a-pe~a"))
+  (define tmp (make-temporary-directory "g1-12-c~a"))
   (define (rel-files dir)
     (sort (for/list ([p (in-directory dir)] #:when (file-exists? p))
             (path->string (find-relative-path dir p)))
           string<?))
 
-  (for ([spec-path (list v1-path v2-path)] [tag '("v1" "v2")] [pin-prefix '("" "v2/")])
+  ;; (1) The CLI's only shape: no keyword arguments (the --backend switch is gone).
+  (let-values ([(required allowed) (procedure-keywords compile-ledger)])
+    (check-equal? (list required allowed) '(() ()) "compile-ledger takes no keyword arguments"))
+
+  (for ([spec-path (list v1-path v2-path)] [tag '("v1" "v2")])
     (define spec (load spec-path))
     (define s (parse-signature spec))
     (define n (hash-ref spec 'accounts))
     (define module-name (hash-ref spec 'module "ledger_ref"))
     (define out (build-path tmp tag))
-    (define pe (build-path out "pe"))
     (define label (format "~a (~a)" tag module-name))
 
     ;; (1)
-    (check-equal? (with-output-to-string (lambda () (compile-ledger spec out rules #:backend 'pe))) ""
-                  (format "~a: compile-ledger --backend pe prints nothing" label))
+    (check-equal? (with-output-to-string (lambda () (compile-ledger spec out rules))) ""
+                  (format "~a: compile-ledger prints nothing" label))
     (check-equal? (rel-files out)
-                  (sort (list "pe/account_capacity.h" "pe/kernel.c" (format "pe/~a.erl" module-name)
-                              (format "pe/~a.rir" module-name)
-                              "pe/evidence/obligations.json" "pe/evidence/tv-time.json")
+                  (sort (list "account_capacity.h" "kernel.c" (format "~a.erl" module-name)
+                              (format "~a.rir" module-name)
+                              "evidence/obligations.json" "evidence/tv-time.json")
                         string<?)
-                  (format "~a: only <out>/pe/ is written" label))
-    (define templates-out (build-path tmp (string-append tag "-templates")))
-    (check-equal? (with-output-to-string (lambda () (compile-ledger spec templates-out rules))) ""
-                  (format "~a: compile-ledger (templates) prints nothing" label))
-    (for ([pair (list (cons (format "~a.erl" module-name) (build-path "pe" (format "~a.erl" module-name)))
-                      (cons (format "~a.rir" module-name) (format "~a.rir" module-name)))])
-      (check-equal? (file->bytes (build-path pe (car pair)))
-                    (file->bytes (build-path templates-out (cdr pair)))
-                    (format "~a: pe/~a = templates backend's ~a" label (car pair) (cdr pair))))
-    (check-exn #rx"unknown backend" (lambda () (compile-ledger spec out rules #:backend 'erl)))
+                  (format "~a: exactly the six artifacts, at the top level of <out>" label))
 
     ;; (2)
-    (check-equal? (sha256-file (build-path pe "account_capacity.h"))
-                  (cdr (assoc (string-append pin-prefix "account_capacity.h") pins))
-                  (format "~a: account_capacity.h = emit-old pin" label))
+    (check-equal? (file->string (build-path out "account_capacity.h"))
+                  (format "#define NUM_ACCOUNTS ~a\n" n)
+                  (format "~a: account_capacity.h = the old pipeline's bytes" label))
 
     ;; (3)
-    (define kernel (file->string (build-path pe "kernel.c")))
+    (define kernel (file->string (build-path out "kernel.c")))
     (define top-level (filter (lambda (l) (regexp-match? #px"^[A-Za-z_]" l)) (string-split kernel "\n")))
     (check-true (andmap (lambda (l) (string-prefix? l "static ")) top-level)
                 (format "~a: every top-level definition is static" label))
     (check-equal? (for/list ([l top-level]) (cadr (regexp-match #px"([a-z_]+)\\(" l)))
                   '("kir_step" "kir_valid" "abi_pack" "abi_valid" "abi_step"))
     (for ([type '("AccountArray" "LedgerState" "set_cell")])
-      (check-false (string-contains? kernel type) (format "~a: no ~a in pe kernel.c" label type)))
+      (check-false (string-contains? kernel type) (format "~a: no ~a in kernel.c" label type)))
 
     ;; (4)
     (define warn '("-std=c99" "-Wall" "-Wextra" "-Werror"))
     (define san '("-fsanitize=undefined" "-fno-sanitize-recover=all" "-fno-omit-frame-pointer"))
-    (define incs (list "-DKIR_PE" (format "-I~a" pe) (format "-I~a" worker-dir)))
+    (define incs (list (format "-I~a" out) (format "-I~a" worker-dir)))
     (define app (path->string (build-path worker-dir "worker_app.c")))
     (define posix (path->string (build-path worker-dir "platform_posix.c")))
     (define workers
       (for/list ([opt '("-O0" "-O2")])
-        (define exe (build-path out (format "worker-pe~a" opt)))
+        (define exe (build-path tmp (format "~a-worker~a" tag opt)))
         (check-run (format "~a: cc ~a UBSan -Werror" label opt) cc
                    (append warn (list opt) san incs (list app posix "-o" (path->string exe))))
         exe))
-    (define obj (path->string (build-path out "worker-pe.o")))
+    (define obj (path->string (build-path tmp (format "~a-worker.o" tag))))
     (check-run (format "~a: cc -c" label) cc (append warn incs (list "-c" app "-o" obj)))
     (define globals
       (for*/list ([line (string-split (check-run (format "~a: nm" label) nm (list "-g" obj)) "\n")]
@@ -181,7 +169,7 @@
     (for ([exe workers])
       (define-values (rc got err) (run exe '() input))
       (check-equal? (list rc (first-diff got expected) err) (list 0 #f "")
-                    (format "~a: worker-pe = k-step (D-conc) on 3000 frames (~a)" label exe)))
+                    (format "~a: worker = k-step (D-conc) on 3000 frames (~a)" label exe)))
     ;; A frame outside the signature domain (negative cell) ends the worker with 2.
     (define-values (rc o _e)
       (run (first workers) '() (string-append (line (append (cons -1 (make-list (sub1 n) 0)) (make-list n 0) '(0 0 0 1))) "\n")))
