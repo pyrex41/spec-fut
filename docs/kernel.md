@@ -1,14 +1,30 @@
 # Ledger Kernels (`K-IR`)
 
-`compiler/core.rkt` is a small trusted Rosette kernel that checks N-account ledger transitions (`1 <= accounts <= 64`) for signed 64-bit arithmetic safety, array bounds, balance conservation, and non-negativity, then emits standalone C99 (`kernel.c`) and Erlang (`ledger_ref.erl`) from the same checked AST. User-supplied business rules run in an untrusted sequent layer (`compiler/sequent.rkt`) that can only narrow acceptance—never bypass kernel proofs.
+A K-IR spec declares its state, inputs and proof domain in a required `signature` block (`compiler/kir-sig.rkt`). `compiler/kir-verify.rkt` proves every transition row with Rosette and Z3: signed 64-bit arithmetic safety, array bounds, per-field cell bounds and conservation (`1 <= accounts <= 64`, `compiler/kir-sig.rkt:124-125`). An untrusted online partial evaluator (`compiler/kir-pe.rkt`) then specializes the single K-IR interpreter (`compiler/kir-interp.rkt`) to the spec. Every compile re-proves its residual program equivalent to the interpreter with Z3 (`compiler/kir-tv.rkt`). The standalone C99 (`kernel.c`) and Erlang (`ledger_ref.erl`) are lowerings of that one validated residual (`compiler/lower-c.rkt`, `compiler/lower-erl.rkt`, `compiler/abi.rkt`; `compiler/compiler.rkt:43-79`). User-supplied business rules run in an untrusted sequent layer (`compiler/sequent.rkt`). They can only narrow acceptance and can never bypass the proofs.
 
 ## A ledger spec in practice
 
-Each transition in `specs/ledger.json` is a 6-element JSON tuple: `[name, guard, next-balances, next-frozen, conservation-mode, protocol-effects]`.
+`specs/ledger.json` has three top-level keys: `accounts`, `signature` and `transitions`.
+
+- The signature names the state fields with their length and cell bounds (`balances` in `[0, INT64_MAX]` and `frozen` in `[0, 1]`, each of length 4), the selector (`event`), the inputs (`from`, `to`, `amount`) and the reject tag (`-1`).
+- It also names the conserved field and its delta input (`balances`, `amount`) and the contract table (`preserve: 0`, `credit: 1`, `debit: -1`).
+
+Each transition is a positional JSON tuple `[name, guard, <one update column per state field, in signature order>, contract, protocol-effects]` (`compiler/kir-sig.rkt:16-18`). For `specs/ledger.json` the tuple is `[name, guard, next-balances, next-frozen, contract, effects]`:
 
 ```json
 {
   "accounts": 4,
+  "signature": {
+    "state": [
+      {"name": "balances", "len": 4, "min": 0, "max": 9223372036854775807,
+       "diag": "balance", "conserved": {"delta": "amount"}},
+      {"name": "frozen", "len": 4, "min": 0, "max": 1, "diag": "frozen"}
+    ],
+    "selector": {"name": "event"},
+    "input": [{"name": "from"}, {"name": "to"}, {"name": "amount"}],
+    "output": {"tag": {"reject": -1}},
+    "contracts": {"preserve": 0, "credit": 1, "debit": -1}
+  },
   "transitions": [
     [
       "withdraw",
@@ -33,61 +49,82 @@ Compile it with the policy module:
 racket compiler/compiler.rkt specs/ledger.json /tmp/ledger-out specs/ledger-policy.rkt
 ```
 
-The compiler writes three files into `/tmp/ledger-out/`:
+The compiler computes everything before it writes anything, so a rejected spec writes nothing. On success it writes these files into `/tmp/ledger-out/` (`compiler/compiler.rkt:68-79`). The module name is the spec's `module` key, by default `ledger_ref` (`compiler/compiler.rkt:46`):
 
 | File | Role |
 | --- | --- |
-| `account_capacity.h` | Defines `NUM_ACCOUNTS` (`4` for `specs/ledger.json`, `1..64` supported) |
-| `kernel.c` | Pure C99 `step(...)` function with zero libc or heap dependencies |
-| `ledger_ref.erl` | Pure Erlang reference oracle used by differential tests and mutation checks |
+| `account_capacity.h` | The flat-word ABI header derived from the signature (`compiler/abi.rkt:8-16`). It defines `ABI_IN_WORDS`, `ABI_OUT_WORDS`, `ABI_STATE_WORDS`, the per-field `ABI_<field>_OFF/_LEN/_MIN/_MAX`, the selector and input offsets, `ABI_TAG_OFF`, `ABI_TAG_REJECT`, and the `InputFrame`/`OutputFrame` word arrays |
+| `kernel.c` | C99 lowering of the validated residuals. `kir_step` and `kir_valid` (`compiler/lower-c.rkt:7-11`) and the ABI adapter `abi_valid`/`abi_step` (`compiler/abi.rkt:24-27`) are all `static`, and the file includes only `<stdint.h>` (`compiler/compiler.rkt:84-88`) |
+| `ledger_ref.erl` | Erlang lowering of the step residual, with event-literal clause heads and an `abi/0` frame layout (`compiler/lower-erl.rkt:8-19`, `compiler/lower-erl.rkt:253`). Differential tests and mutation checks use it as the reference |
+| `ledger_ref.rir` | Stable print of the validated step and valid residual programs (`compiler/compiler.rkt:69-70`) |
+| `evidence/obligations.json` | The obligations kir-verify discharged and the ones the partial evaluator erased (`compiler/kir-tv.rkt:172`) |
+| `evidence/tv-time.json` | Specialization and translation-validation wall-clock times. These are not deterministic, so the double-compile compare skips this file (`compiler/compiler.rkt:72-76`, `checks/check-ledger.sh:78-80`) |
 
-## What the trusted kernel proves
+## What the verifier proves
 
-For every transition, `compiler/core.rkt` introduces fresh symbolic signed 64-bit pre-states (`balances[0..N-1]`, `frozen[0..N-1]`) and symbolic inputs (`from`, `to`, `amount`) inside `fresh-vc` (`compiler/vc-scope.rkt`), assuming the pre-state invariant (`0 <= balances[i] <= INT64_MAX`, `0 <= frozen[i] <= 1`). It then asks Z3 to prove:
+For each transition row, in row order, `compiler/kir-verify.rkt` does the following (`compiler/kir-verify.rkt:6-24`):
 
-1. **No signed 64-bit overflow or underflow:** Every `+` and `-` subexpression stays within `[-2^63, 2^63 - 1]` whenever the transition guard holds.
-2. **Array bounds safety:** Every `get` and `set` index satisfies `0 <= idx < N`.
-3. **Post-state preservation:** Every post-state balance remains non-negative and within signed 64-bit bounds, and every `frozen[i]` stays in `{0, 1}`.
-4. **Conservation mode:** Total balance `sum(balances')` matches the declared mode relative to `sum(balances)`:
+- It introduces one fresh symbolic integer per state cell, named by the field's `diag` key (`balance0..3`, `frozen0..3`), and one per input (`from`, `to`, `amount`) (`compiler/kir-verify.rkt:54-59`).
+- It assumes the signature domain: every cell lies within its field's `min`/`max`, and every input within its port bounds, which default to int64 (`compiler/kir-verify.rkt:70-74`).
+- It elaborates the guard and each update column through the sequent rules and evaluates them with the K-IR interpreter under the checking symbolic domain. Every obligation goes to Z3 in its own `fresh-vc` (`compiler/vc-scope.rkt`).
 
-| Mode | Proven obligation when guard holds |
+Z3 must prove:
+
+1. **`signed-range`.** No `+` or `-` subexpression leaves `[-2^63, 2^63 - 1]` while the guard holds.
+2. **`array-index`.** Every `get` and `set` index satisfies `0 <= idx < len` (`compiler/kir-interp.rkt:53-58`).
+3. **`array-value`.** Every post-state cell stays within its field's signature bounds (`compiler/kir-verify.rkt:97-98`).
+4. **Contracts** over the conserved field (`compiler/kir-verify.rkt:100-118`). Take `k` as the row's coefficient from the signature's contract table and `d` as the field's delta input:
+
+| Obligation | Proven when the guard holds |
 | --- | --- |
-| `"credit"` | `sum(balances') = sum(balances) + amount` and `sum(balances') <= INT64_MAX` |
-| `"debit"` | `sum(balances') = sum(balances) - amount` |
-| `"preserve"` | `sum(balances') = sum(balances)` (used by `transfer` and `freeze`) |
+| `conservation` | `sum(balances') = sum(balances) + k * amount`, where `credit` gives `k = 1`, `debit` gives `-1`, and `preserve` (`transfer`, `freeze`) gives `0` |
+| `total-supply` (only `k > 0`) | `sum(balances')` lies in `[max(INT64_MIN, len*min), INT64_MAX]` |
+| `inductive-supply` | the same range for `sum(balances')`, assuming the old sum lies in it |
 
-If any guard fails at runtime, the generated `step` function returns the pre-state unchanged with tag `-1`. Otherwise it returns the new state with the 0-based transition index (`0=deposit`, `1=withdraw`, `2=transfer`, `3=freeze`).
+After every row is verified, a row whose guard is unsatisfiable in the domain is dropped as unreachable (`compiler/kir-verify.rkt:119-137`).
+
+The meaning of a step is `k-step` (`compiler/kir-interp.rkt:124-133`). It runs the first row whose index equals the selector. If that row's guard holds, the result is the new state with the 0-based row index as tag (`0=deposit`, `1=withdraw`, `2=transfer`, `3=freeze`). Otherwise, or when no row matches, the result is the unchanged state with the signature's reject tag `-1` (`compiler/kir-interp.rkt:105-122`).
+
+## From verified rows to C and Erlang
+
+- **Specialize (untrusted).** `specialize` (`compiler/kir-pe.rkt:244`) runs the interpreter under a partial-evaluation domain over the reachable rows. The result is a residual `step` program and a residual `valid` program in the closed residual IR (`compiler/residual.rkt:2-6`).
+- **Translation validation (trusted).** `translation-validate` (`compiler/kir-tv.rkt:196`) checks three things on every compile. A failure is a `"stage": "specialize"` diagnostic (`compiler/kir-tv.rkt:22-25`):
+  - TV1: the step residual equals `k-step` over all rows, unpruned, on every frame in the domain. The valid residual equals the signature bounds check on every int64 frame (`compiler/kir-tv.rkt:7-11`).
+  - TV2: every `+`/`-` node of the final residual stays in int64 under its path condition. That is what lets the C lowering use plain `int64_t` arithmetic without undefined behaviour (`compiler/kir-tv.rkt:12-15`).
+  - The obligations the partial evaluator erased are a subset of the ones kir-verify discharged (`compiler/kir-tv.rkt:16-18`).
+- **Lowering.** The lowerings print the validated residuals. They are app-neutral and import only the residual grammar and the signature (`compiler/lower.rkt:2-3`, `compiler/lower-c.rkt:2-4`). `checks/check-emitter-purity.rkt` keeps application names out of their sources.
 
 ## Extensible sequent rules (`specs/ledger-policy.rkt`)
 
-Domain policies live outside the trusted kernel as `define-rule` clauses in `compiler/ledger-rules.rkt` and user modules like `specs/ledger-policy.rkt`. For example, `specs/ledger-policy.rkt` enforces that withdrawals from frozen accounts are impossible and that `transfer` always requires `amount > 0`:
+The core sequent rules live in `compiler/ledger-rules.rkt` (`compiler/ledger-rules.rkt:42-44`). A user module such as `specs/ledger-policy.rkt` can add `define-rule` clauses. They are tried before the core rules (`compiler/compiler.rkt:44`, `compiler/sequent.rkt:42-48`). `specs/ledger-policy.rkt` defines one business predicate, `positive-amount`, which elaborates to `(> x 0)` and is then checked by the core rules (`specs/ledger-policy.rkt:5-9`):
 
 ```racket
-(define-rule (withdraw-unfrozen G recur) (list 'policy 'withdraw guard nb nf) ()
-  => (begin
-       (unless (unsat? (fresh-vc
-                        (define-values (b f from to a) (symbolic-env))
-                        (verify (assert (implies (eval-bool guard b f from to a)
-                                                 (= (list-ref f from) 0))))))
-         (raise-diagnostic "frozen account may withdraw"))
-       (term 'policy-ok #t)))
+;; Business-level predicates elaborate to expressions checked by the core rules.
+(define-rule (positive-amount G recur) (list "positive-amount" x)
+  ([result <- G (list ">" x 0) 'bool]) => result)
+
+(define rules (list positive-amount))
 ```
 
-Policies are checked with a bounded sequent derivation fuel of `128` steps (`compiler/sequent.rkt`).
+A rule may also carry its own `verify` obligations, which are discharged under the rule's context (`compiler/sequent.rkt:26-40`). Elaboration runs with a sequent derivation fuel of `128` steps (`compiler/kir-verify.rkt:87-88`).
 
 ## LCF isolation (`compiler/vc-scope.rkt`)
 
 Because policy modules are user-extensible, the compiler enforces an LCF-style trusted boundary:
 
-* **Concrete ASTs only:** `core.rkt` rejects any non-concrete (symbolic) AST node before verification or code emission.
-* **Isolated solver contexts:** Every verification condition runs inside `(fresh-vc ...)`, which installs a clean `vc`, checks that no ambient path condition leaked in, and restores state on exit.
-* **Explicit rejection tests:** `compiler/compiler.rkt` ships unit tests verifying that three hostile policy patterns—`unchecked` (trying to emit code without kernel checking), `ambient` (leaking a Rosette `assume` from a rule into the kernel), and `nested-symbolic` (smuggling a symbolic AST term)—are all rejected.
+* **Concrete ASTs only.** kir-verify applies `concrete-tree?` (`compiler/core.rkt:15-18`) to every elaborated AST before evaluating or specializing it, and rejects symbolic terms (`compiler/kir-verify.rkt:89`).
+* **Isolated solver contexts.** Every verification condition runs inside `(fresh-vc ...)`. It installs a clean `vc`, checks that no ambient path condition leaked in, and restores state on exit.
+* **Explicit rejection tests.** `compiler/compiler.rkt` ships unit tests for four hostile rule patterns, and all four are rejected (`compiler/compiler.rkt:154-188`):
+  - `unchecked` tries to emit an unchecked expression.
+  - `wrong-sort` returns the wrong sort.
+  - `ambient` leaks a Rosette `assume` from a rule.
+  - `nested-symbolic` smuggles in a symbolic AST term.
 
-> A buggy policy module can falsely reject a valid spec, or fail to catch a domain bug, but it can never trick `core.rkt` into emitting C99 code with unchecked overflow, out-of-bounds indexing, or broken conservation.
+> A buggy policy module can falsely reject a valid spec, or fail to catch a domain bug. It can never get kir-verify to accept, or the compiler to emit, code with unchecked overflow, out-of-bounds indexing, out-of-bounds cells or broken conservation.
 
 ## Linear journal protocol (`compiler/protocol-rules.rkt`)
 
-The sixth element of each transition specifies its host durability protocol as a sequence of operations on a linear transaction token (`tx`). `compiler/protocol-rules.rkt` verifies every trace using a linear state machine before code generation:
+The last element of each transition specifies its host durability protocol as a sequence of operations on a linear transaction token (`tx`). kir-verify checks every trace with `check-protocol` (`compiler/kir-verify.rkt:126`), a linear state machine, before code generation:
 
 | Operation | Required token state | Next token state |
 | --- | --- | --- |
@@ -98,13 +135,18 @@ The sixth element of each transition specifies its host durability protocol as a
 
 Omitting `journal-sync` before `commit`, duplicating `commit`, or leaving an uncommitted token produces a `"stage": "protocol"` JSON diagnostic that `compiler/cegis.rkt` can repair automatically.
 
-## Unified N-account wire format
+## Flat-word wire format
 
-The POSIX worker (`worker/platform_posix.c`) and Erlang controller (`runtime/ledger_wire.erl`) exchange newline-delimited decimal lines carrying the full N-account frame:
+The frame layout comes from the signature (`compiler/kir-sig.rkt:226-229`):
 
-| Direction | Fields (`N = NUM_ACCOUNTS`) |
+- An input frame is the state fields' cells, flattened in signature order, then the selector, then the inputs.
+- An output frame is the state cells at the same offsets, then the tag.
+
+The POSIX worker (`worker/platform_posix.c:34-47`) and Erlang controller (`runtime/ledger_wire.erl`) exchange newline-delimited decimal lines of these words. For `specs/ledger.json`, with `N = 4` accounts:
+
+| Direction | Words (`ABI_IN_WORDS` / `ABI_OUT_WORDS`) |
 | --- | --- |
 | Request (controller → worker) | `b0 .. b(N-1) f0 .. f(N-1) event from to amount` (`2*N + 4` signed 64-bit ints) |
 | Response (worker → controller) | `b0 .. b(N-1) f0 .. f(N-1) tag` (`2*N + 1` signed 64-bit ints; `tag = -1` on reject) |
 
-Because `N` is parameterized cleanly from `1` to `64`, single-account and multi-account ledgers share one ABI, one wire codec, one worker loop, and one set of verification proofs. For optional Lean 4 translation validation directly on the compiled BEAM bytecode of `ledger_ref.erl` and `ledger_ref_v2.erl`, see [Lean 4 BEAM Proofs (Lynx)](lynx.md).
+The platforms move `ABI_IN_WORDS` and `ABI_OUT_WORDS` words and know nothing else about the spec (`worker/platform.h:5-8`). A spec with a different number of accounts or state fields therefore needs no platform edits; `checks/check-abi-width.sh` exercises a 5-cell spec. For optional Lean 4 translation validation directly on the compiled BEAM bytecode of `ledger_ref.erl` and `ledger_ref_v2.erl`, see [Lean 4 BEAM Proofs (Lynx)](lynx.md). Those proofs predate the G1 Erlang shape change and stay UNKNOWN until they are re-run.

@@ -1,8 +1,8 @@
 # Ledger projection
 
-A compiler and live runtime that specializes declarative specs into verified C99 workers, Erlang/OTP controllers, PostgreSQL/SQLite SQL, and responsive CSS—backed by Rosette, Maude, and deterministic simulation.
+A compiler and live runtime that specializes declarative specs into verified C99 workers (lowered from a residual program that Z3 translation-validates against the K-IR interpreter on every compile), Erlang/OTP controllers, PostgreSQL/SQLite SQL, and responsive CSS—backed by Rosette, Maude, and deterministic simulation.
 
-You write behavioral transitions (`K-IR`), relational and Datalog queries (`Q-IR`), rollout state machines (`T-IR`), and layout constraints in `specs/`. Small trusted Rosette kernels (`compiler/core.rkt` and `compiler/q-core.rkt`) check signed 64-bit arithmetic, conservation, linear journal effects, bag-level SQL equivalence, and semantic tenant isolation independently of user-extensible sequent rules. Erlang/OTP supervises the live control plane and durable commits; tiny, replaceable C99 workers execute pure transitions with zero mutable state of their own.
+You write behavioral transitions (`K-IR`), relational and Datalog queries (`Q-IR`), rollout state machines (`T-IR`), and layout constraints in `specs/`. Trusted Rosette verifiers (`compiler/kir-verify.rkt` with `compiler/kir-tv.rkt` for K-IR, `compiler/q-core.rkt` for Q-IR) check signed 64-bit arithmetic, conservation, linear journal effects, bag-level SQL equivalence, and semantic tenant isolation independently of user-extensible sequent rules. Erlang/OTP supervises the live control plane and durable commits; tiny, replaceable C99 workers execute pure transitions with zero mutable state of their own.
 
 Full guide: [`docs/README.md`](docs/README.md) (browse directly as Markdown, or build deployable HTML with `nix build --offline .#docs`).
 
@@ -11,7 +11,7 @@ Full guide: [`docs/README.md`](docs/README.md) (browse directly as Markdown, or 
 With locked Nix inputs and build dependencies cached locally:
 
 ```sh
-nix flake check --offline        # runs all 9 formal, DST, OTP, SQLite, Postgres, and docs checks
+nix flake check --offline        # runs all 11 formal, DST, OTP, SQLite, Postgres, and docs checks
 nix build --offline              # result/bin/ledger-worker (stripped C99 worker)
 nix build --offline .#queries    # result/{schema,queries}_{pg,sqlite}.sql
 nix build --offline .#checkout   # result/checkout.css
@@ -69,9 +69,11 @@ racket compiler/cegis.rkt --query --proposer mock specs/queries.json /tmp/repair
 
 | Check (`nix flake check`) | Script | What it proves or exercises |
 | :--- | :--- | :--- |
-| `compiler` | `raco test compiler/*.rkt` | Sequent rules, VC isolation, `core.rkt`, `q-core.rkt`, Datalog stratification, Maude mutations, CEGIS repairs |
+| `kir` | `raco test` over the K-IR modules + purity, lint and `checks/tcb-report.sh` | K-IR interpreter, verifier, partial evaluator, translation validation and lowerings; emitter purity; TCB report and module-classification gate |
+| `g1-mutants` | `checks/check-interp-mutants.sh` | Every interpreter/emitter mutant in `checks/mutants/` is killed by its catchers; no-op canary, alpha-rename, shape-variant, determinism and 5-cell ABI-width controls |
+| `compiler` | `raco test compiler/*.rkt` | Sequent rules, VC isolation, K-IR verifier, `q-core.rkt`, Datalog stratification, Maude mutations, CEGIS repairs |
 | `rollout` | `checks/check-rollout.sh` | Drift check (`cmp`) + Maude model check (`K=1,2,5`) for `equiv` & `migrate` rollouts |
-| `dst` | `checks/check-dst.sh` | 2,000 × 64 seeded crash/sync/rollout schedules (v1 & v2) under ASan/UBSan + `--selftest-fault` |
+| `dst` | `checks/check-dst.sh` | 2,000 × 64 seeded crash/sync/rollout schedules (v1 & v2) under ASan/UBSan (UBSan only on Darwin 27, `checks/check-native.sh:6-7`) + `--selftest-fault` + reply digest vs `checks/golden/dst.digest` |
 | `ledger` | `checks/check-ledger.sh` | 10,000-event oracle replay, shadow faults, live `v1 -> v2` migration, `SIGKILL` recovery, torn-journal refusal, split-brain sim |
 | `query` | `checks/check-query.sh` | Rosette K-relation equivalence & tenant non-interference + real SQLite exact bag differential check |
 | `postgres` | `checks/check-postgres.sh` | Ephemeral offline PostgreSQL: `CHECK` constraints, `Postgres == SQLite == q-core`, real `FOR UPDATE` epoch fencing |
@@ -94,7 +96,7 @@ racket compiler/cegis.rkt --query --proposer mock specs/queries.json /tmp/repair
 | Directory | Role |
 | :--- | :--- |
 | `specs/` | Declarative inputs (`ledger.json`, `ledger-v2.json`, `ledger-policy.rkt`, `rollout-spec.rkt`, `q-schema.json`, `queries.json`, `checkout.json`) |
-| `compiler/` | Compile-time formal brain—small trusted kernels (`core.rkt`, `q-core.rkt`), sequent engine (`sequent.rkt`, `vc-scope.rkt`), Datalog, `cogen`, and `cegis.rkt` |
+| `compiler/` | Compile-time formal brain: the K-IR signature, interpreter, verifier, translation validation and lowerings (`kir-sig`, `kir-interp`, `kir-dom`, `prims`, `kir-verify`, `kir-tv`, `residual`, `lower*`, `abi`; trusted set classified in `checks/tcb-report.sh`), the untrusted partial evaluator (`kir-pe.rkt`), the Q-IR kernel (`q-core.rkt`), sequent engine (`sequent.rkt`, `vc-scope.rkt`), Datalog, and `cegis.rkt` |
 | `runtime/` | Living Erlang/OTP control plane (`ledger_sup`, `ledger_ctl`, `ledger_transport_port`, `ledger_wire`, `ledger_store*`, `pg_port.c`) |
 | `worker/` | Replaceable C99 compute plane (`platform.h`, `worker_app.c`, POSIX, DST, and Solo5 backends) |
 | `generated/` | Checked-in reference snapshots verified for drift (`rollout.maude`, `ledger_rollout.erl`, `schema.sql`) |
@@ -115,7 +117,7 @@ racket compiler/cegis.rkt --query --proposer mock specs/queries.json /tmp/repair
 
 ## Tier 1.5: Lean 4 BEAM verification (`lynx/`)
 
-An optional, self-contained Mix project in [`lynx/`](lynx/README.md) uses [`josevalim/lynx`](https://github.com/josevalim/lynx) to prove properties directly on compiled BEAM bytecode inside Lean 4's kernel (zero `sorry`, zero `native_decide`, exported via `LYNX_EXPORT=1`) without touching the 9 offline Nix checks:
+An optional, self-contained Mix project in [`lynx/`](lynx/README.md) uses [`josevalim/lynx`](https://github.com/josevalim/lynx) to prove properties directly on compiled BEAM bytecode inside Lean 4's kernel (zero `sorry`, zero `native_decide`, exported via `LYNX_EXPORT=1`) without touching the 11 offline Nix checks:
 
 ```sh
 nix develop .#lynx        # Erlang, Elixir, Racket, Z3 (install Lean >= 4.36.0 via elan)

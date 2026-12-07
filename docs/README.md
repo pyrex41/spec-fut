@@ -1,13 +1,13 @@
 # Start & Architecture
 
-**Ledger projection** compiles declarative specifications in `specs/` into verified C99 workers, Erlang/OTP controllers, PostgreSQL/SQLite SQL, and responsive CSS. A small trusted Rosette kernel checks arithmetic, conservation, linear journal effects, bag-level SQL equivalence, and semantic tenant isolation; OTP supervises the live control plane and durable storage while tiny C99 workers execute pure transitions with zero mutable state of their own.
+**Ledger projection** compiles declarative specifications in `specs/` into verified C99 workers, Erlang/OTP controllers, PostgreSQL/SQLite SQL, and responsive CSS. Trusted Rosette verifiers check arithmetic, conservation, linear journal effects, bag-level SQL equivalence, and semantic tenant isolation. The K-IR worker code is lowered from a residual program that Z3 re-validates against the K-IR interpreter on every compile ([Ledger kernels](kernel.md)); OTP supervises the live control plane and durable storage while tiny C99 workers execute pure transitions with zero mutable state of their own.
 
 ## Start
 
 With locked Nix inputs and build dependencies cached locally:
 
 ```sh
-nix flake check --offline        # run all 9 formal, DST, Erlang, SQLite, Postgres, and docs checks
+nix flake check --offline        # run all 11 formal, DST, Erlang, SQLite, Postgres, and docs checks
 nix build --offline              # build result/bin/ledger-worker (stripped C99 binary)
 nix build --offline .#queries    # emit verified PostgreSQL + SQLite SQL bundles
 nix build --offline .#checkout   # emit verified checkout CSS
@@ -45,19 +45,21 @@ racket compiler/compiler.rkt --json specs/ledger.json /tmp/out specs/ledger-poli
 {"ok":true}
 ```
 
-Inspect the generated C99 transition kernel (`/tmp/out/kernel.c`) and Erlang reference oracle (`/tmp/out/ledger_ref.erl`). Then break a guard—for example, remove the `frozen` check from `withdraw`—and re-run:
+Inspect the generated C99 transition kernel (`/tmp/out/kernel.c`), the Erlang reference oracle (`/tmp/out/ledger_ref.erl`), the validated residual (`/tmp/out/ledger_ref.rir`) and `/tmp/out/evidence/`. Then break a guard and re-run. For example, remove `["!=", "from", "to"]` from `transfer`. The compiler writes nothing, exits `1`, and prints the diagnostic on stderr (`compiler/diagnostics.rkt:21-29`). `checks/check-mutations.rkt:23-39` pins this case as rule `conservation`, transition `transfer`, with `from = to` in the model:
 
 ```json
 {
   "ok": false,
-  "stage": "sequent",
-  "rule": "withdraw-unfrozen",
-  "transition": "withdraw",
-  "expr": "(guard ...)",
-  "reason": "sequent premise failed",
-  "model": { "balance0": 100, "frozen0": 1, "from": 0, "amount": 1 }
+  "stage": "core",
+  "rule": "conservation",
+  "transition": "transfer",
+  "expr": "(\"set\" (\"set\" \"balances\" \"from\" (\"-\" (\"get\" \"balances\" \"from\") \"amount\")) \"to\" (\"+\" (\"get\" \"balances\" \"to\") \"amount\"))",
+  "reason": "cannot derive safety for (\"set\" (\"set\" \"balances\" \"from\" (\"-\" (\"get\" \"balances\" \"from\") \"amount\")) \"to\" (\"+\" (\"get\" \"balances\" \"to\") \"amount\"))",
+  "model": { "amount": 1, "balance0": 1, "balance1": 1, "balance2": 1, "balance3": 1, "from": 3, "frozen0": 0, "frozen1": 0, "frozen2": 0, "frozen3": 0, "to": 3 }
 }
 ```
+
+Z3 chooses the model values. The model keys are the signature's inputs followed by its `diag` cell keys (`compiler/kir-sig.rkt:210`).
 
 Every compiler front end (`compiler.rkt`, `q-compiler.rkt`, `layout.rkt`, `rollout-compiler.rkt`) uses the same `--json` diagnostic envelope. Counterexamples are concrete inputs that violate the rule and can be fed directly to `compiler/cegis.rkt` or an external proposer.
 
@@ -95,10 +97,12 @@ The runtime splits into two strictly separated planes so durable state never liv
 
 ## Flake checks and packages
 
-All nine checks run offline via `nix flake check --offline`:
+All eleven checks run offline via `nix flake check --offline`:
 
 | Check | Script or command | What it qualifies |
 | --- | --- | --- |
+| `kir` | `raco test` over the K-IR modules, plus `checks/check-emitter-purity.rkt`, `checks/check-kir-lint.rkt` and `checks/tcb-report.sh` | K-IR unit tests and differentials, emitter purity, the interpreter binding-time lint, and the TCB report with its module-classification gate |
+| `g1-mutants` | `checks/check-interp-mutants.sh` | Every interpreter and emitter mutant in `checks/mutants/` is caught by its listed catchers. Also the no-op canary, the alpha-rename, shape-variant, determinism and 5-cell ABI-width controls |
 | `compiler` | `raco test compiler/*.rkt` | Kernel proofs, LCF isolation, Q-IR, Datalog, rollout, layout, CEGIS |
 | `rollout` | `checks/check-rollout.sh` | Maude 6-property finite model check + generated artifact parity |
 | `layout` | `checks/check-layout.sh` | Z3 checkout layout optimization + integer viewport sweep (`320..2560px`) |
@@ -124,7 +128,7 @@ Buildable Nix packages:
 | Directory | Contents |
 | --- | --- |
 | `specs/` | Declarative inputs: `ledger.json`, `ledger-v2.json`, `ledger-policy.rkt`, `q-schema.json`, `queries.json`, `rollout-spec.rkt`, `checkout.json` |
-| `compiler/` | Trusted Rosette kernels (`core.rkt`, `q-core.rkt`), sequent engine (`sequent.rkt`, `vc-scope.rkt`), compilers, and `cegis.rkt` |
+| `compiler/` | K-IR signature, interpreter, verifier, translation validation and lowerings (`kir-*.rkt`, `prims.rkt`, `residual.rkt`, `lower*.rkt`, `abi.rkt`; the trusted set is classified in `checks/tcb-report.sh`), the untrusted partial evaluator (`kir-pe.rkt`), the Q-IR kernel (`q-core.rkt`), sequent engine (`sequent.rkt`, `vc-scope.rkt`), compilers, and `cegis.rkt` |
 | `runtime/` | Plain Erlang/OTP control plane (`ledger_sup.erl`, `ledger_ctl.erl`, `ledger_transport_port.erl`, `ledger_store*.erl`, `ledger_wire.erl`, `pg_port.c`) |
 | `worker/` | C99 worker loop (`worker_app.c`) and platform backends (`platform_posix.c`, `platform_dst.c`, `platform_solo5.c`) |
 | `generated/` | Checked-in reference outputs verified against the compilers (`rollout.maude`, `ledger_rollout.erl`, `schema.sql`) |
