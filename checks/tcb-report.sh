@@ -68,6 +68,7 @@ support compiler/diagnostics.rkt 36
 support compiler/vc-scope.rkt 6
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt
+untrusted compiler/spec-compat.rkt
 untrusted checks/check-kir-lint.rkt
 untrusted checks/check-emitter-purity.rkt
 untrusted checks/mutant-build.rkt

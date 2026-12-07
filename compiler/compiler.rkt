@@ -2,7 +2,7 @@
 (require json racket/match racket/string racket/file rosette/solver/smt/z3
          "sequent.rkt" "ledger-rules.rkt" "kir-verify.rkt"
          "diagnostics.rkt" "protocol-rules.rkt"
-         (only-in "kir-sig.rkt" parse-signature)
+         (only-in "kir-sig.rkt" parse-signature sig-fields sig-field-len)
          (only-in "kir-pe.rkt" specialize pe-result-step pe-result-valid pe-result-erased)
          (only-in "kir-tv.rkt" translation-validate)
          (only-in "residual.rkt" residual->string)
@@ -42,11 +42,13 @@
 ;; writes nothing.
 (define (compile-ledger spec out [extra '()])
   (define-values (all-clauses live manifest) (kir-verify spec (append extra ledger-rules)))
-  (define n (hash-ref spec 'accounts))
   (define module-name (hash-ref spec 'module "ledger_ref"))
   (unless (regexp-match? #px"^[a-z][a-z0-9_]*$" module-name)
     (error 'core "invalid module name"))
   (define s (parse-signature spec))
+  ;; The cell count for the timing record: the shared per-field len (G2-07; the
+  ;; top-level alias, when present, equals it, checked by spec-compat.rkt).
+  (define n (sig-field-len (car (sig-fields s))))
   (define t-pe (current-inexact-milliseconds))
   (define pe (with-diagnostics "specialize" "partial-evaluation" 'null (specialize s all-clauses live)))
   (define pe-ms (elapsed-ms t-pe))

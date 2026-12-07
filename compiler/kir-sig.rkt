@@ -31,10 +31,10 @@
 (define int64-max (sub1 (expt 2 63)))
 (define int64-min (- (expt 2 63)))
 
-;; accounts: the spec's cell count. fields: list of sig-field in state order.
-;; selector: sig-port. inputs: list of sig-port. reject: the output tag's reject value.
-;; contracts: alist (name . k) sorted by name.
-(struct sig (accounts fields selector inputs reject contracts) #:transparent)
+;; fields: list of sig-field in state order. selector: sig-port. inputs: list of
+;; sig-port. reject: the output tag's reject value. contracts: alist (name . k)
+;; sorted by name. The cell count is each field's len (G2-07: no top-level key).
+(struct sig (fields selector inputs reject contracts) #:transparent)
 ;; delta: #f, or the name of the input that moves the field's sum.
 (struct sig-field (name len min max diag delta) #:transparent)
 (struct sig-port (name min max) #:transparent)
@@ -99,13 +99,18 @@
       (when (member (car xs) seen) (fail rule "duplicate ~a ~s" what (car xs)))
       (loop (cdr xs) (cons (car xs) seen)))))
 
-(define (parse-field n i h)
+;; len0: state[0].len once it is validated (#f while parsing state[0]). Every
+;; field's len is an integer in 1..64 and all fields share one length (G1 frame
+;; shape, unchanged; per-field lengths are G2-13's type language).
+(define (parse-field len0 i h)
   (define where (format "signature.state[~a]" i))
   (need-obj where h)
   (only-keys where h '(name len diag min max) '(conserved))
   (define len (hash-ref h 'len))
-  (unless (equal? len n)
-    (fail "len" "~a.len is ~s but accounts is ~a" where len n))
+  (unless (and (exact-integer? len) (<= 1 len 64))
+    (fail "len" "~a.len must be an integer in 1..64, got ~s" where len))
+  (unless (or (not len0) (equal? len len0))
+    (fail "len" "~a.len is ~s but signature.state[0].len is ~a" where len len0))
   (define-values (lo hi) (bounds where h))
   (define delta
     (and (hash-has-key? h 'conserved)
@@ -115,20 +120,22 @@
   (sig-field (ident (format "~a.name" where) (hash-ref h 'name)) len lo hi
              (ident (format "~a.diag" where) (hash-ref h 'diag)) delta))
 
-;; spec: a jsexpr object (symbol keys) with `accounts`, `transitions`, `signature`.
+;; spec: a jsexpr object (symbol keys) with `transitions` and `signature`. Other
+;; top-level keys are not read here (a deprecated cell-count alias is checked,
+;; reject-only, by the untrusted compiler/spec-compat.rkt).
 (define (parse-signature spec)
   (unless (obj? spec) (fail "shape" "spec must be a JSON object"))
   (unless (hash-has-key? spec 'signature)
     (fail "missing" "spec has no signature; the signature block is required"))
-  (define n (hash-ref spec 'accounts #f))
-  (unless (and (exact-integer? n) (<= 1 n 64))
-    (fail "accounts" "accounts must be an integer in 1..64, got ~s" n))
   (define s (need-obj "signature" (hash-ref spec 'signature)))
   (only-keys "signature" s '(state selector input output contracts) '())
   (define state (hash-ref s 'state))
   (unless (and (list? state) (pair? state))
     (fail "shape" "signature.state must be a non-empty array"))
-  (define fields (for/list ([h state] [i (in-naturals)]) (parse-field n i h)))
+  (define field0 (parse-field #f 0 (car state)))
+  (define fields
+    (cons field0 (for/list ([h (cdr state)] [i (in-naturals 1)])
+                   (parse-field (sig-field-len field0) i h))))
   (define selector (port "signature.selector" (hash-ref s 'selector)))
   (unless (and (equal? (sig-port-min selector) int64-min) (equal? (sig-port-max selector) int64-max))
     (fail "range" "signature.selector takes no min/max"))
@@ -168,7 +175,7 @@
       (when (and (null? conserved) (not (zero? coef)))
         (fail "contract" "contract ~s has coefficient ~a but no state field is conserved" name coef))
       (cons name coef)))
-  (define result (sig n fields selector inputs reject contracts))
+  (define result (sig fields selector inputs reject contracts))
   ;; Diagnostic model keys must be unique (diag stems + index, and input names).
   (unique! "diag" "diagnostic key" (sig-model-keys result))
   (check-rows! result (hash-ref spec 'transitions #f))
@@ -264,8 +271,8 @@
   (define base-rows
     (list (list "inc" #t '("set" "xs" "src" 1) "ys" "grow" '())
           (list "nop" #t "xs" "ys" "keep" '())))
-  (define (spec [s base-sig] #:n [n 2] #:rows [rows base-rows])
-    (hasheq 'accounts n 'transitions rows 'signature s))
+  (define (spec [s base-sig] #:rows [rows base-rows])
+    (hasheq 'transitions rows 'signature s))
   (define (sig-set path v [s base-sig])
     (if (null? (cdr path)) (hash-set s (car path) v)
         (hash-set s (car path) (sig-set (cdr path) v (hash-ref s (car path))))))
@@ -316,17 +323,28 @@
   (rejects "row" (parse-signature (spec (sig-set '(state) (list cxs)))))
 
   ;; The signature is required.
-  (rejects "missing" (parse-signature (hasheq 'accounts 2 'transitions base-rows)))
-  ;; len must equal accounts (the G1-04 control: len 5, accounts 4).
-  (rejects "len" (parse-signature (spec (sig-set '(state)
-                                                 (list (field "xs" "x" (hasheq 'len 5 'conserved (hasheq 'delta "qty")))))
-                                        #:n 4 #:rows (list (list "nop" #t "xs" "keep" '())))))
+  (rejects "missing" (parse-signature (hasheq 'transitions base-rows)))
+  ;; All fields share one len (G2-07: compared with state[0], not a top-level
+  ;; key; the G1-04 top-level-key control moved to compiler/spec-compat.rkt).
   (rejects "len" (parse-signature (spec (state-set 1 'len 3))))
-  (rejects "len" (parse-signature (spec #:n 3)))
-  ;; accounts in 1..64.
-  (rejects "accounts" (parse-signature (spec #:n 0)))
-  (rejects "accounts" (parse-signature (spec #:n 65)))
-  (rejects "accounts" (parse-signature (hash-remove (spec) 'accounts)))
+  (rejects "len" (parse-signature (spec (state-set 0 'len 3))))
+  ;; len in 1..64, an integer.
+  (rejects "len" (parse-signature (spec (state-set 0 'len 0))))
+  (rejects "len" (parse-signature (spec (state-set 0 'len 65))))
+  (rejects "len" (parse-signature (spec (state-set 0 'len "2"))))
+  (rejects "len" (parse-signature (spec (state-set 1 'len 2.0))))
+  (rejects "len" (parse-signature (spec (hash-set base-sig 'state
+                                                  (list (field "xs" "x" (hasheq 'len 65 'conserved (hasheq 'delta "qty")))
+                                                        (field "ys" "y" (hasheq 'len 65)))))))
+  (check-equal? (map sig-field-len (sig-fields (parse-signature
+                                                (spec (hash-set base-sig 'state
+                                                                (list (field "xs" "x" (hasheq 'len 64 'conserved (hasheq 'delta "qty")))
+                                                                      (field "ys" "y" (hasheq 'len 64))))))))
+                '(64 64))
+  ;; Top-level keys other than signature and transitions are not read: the
+  ;; parse is the same with or without them.
+  (check-equal? (parse-signature (hash-set (spec) 'module "m")) s)
+  (check-equal? (parse-signature (hash-set (spec) 'cells 99)) s)
   ;; min/max in int64, min <= max.
   (rejects "range" (parse-signature (spec (state-set 0 'max (expt 2 63)))))
   (rejects "range" (parse-signature (spec (state-set 0 'min (- -1 (expt 2 63))))))

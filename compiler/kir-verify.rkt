@@ -31,7 +31,8 @@
 (require racket/match
          "sequent.rkt" "diagnostics.rkt" "vc-scope.rkt" "protocol-rules.rkt"
          (only-in "core.rkt" concrete-tree?)
-         "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt")
+         "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt"
+         (only-in "spec-compat.rkt" check-spec-compat!))
 (provide kir-verify rule-vars rule-sig)
 
 ;; Verification context visible to sequent rules while kir-verify runs.
@@ -50,6 +51,8 @@
   (unless (eq? (current-bitwidth) #f)
     (error 'core "kir-verify requires (current-bitwidth #f), got ~s" (current-bitwidth)))
   (define s (parse-signature spec))
+  ;; Deprecated top-level aliases (G2-07): reject-only, untrusted.
+  (check-spec-compat! spec s)
   (define fields (sig-fields s))
   (define cells
     (for/list ([f fields])

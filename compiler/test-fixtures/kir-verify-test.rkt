@@ -137,6 +137,26 @@
   (check-equal? (hash-ref (diag (lambda () (kir-verify (hash-remove (spec (list nop)) 'signature) ledger-rules)))
                           'stage)
                 "signature")
+  ;; G2-07: kir-verify calls the reject-only alias check (compiler/spec-compat.rkt).
+  ;; The must-fail control: alias 4 with one state field of len 5 is rejected by
+  ;; stage "signature", rule "accounts", although its signature parses.
+  (define one-field
+    (hasheq 'state (list (hasheq 'name "xs" 'len 5 'min 0 'max 1000 'diag "x"
+                                 'conserved (hasheq 'delta "qty")))
+            'selector (hasheq 'name "op")
+            'input (list (hasheq 'name "src") (hasheq 'name "qty"))
+            'output (hasheq 'tag (hasheq 'reject -1))
+            'contracts (hasheq 'keep 0)))
+  (define one-field-spec (hasheq 'transitions (list (list "nop" #t "xs" "keep" fx)) 'signature one-field))
+  (check-not-exn (lambda () (parse-signature (hash-set one-field-spec 'accounts 4))))
+  (define alias-bad (diag (lambda () (kir-verify (hash-set one-field-spec 'accounts 4) ledger-rules))))
+  (check-equal? (hash-ref alias-bad 'stage) "signature")
+  (check-equal? (hash-ref alias-bad 'rule) "accounts")
+  ;; The alias is optional: absent, or equal to the len, the spec verifies.
+  (check-false (diag (lambda () (kir-verify one-field-spec ledger-rules))))
+  (check-false (diag (lambda () (kir-verify (hash-set one-field-spec 'accounts 5) ledger-rules))))
+  (check-equal? (call-with-values (lambda () (kir-verify (hash-remove (spec (list grow nop)) 'accounts) ledger-rules)) list)
+                (call-with-values (lambda () (kir-verify (spec (list grow nop)) ledger-rules)) list))
   ;; The rules fail closed outside kir-verify (no signature in scope).
   (check-exn #rx"no signature in scope"
              (lambda () ((make-judgment ledger-rules) #t "xs" 8))))
