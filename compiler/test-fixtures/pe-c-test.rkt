@@ -167,8 +167,9 @@
       (or (for/first ([g gs] [w ws] [k (in-naturals)] #:unless (equal? g w)) (list k g w))
           (and (not (= (length gs) (length ws))) (list (min (length gs) (length ws)) 'replies (length gs) 'of (length ws)))))
     (for ([exe workers])
-      (check-false (first-diff (check-run (format "~a: ~a on the corpus" label exe) exe '() input) expected)
-                   (format "~a: worker-pe = k-step (D-conc) on 3000 frames" label)))
+      (define-values (rc got err) (run exe '() input))
+      (check-equal? (list rc (first-diff got expected) err) (list 0 #f "")
+                    (format "~a: worker-pe = k-step (D-conc) on 3000 frames (~a)" label exe)))
     ;; A frame outside the signature domain (negative cell) ends the worker with 2.
     (define-values (rc o _e)
       (run (first workers) '() (string-append (line (append (cons -1 (make-list (sub1 n) 0)) (make-list n 0) '(0 0 0 1))) "\n")))
