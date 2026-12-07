@@ -1,0 +1,19 @@
+M1 (G1-DESIGN 11.3, primary interpreter mutant): K-IR "<=" evaluated as (prim gt b a),
+i.e. strict "<". Interpreter only: no spec, emitter or check file changes. It survives
+kir-verify (guards only narrow); the emitted kernel.c and Erlang change, and the oracle
+goldens, the literal asserts Call(0,0,0,10) / Call(1,0,0,10) and the DST digest must catch it.
+Applied by a script to a scratch copy (G1-12: wf2/G1-12/run-M1.sh; G1-13: g1-mutants).
+
+diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
+index a2662ee..39d0d50 100644
+--- a/compiler/kir-interp.rkt
++++ b/compiler/kir-interp.rkt
+@@ -90,7 +90,7 @@
+                    ["=" (prim 'eq l r)]
+                    ["!=" (prim 'ne l r)]
+                    [">" (prim 'gt l r)]
+-                   ["<=" (prim 'le l r)]))]
++                   ["<=" (prim 'gt r l)]))]
+     [_ (error 'core "unknown K-IR form ~s" expr)]))
+ 
+ ;; The state field an update column denotes, read from the AST alone: a column is
