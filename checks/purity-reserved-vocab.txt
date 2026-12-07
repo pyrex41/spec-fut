@@ -1,0 +1,110 @@
+# Reserved vocabulary for checks/check-emitter-purity.rkt (G2-08; G2-DESIGN §8 F1).
+#
+# The purity check denies every name declared in specs/*.json in the K-IR
+# targets, except the generic words below, which trusted code legitimately
+# contains as schema keys or plain words. A spec may declare a name from this
+# list (for example a state field named `state`, INV-04) without turning `kir`
+# red. One token per line; `#` starts a comment line. A fixed denied token may
+# not appear here. Keep this list short: every entry is a spec name that the
+# check no longer denies.
+
+# K-IR operators and the C99 / Erlang reserved words (compiler/kir-sig.rkt
+# sig-keywords). kir-sig already refuses them as spec names.
+and
+get
+set
+sum
+true
+false
+auto
+break
+case
+char
+const
+continue
+default
+do
+double
+else
+enum
+extern
+float
+for
+goto
+if
+inline
+int
+long
+register
+restrict
+return
+short
+signed
+sizeof
+static
+struct
+switch
+typedef
+union
+unsigned
+void
+volatile
+while
+after
+andalso
+band
+begin
+bnot
+bor
+bsl
+bsr
+bxor
+catch
+cond
+div
+end
+fun
+let
+maybe
+not
+of
+or
+orelse
+receive
+rem
+try
+when
+xor
+
+# Spec schema keys that compiler/kir-sig.rkt reads by name
+# (parse-signature, parse-field, port).
+signature
+transitions
+module
+state
+selector
+input
+output
+tag
+reject
+contracts
+conserved
+delta
+diag
+name
+len
+min
+max
+type
+
+# Generic data words (G2-DESIGN §8 F1).
+id
+status
+value
+
+# `from` is a declared input name of specs/ledger.json, but it is also an
+# English word in a non-test diagnostic of compiler/lower-erl.rkt:158
+# ("dispatch-normal-form: selector ~a differs from ~a", pinned by the test at
+# lower-erl.rkt:430). Editing lower-erl.rkt is outside G2-08 (DAG §0.10), so the
+# word is reserved; the other input names (`to`, `amount`) stay denied.
+from

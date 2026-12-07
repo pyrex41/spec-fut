@@ -15,6 +15,22 @@
 ;;     identifier (get-balances) is caught, while short wire names (b, f, e, a, to,
 ;;     tag) are not substring-banned and "ledger" alone is not denied.
 ;;     Submodules are inspected too.
+;;  1b. Spec-derived denylist (G2-08; G2-DESIGN §8 F1). Every name declared in
+;;     any specs/*.json, minus the reserved vocabulary in
+;;     checks/purity-reserved-vocab.txt, is denied as well. Declared names:
+;;       K-IR specs (a `signature` key): state field names, diag stems, conserved
+;;         deltas, the selector and input names, contract names, transition
+;;         names and `module`;
+;;       Q-IR schema (`tables`): table and column names;
+;;       Q-IR queries (`queries`): query names and parameter names;
+;;       layout specs (only numbers): none.
+;;     Any other spec shape, or an unknown top-level key in a K-IR spec, is an
+;;     error, so a new kind of spec (G2 types/ports) cannot silently add no
+;;     names: the extraction must be extended when it is ratified. The derived
+;;     names apply to non-test top-level forms only (a top-level `module+`,
+;;     `module*` or `module` named `test` is skipped; test-hooks are not); a
+;;     derived name shorter than 4 characters applies to emitters (lower*.rkt,
+;;     abi.rkt) only. The fixed tokens of rule 1 still apply everywhere.
 ;;  2. Imports. The emitters (lower*.rkt and abi.rkt) may require, at module
 ;;     level, only residual.rkt, kir-sig.rkt and lower.rkt (the shared walker)
 ;;     plus collection libraries (no string module path other than those three,
@@ -34,12 +50,17 @@
 ;;
 ;; Fails closed: each of lower.rkt, lower-c.rkt, abi.rkt, residual.rkt and
 ;; prims.rkt must exist (a fileset omission must not make the check vacuous), and
-;; an unreadable or empty target is an error.
+;; an unreadable or empty target is an error. Likewise each of required-specs
+;; must exist in the specs directory, the reserved vocabulary must exist and be
+;; non-empty, and an unreadable or unrecognized spec is an error.
 ;;
-;; Usage: racket checks/check-emitter-purity.rkt [compiler-dir]
+;; Usage: racket checks/check-emitter-purity.rkt [compiler-dir [specs-dir]]
+;; (specs-dir defaults to the specs/ directory next to this script's checks/).
 (require racket/list racket/match racket/port racket/string racket/file racket/path racket/runtime-path
-         (only-in syntax/modresolve resolve-module-path-index))
-(provide denied-tokens purity-string purity-dir (struct-out violation))
+         json (only-in syntax/modresolve resolve-module-path-index))
+(provide denied-tokens purity-string purity-dir (struct-out violation)
+         spec-files spec-names-of-file spec-names read-reserved-vocab derived-tokens
+         reserved-vocab-path)
 
 (struct violation (file line message) #:transparent)
 
@@ -47,6 +68,8 @@
   '("NUM_ACCOUNTS" "AccountArray" "LedgerState" "deposit" "withdraw" "transfer" "freeze"
     "balances" "frozen" "ledger_ref"))
 (define required-targets '("lower.rkt" "lower-c.rkt" "abi.rkt" "residual.rkt" "prims.rkt"))
+(define required-specs '("ledger.json" "ledger-v2.json" "q-schema.json" "queries.json"))
+(define short-name-length 4) ; derived names shorter than this apply to emitters only
 (define allowed-emitter-imports '("residual.rkt" "kir-sig.rkt" "lower.rkt"))
 (define closure-allowed
   '("lower.rkt" "lower-c.rkt" "lower-erl.rkt" "abi.rkt" "residual.rkt" "kir-sig.rkt"
@@ -88,12 +111,136 @@
       [else (void)]))
   (reverse out))
 
-(define (denylist-violations file forms)
+;; A top-level test submodule: (module+ test ...), (module* test ...), (module test ...).
+(define (test-form? f)
+  (define d (syntax->datum f))
+  (and (pair? d) (memq (car d) '(module+ module* module))
+       (pair? (cdr d)) (eq? (cadr d) 'test)))
+
+;; Fixed tokens in every form; derived tokens (spec names) in non-test forms,
+;; short ones only in emitters.
+(define (denylist-violations file forms [derived '()])
+  (define derived-here
+    (filter (lambda (t) (or (emitter? file) (>= (string-length t) short-name-length))) derived))
   (for*/list ([f forms]
+              [test? (in-value (test-form? f))]
               [a (atoms f)]
               [tok (regexp-match* #px"[A-Za-z0-9_]+" (car a))]
-              #:when (member tok denied-tokens))
-    (violation file (cdr a) (format "denied token ~s in ~s" tok (car a)))))
+              #:when (or (member tok denied-tokens)
+                         (and (not test?) (member tok derived-here))))
+    (violation file (cdr a)
+               (if (member tok denied-tokens)
+                   (format "denied token ~s in ~s" tok (car a))
+                   (format "denied token ~s (a spec-declared name) in ~s" tok (car a))))))
+
+;; ---- Spec-derived names (G2-08) -------------------------------------------
+(define-runtime-path reserved-vocab-path "purity-reserved-vocab.txt")
+(define token-rx #px"^[A-Za-z0-9_]+$")
+
+;; The sorted specs/*.json paths of dir; every required spec must be present.
+(define (spec-files dir)
+  (unless (directory-exists? dir) (error 'emitter-purity "missing specs directory ~a" dir))
+  (define names (sort (for/list ([p (directory-list dir)]
+                                 #:when (regexp-match? #rx"[.]json$" (path->string p)))
+                        (path->string p))
+                      string<?))
+  (for ([r required-specs])
+    (unless (member r names) (error 'emitter-purity "missing spec ~a in ~a" r dir)))
+  (for/list ([n names]) (build-path dir n)))
+
+(define (spec-error file fmt . args)
+  (error 'emitter-purity "~a: ~a" file (apply format fmt args)))
+
+(define (need-list file where x)
+  (unless (list? x) (spec-error file "~a must be an array" where))
+  x)
+(define (need-hash file where x)
+  (unless (hash? x) (spec-error file "~a must be an object" where))
+  x)
+(define (need-ref file where h k)
+  (unless (hash-has-key? (need-hash file where h) k) (spec-error file "~a has no key ~a" where k))
+  (hash-ref h k))
+
+;; The names a spec file declares (see rule 1b), in file order with duplicates.
+(define (spec-names-of-file file)
+  (define j (with-handlers ([exn:fail? (lambda (e) (spec-error file "unreadable JSON: ~a" (exn-message e)))])
+              (call-with-input-file file read-json)))
+  (define (nm where x)
+    (unless (and (string? x) (regexp-match? token-rx x))
+      (spec-error file "~a must be a name of [A-Za-z0-9_] characters, got ~s" where x))
+    x)
+  (define (number-ish? v) (or (real? v) (and (list? v) (andmap real? v))))
+  (unless (hash? j) (spec-error file "a spec must be a JSON object"))
+  (define keys (sort (hash-keys j) symbol<?))
+  (cond
+    [(hash-has-key? j 'signature)
+     (for ([k keys] #:unless (memq k '(signature transitions module accounts)))
+       (spec-error file "K-IR spec has top-level key ~a, which the purity check does not know; extend spec-names-of-file" k))
+     (define s (need-hash file "signature" (hash-ref j 'signature)))
+     (append
+      (append* (for/list ([f (need-list file "signature.state" (need-ref file "signature" s 'state))] [i (in-naturals)])
+                 (define w (format "signature.state[~a]" i))
+                 (append (list (nm (format "~a.name" w) (need-ref file w f 'name))
+                               (nm (format "~a.diag" w) (need-ref file w f 'diag)))
+                         (if (hash-has-key? f 'conserved)
+                             (list (nm (format "~a.conserved.delta" w)
+                                       (need-ref file (format "~a.conserved" w) (hash-ref f 'conserved) 'delta)))
+                             '()))))
+      (list (nm "signature.selector.name"
+                (need-ref file "signature.selector" (need-ref file "signature" s 'selector) 'name)))
+      (for/list ([p (need-list file "signature.input" (need-ref file "signature" s 'input))] [i (in-naturals)])
+        (nm (format "signature.input[~a].name" i) (need-ref file (format "signature.input[~a]" i) p 'name)))
+      (for/list ([k (sort (hash-keys (need-hash file "signature.contracts" (need-ref file "signature" s 'contracts)))
+                          symbol<?)])
+        (nm "signature.contracts key" (symbol->string k)))
+      (for/list ([r (need-list file "transitions" (need-ref file "spec" j 'transitions))] [i (in-naturals)])
+        (unless (pair? r) (spec-error file "transitions[~a] must be a non-empty array" i))
+        (nm (format "transitions[~a] name" i) (car r)))
+      (if (hash-has-key? j 'module) (list (nm "module" (hash-ref j 'module))) '()))]
+    [(equal? keys '(tables))
+     (append* (for/list ([t (need-list file "tables" (hash-ref j 'tables))] [i (in-naturals)])
+                (define w (format "tables[~a]" i))
+                (cons (nm (format "~a.name" w) (need-ref file w t 'name))
+                      (for/list ([c (need-list file (format "~a.columns" w) (need-ref file w t 'columns))]
+                                 [k (in-naturals)])
+                        (define wc (format "~a.columns[~a]" w k))
+                        (nm (format "~a.name" wc) (need-ref file wc c 'name))))))]
+    [(equal? keys '(queries))
+     (append* (for/list ([q (need-list file "queries" (hash-ref j 'queries))] [i (in-naturals)])
+                (define w (format "queries[~a]" i))
+                (cons (nm (format "~a.name" w) (need-ref file w q 'name))
+                      (for/list ([p (need-list file (format "~a.params" w) (hash-ref (need-hash file w q) 'params '()))]
+                                 [k (in-naturals)])
+                        (unless (pair? p) (spec-error file "~a.params[~a] must be a non-empty array" w k))
+                        (nm (format "~a.params[~a] name" w k) (car p))))))]
+    [(and (pair? keys) (for/and ([v (in-hash-values j)]) (number-ish? v))) '()] ; layout: no names
+    [else (spec-error file "unrecognized spec shape (top-level keys ~a); extend spec-names-of-file" keys)]))
+
+;; Sorted, de-duplicated names declared across files.
+(define (spec-names files)
+  (sort (remove-duplicates (append* (map spec-names-of-file files))) string<?))
+
+;; The reserved vocabulary: one token per line; blank lines and lines starting
+;; with # are ignored. Fails closed on a missing/empty file, a malformed or
+;; duplicate entry, or an entry that is a fixed denied token.
+(define (read-reserved-vocab [path reserved-vocab-path])
+  (unless (file-exists? path) (error 'emitter-purity "missing reserved vocabulary ~a" path))
+  (define words
+    (for/list ([l (file->lines path)]
+               #:unless (regexp-match? #px"^\\s*(#.*)?$" l))
+      (define w (string-trim l))
+      (unless (regexp-match? token-rx w)
+        (error 'emitter-purity "~a: malformed entry ~s" path l))
+      (when (member w denied-tokens)
+        (error 'emitter-purity "~a: ~s is a fixed denied token and cannot be reserved" path w))
+      w))
+  (when (null? words) (error 'emitter-purity "~a is empty" path))
+  (cond [(check-duplicates words) => (lambda (d) (error 'emitter-purity "~a: duplicate entry ~s" path d))])
+  words)
+
+;; names - reserved - the fixed tokens (those are checked everywhere already).
+(define (derived-tokens names reserved)
+  (for/list ([n names] #:unless (or (member n reserved) (member n denied-tokens))) n))
 
 
 ;; forms: every top-level form. Requires are restricted at module level only;
@@ -119,12 +266,13 @@
       [else '()])))
 
 ;; Checks one module's text; name is its file name (decides emitter rules).
-(define (purity-string text name [source name])
+;; derived: the spec-derived denied tokens (rule 1b).
+(define (purity-string text name [source name] #:derived [derived '()])
   (define forms (read-forms text source))
-  (append (denylist-violations name forms)
+  (append (denylist-violations name forms derived)
           (if (emitter? name) (import-violations name forms) '())))
 
-(define (purity-dir dir)
+(define (purity-dir dir #:derived [derived '()])
   (unless (directory-exists? dir) (error 'emitter-purity "missing directory ~a" dir))
   (define names (sort (filter target? (map path->string (directory-list dir))) string<?))
   (for ([r required-targets])
@@ -132,7 +280,7 @@
   (values names
           (append* (for/list ([n names])
                      (purity-string (call-with-input-file (build-path dir n) port->string) n
-                                    (build-path dir n))))))
+                                    (build-path dir n) #:derived derived)))))
 
 (define (dir-of p) (let-values ([(base _n _d) (split-path p)]) (simplify-path base)))
 (define (file-name-of p) (let-values ([(_b n _d) (split-path p)]) (path->string n)))
@@ -187,20 +335,31 @@
              (cons n seen) (append (reverse here) vs))])))
 
 (define-runtime-path default-dir "../compiler")
+(define-runtime-path default-specs-dir "../specs")
+;; Test-only fixture (P2's second half): a K-IR spec declaring a state field `state`.
+(define-runtime-path fixture-state-path "purity-fixture-state.json")
 
 (module+ main
-  (define dir
+  (define-values (dir sdir)
     (match (current-command-line-arguments)
-      [(vector) default-dir]
-      [(vector p) p]
-      [_ (eprintf "usage: racket checks/check-emitter-purity.rkt [compiler-dir]\n") (exit 2)]))
-  (define-values (names vs0) (purity-dir dir))
+      [(vector) (values default-dir default-specs-dir)]
+      [(vector p) (values p default-specs-dir)]
+      [(vector p s) (values p s)]
+      [_ (eprintf "usage: racket checks/check-emitter-purity.rkt [compiler-dir [specs-dir]]\n") (exit 2)]))
+  (define files (spec-files sdir))
+  (define snames (spec-names files))
+  (define reserved (read-reserved-vocab))
+  (define derived (derived-tokens snames reserved))
+  (define-values (names vs0) (purity-dir dir #:derived derived))
   (define-values (closure vs1) (import-closure dir))
   (define vs (append vs0 vs1))
   (for ([v vs]) (eprintf "emitter-purity: ~a:~a: ~a\n" (violation-file v) (violation-line v) (violation-message v)))
   (if (null? vs)
-      (printf "emitter-purity: PASS ~a modules: ~a; emitter import closure: ~a\n"
-              (length names) (string-join names " ") (string-join closure " "))
+      (printf "emitter-purity: PASS ~a modules: ~a; emitter import closure: ~a; denylist: ~a fixed + ~a spec-derived from ~a; reserved spec names not denied: ~a\n"
+              (length names) (string-join names " ") (string-join closure " ")
+              (length denied-tokens) (length derived)
+              (string-join (map file-name-of files) " ")
+              (string-join (filter (lambda (n) (member n reserved)) snames) " "))
       (exit 1)))
 
 (module+ test
@@ -269,6 +428,78 @@
     (check-not-false (findf (lambda (m) (regexp-match? #rx"^residual.rkt: the emitters' import closure reaches kir-pe.rkt" m)) msgs))
     (check-not-false (findf (lambda (m) (regexp-match? #rx"^lower-c.rkt: imports .*checks.*x.rkt" m)) msgs))
     (delete-directory/files tmp))
+
+  ;; ---- Spec-derived denylist (G2-08) ----
+  (define specs-dir default-specs-dir)
+  (define fixture-state fixture-state-path)
+  (define reserved (read-reserved-vocab))
+  (define snames (spec-names (spec-files specs-dir)))
+  (define derived (derived-tokens snames reserved))
+  ;; The shipped specs' names, including the Q-IR table name `accounts`, are denied.
+  (for ([n '("accounts" "amount" "balance" "credit" "debit" "event" "preserve" "to"
+             "ledger_ref_v2" "tenant_id" "transfers" "list_unfrozen_accounts")])
+    (check-not-false (member n derived) n))
+  ;; Fixed tokens are not repeated; reserved words are not denied.
+  (for ([n '("balances" "frozen" "deposit" "from")]) (check-false (member n derived) n))
+  (check-false (member "accounts" reserved) "accounts must stay denied")
+  (for ([t denied-tokens]) (check-false (member t reserved) t))
+  (for ([w '("state" "name" "len" "min" "max" "type" "input" "output" "id" "status" "value")])
+    (check-not-false (member w reserved) w))
+  ;; The real compiler/ targets are clean under the derived list (acceptance).
+  (define-values (names2 vs2) (purity-dir default-dir #:derived derived))
+  (check-equal? vs2 '())
+  (check-equal? (length names2) 12)
+  ;; A derived name in a non-test form of an emitter (P2's first half) ...
+  (define acc (v-of (string-append head "(define purity-control-2 '(\"balances\" \"accounts\"))\n") ))
+  (check-equal? (length acc) 1 "without the derived list only the fixed token fires")
+  (define (vd text [name "lower-c.rkt"]) (purity-string text name #:derived derived))
+  (define acc2 (vd (string-append head "(define purity-control-2 '(\"balances\" \"accounts\"))\n")))
+  (check-equal? (map violation-line acc2) '(3 3))
+  (check-not-false (findf (lambda (v) (regexp-match? #rx"denied token \"accounts\" \\(a spec-declared name\\)" (violation-message v))) acc2))
+  (check-equal? (length (vd (string-append head "(define (get-tenant_id x) x)\n") "abi.rkt")) 1)
+  (check-equal? (length (vd "#lang racket/base\n(define amount 1)\n" "kir-interp.rkt")) 1)
+  ;; ... but not in a test submodule (fixed tokens still are), and short names
+  ;; apply to emitters only.
+  (check-equal? (vd (string-append head "(module+ test (define x '(accounts 2)))\n")) '())
+  (check-equal? (length (vd (string-append head "(module+ test (define x '(accounts 2 balances)))\n"))) 1)
+  (check-equal? (length (vd (string-append head "(module+ test-hooks (define x 'accounts))\n"))) 1
+                "only a submodule named test is skipped")
+  (check-equal? (vd "#lang racket/base\n(define (f) (list 'to 'from))\n" "kir-tv.rkt") '())
+  (check-equal? (length (vd (string-append head "(define (f) \"a to b\")\n"))) 1)
+  ;; P2's second half: a spec declaring a state field `state` does not trip
+  ;; purity, and only because `state` is reserved (kir-sig.rkt reads 'state).
+  (define fnames (spec-names (append (spec-files specs-dir) (list fixture-state))))
+  (check-not-false (member "state" fnames))
+  (define-values (_n3 vs3) (purity-dir default-dir #:derived (derived-tokens fnames reserved)))
+  (check-equal? vs3 '())
+  (define-values (_n4 vs4) (purity-dir default-dir #:derived (derived-tokens fnames (remove "state" reserved))))
+  (check-not-false (findf (lambda (v) (equal? (violation-file v) "kir-sig.rkt")) vs4)
+                   "without the reserved entry, `state` trips kir-sig.rkt")
+  ;; Spec extraction fails closed.
+  (let ([tmp (make-temporary-directory "purity-specs~a")])
+    (define (put name text) (call-with-output-file (build-path tmp name) (lambda (o) (void (write-string text o)))))
+    (check-exn #rx"missing spec ledger.json" (lambda () (spec-files tmp)))
+    (put "a.json" "{\"signature\": {}, \"types\": []}")
+    (check-exn #rx"top-level key types" (lambda () (spec-names-of-file (build-path tmp "a.json"))))
+    (put "b.json" "{\"widgets\": [{\"name\": \"w\"}]}")
+    (check-exn #rx"unrecognized spec shape" (lambda () (spec-names-of-file (build-path tmp "b.json"))))
+    (put "c.json" "{\"tables\": [{\"name\": \"a-b\", \"columns\": []}]}")
+    (check-exn #rx"must be a name" (lambda () (spec-names-of-file (build-path tmp "c.json"))))
+    (put "d.json" "{\"tables\": [")
+    (check-exn #rx"unreadable JSON" (lambda () (spec-names-of-file (build-path tmp "d.json"))))
+    (put "e.json" "{\"minViewport\": 1, \"buttons\": [2, 3]}")
+    (check-equal? (spec-names-of-file (build-path tmp "e.json")) '())
+    (put "v0.txt" "# only a comment\n\n")
+    (check-exn #rx"is empty" (lambda () (read-reserved-vocab (build-path tmp "v0.txt"))))
+    (put "v1.txt" "state\nbalances\n")
+    (check-exn #rx"fixed denied token" (lambda () (read-reserved-vocab (build-path tmp "v1.txt"))))
+    (put "v2.txt" "state\nstate\n")
+    (check-exn #rx"duplicate entry" (lambda () (read-reserved-vocab (build-path tmp "v2.txt"))))
+    (put "v3.txt" "two words\n")
+    (check-exn #rx"malformed entry" (lambda () (read-reserved-vocab (build-path tmp "v3.txt"))))
+    (check-exn #rx"missing reserved vocabulary" (lambda () (read-reserved-vocab (build-path tmp "none.txt"))))
+    (delete-directory/files tmp))
+  (check-exn #rx"missing specs directory" (lambda () (spec-files "/nonexistent/specs")))
 
   ;; Fail closed.
   (check-exn #rx"is empty" (lambda () (purity-string "  \n" "lower-c.rkt")))

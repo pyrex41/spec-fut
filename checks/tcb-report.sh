@@ -116,6 +116,8 @@ untrusted compiler/cegis.rkt
 untrusted compiler/spec-compat.rkt
 untrusted checks/check-kir-lint.rkt
 untrusted checks/check-emitter-purity.rkt
+untrusted checks/purity-reserved-vocab.txt
+out checks/purity-fixture-state.json
 untrusted checks/mutant-build.rkt
 trusted-q compiler/q-core.rkt
 trusted-q compiler/q-schema.rkt

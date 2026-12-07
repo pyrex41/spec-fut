@@ -160,8 +160,15 @@
         # G2-09: the rules module is now compiler/kir-rules.rkt (support; now also a
         # purity target by the kir-*.rkt pattern); the header is kir_abi.h and the
         # compiler CLI requires --module. No new modules.
+        # G2-08: the purity denylist is derived from the names declared in every
+        # specs/*.json (fileFilter, so a spec the sandbox does not see cannot
+        # silently shrink it; the check also requires ledger, ledger-v2, q-schema
+        # and queries), minus checks/purity-reserved-vocab.txt;
+        # checks/purity-fixture-state.json is its unit tests' `state` fixture.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
+          (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
+          ./checks/purity-reserved-vocab.txt ./checks/purity-fixture-state.json
           ./checks/tcb-report.sh ./checks/mutant-build.rkt
           ./checks/check-kir-lint.rkt
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -182,7 +189,11 @@
         # controls pass. See checks/check-interp-mutants.sh.
         # G1-14: the width control (checks/check-abi-width.sh: a 5-cell spec through
         # the unedited POSIX, Solo5-mock and DST platforms) and its W1 control.
+        # G2-08: the purity2 control (P2 and the `state` fixture spec) and the
+        # spec-derived denylist's inputs (every specs/*.json, the reserved vocabulary).
         g1-mutants = check "g1-mutants-check" (core ++ rollout ++ posix ++ solo5 ++ runtime ++ [
+          (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
+          ./checks/purity-reserved-vocab.txt ./checks/purity-fixture-state.json ./checks/mutants/P2.patch
           ./worker/platform_dst.c ./checks/solo5-mock.c ./checks/check-abi-width.sh ./checks/mutants/W1.patch
           ./checks/check-interp-mutants.sh ./checks/mutant-build.rkt ./checks/oracle.rkt
           ./checks/check-ledger.sh ./checks/check-golden.sh ./checks/golden/SEMANTICS_VERSION

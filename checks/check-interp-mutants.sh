@@ -26,8 +26,10 @@
 #   noop      a comment-only patch run with M1's catchers must be NOT KILLED with
 #             no catcher fired (control of the controls);
 #   controls  alpha-rename, shape variants (1 and 3 state fields), determinism
-#             (+ its hook control), purity (+ P1), lint (+ L1), width (G1-14:
-#             a 5-cell spec through the unedited platforms, + W1) must pass.
+#             (+ its hook control), purity (+ P1), purity2 (G2-08: the
+#             spec-derived denylist, P2 + the `state` fixture), lint (+ L1),
+#             width (G1-14: a 5-cell spec through the unedited platforms, + W1)
+#             must pass.
 #
 # The catchers reproduce the production checks' steps (no nested nix): the same
 # checks/check-golden.sh and goldens, the same cc flags as check-ledger.sh and
@@ -378,6 +380,7 @@ one() {
   shape) control_shape;;
   determinism) control_determinism;;
   purity) control_static P1 check-emitter-purity.rkt "compiler" 'denied token "AccountArray"';;
+  purity2) control_purity2;;
   lint) control_static L1 check-kir-lint.rkt "compiler/kir-interp.rkt" 'kir-lint: compiler/kir-interp.rkt:';;
   width) control_width;;
   *) echo "harness: unknown id $id"; exit 2;;
@@ -486,6 +489,32 @@ control_determinism() {
 }
 
 # Purity / lint: the check passes on the base tree and fails on the control patch.
+# G2-08 (G2-DESIGN §8 F1): the spec-derived purity denylist, two halves.
+#  1. P2.patch puts the Q-IR table name "accounts" (and the fixed token
+#     "balances") into a non-test form of abi.rkt: purity must fail on the
+#     derived token, which only the spec-derived list denies.
+#  2. The shipped specs plus checks/purity-fixture-state.json (a K-IR spec with
+#     a state field named `state`) must pass purity, and the PASS line must name
+#     the fixture among the specs read and `state` among the reserved spec
+#     names (so the fixture was read, and reserved rather than ignored).
+control_purity2() {
+  fail=0
+  patched_tree P2 P2.patch
+  rc=0; (cd "$T" && racket checks/check-emitter-purity.rkt compiler) > "$W/P2-mut.log" 2>&1 || rc=$?
+  want='denied token "accounts" (a spec-declared name)'
+  if [ $rc -eq 1 ] && grep -Fq "$want" "$W/P2-mut.log"; then echo "  P2: check-emitter-purity.rkt fails: $(grep -F "$want" "$W/P2-mut.log" | head -1)"
+  else echo "FAIL P2: check-emitter-purity.rkt did not fail on the derived token (rc=$rc): $(head -3 "$W/P2-mut.log")"; fail=1; fi
+  C="$W/c-purity2"; rm -rf "$C"; mkdir -p "$C/specs"
+  cp "$W"/base/specs/*.json "$W/base/checks/purity-fixture-state.json" "$C/specs/" \
+    || { echo "FAIL P2: cannot assemble the fixture specs directory"; return 1; }
+  rc=0; (cd "$W/base" && racket checks/check-emitter-purity.rkt compiler "$C/specs") > "$C/state.log" 2>&1 || rc=$?
+  if [ $rc -eq 0 ] && grep -Eq '^emitter-purity: PASS 12 modules: .* from (.* )?purity-fixture-state\.json( .*)?; reserved spec names not denied: (.* )?state( |$)' "$C/state.log"; then
+    echo "  P2 (state fixture): $(tail -1 "$C/state.log" | sed 's/.*; denylist: /denylist: /')"
+  else echo "FAIL P2: the \`state\` fixture spec tripped purity or was not read (rc=$rc): $(head -3 "$C/state.log")"; fail=1; fi
+  [ $fail = 0 ] && echo "PASS P2" && return 0
+  echo "FAIL P2"; return 1
+}
+
 control_static() { # $1 patch id, $2 checks/ script, $3 its argument, $4 expected stderr text
   fail=0
   if (cd "$W/base" && racket "checks/$2" "$3") > "$W/$1-base.log" 2>&1; then echo "  base: $(tail -1 "$W/$1-base.log")"
@@ -553,7 +582,7 @@ chmod -R u+w "$W/base"
 
 overall=0
 summary=""
-for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 noop alpha shape determinism purity lint width; do
+for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 noop alpha shape determinism purity purity2 lint width; do
   echo "== $id"
   t0=$(date +%s)
   rc=0

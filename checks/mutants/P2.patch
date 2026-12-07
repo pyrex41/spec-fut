@@ -1,0 +1,21 @@
+P2 (G2-08 purity control, G2-DESIGN §8 F1): a C template string naming the
+spec state field "balances" (a fixed denied token) and the Q-IR table
+"accounts" (denied only through the spec-derived denylist) inserted into a
+non-test form of abi.rkt. checks/check-emitter-purity.rkt must fail on the
+patched tree with 'denied token "accounts" (a spec-declared name)'. The second
+half (checks/purity-fixture-state.json declares a state field `state`, and
+purity must still pass) runs in the same g1-mutants control. Applied by
+g1-mutants.
+
+diff --git a/compiler/abi.rkt b/compiler/abi.rkt
+--- a/compiler/abi.rkt
++++ b/compiler/abi.rkt
+@@ -35,6 +35,8 @@
+ 
+ (define (lines . ls) (string-append (string-join (flatten ls) "\n") "\n"))
+ 
++(define purity-control-2 "int64_t balances[4]; int64_t accounts;")
++
+ ;; s: parsed signature. step, valid: the residual progs. step-name, valid-name:
+ ;; the C names lower-c gave them. Fails closed if the residuals do not have the
+ ;; signature's word counts.

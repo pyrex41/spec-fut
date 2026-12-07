@@ -1,0 +1,14 @@
+{
+  "signature": {
+    "state": [
+      { "name": "state", "len": 2, "min": 0, "max": 7, "diag": "zcell" }
+    ],
+    "selector": { "name": "zsel" },
+    "input": [ { "name": "zqty" } ],
+    "output": { "tag": { "reject": -1 } },
+    "contracts": { "zkeep": 0 }
+  },
+  "transitions": [
+    [ "znop", true, "state", "zkeep", [] ]
+  ]
+}
