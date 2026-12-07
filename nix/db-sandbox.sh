@@ -8,6 +8,17 @@
 # Default dir: the build dir inside `nix build` (destroyed with the build), otherwise mktemp under /tmp.
 # `nix develop` also sets NIX_BUILD_TOP, so build mode is NIX_BUILD_TOP set and IN_NIX_SHELL unset.
 # The path is short because Unix socket paths are limited to about 104 bytes on macOS.
+#
+# Pre-initialized data dirs (G2-02). The flake builds each data dir once, as a derivation that
+# sources this file and calls `mysql_datadir_build $out` / `pg_datadir_build $out`, and passes the
+# store path in SPEC_FUT_MYSQL_DATADIR / SPEC_FUT_PG_DATADIR. Such a $out holds:
+#   data/           the initialized data dir (no TLS keys, no server UUID: the server makes fresh ones)
+#   SHA256SUMS      the manifest of data/ (every dir and file, sha256 per file), recorded at build time
+#   server-version  `mysqld --version` / `postgres --version` of the server that built it
+# The start functions copy data/ into the sandbox and, before starting the server, check that the
+# running server's --version equals server-version and that the copy's manifest equals SHA256SUMS.
+# Any mismatch fails the start: a stale or altered data dir is never run. With the variable unset,
+# the start functions initialize a fresh data dir as before.
 
 _db_in_build() { [ -n "${NIX_BUILD_TOP:-}" ] && [ -z "${IN_NIX_SHELL:-}" ]; }
 
@@ -17,10 +28,63 @@ _db_sandbox_dir() {
   else mktemp -d "/tmp/$2-XXXXXX"; fi
 }
 
+_db_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
+
+# Manifest of data dir $1: one line per dir ("dir  ./path") and per file ("<sha256>  ./path"),
+# byte-sorted. Symlinks and other types are listed by type, so they cannot slip in unhashed.
+_db_manifest() (
+  cd "$1" || exit 1
+  find . | LC_ALL=C sort | while IFS= read -r f; do
+    if [ -L "$f" ]; then printf 'link  %s\n' "$f"
+    elif [ -d "$f" ]; then printf 'dir  %s\n' "$f"
+    elif [ -f "$f" ]; then _db_sha256 "$f" || exit 1
+    else printf 'other  %s\n' "$f"; fi
+  done
+)
+
+# Record the manifest and server version of the data dir built in $1/data.
+_db_datadir_seal() {
+  _db_manifest "$1/data" > "$1/SHA256SUMS" || return 1
+  printf '%s\n' "$2" > "$1/server-version"
+}
+
+# Copy the pre-initialized data dir $1 (a build output, see the header) into the empty dir $2 and
+# verify it. $3 is the running server's --version line.
+_db_use_cached() {
+  for _f in data SHA256SUMS server-version; do
+    [ -e "$1/$_f" ] || { echo "db-sandbox: cached datadir $1 has no $_f" >&2; return 1; }
+  done
+  _built=$(cat "$1/server-version")
+  [ "$_built" = "$3" ] || {
+    echo "db-sandbox: STALE cached datadir $1: built by '$_built', running '$3'" >&2; return 1; }
+  [ -d "$2" ] && [ -z "$(ls -A "$2")" ] || { echo "db-sandbox: $2 is not an empty dir" >&2; return 1; }
+  cp -R "$1/data/." "$2/" && chmod -R u+w "$2" || return 1
+  _got=$(_db_manifest "$2") || return 1
+  [ "$_got" = "$(cat "$1/SHA256SUMS")" ] || {
+    echo "db-sandbox: cached datadir hash MISMATCH: the copy of $1/data does not match $1/SHA256SUMS" >&2
+    return 1; }
+  echo "db-sandbox: cached datadir $1 verified ($(printf '%s\n' "$_got" | wc -l | tr -d ' ') entries)" >&2
+}
+
+_pg_initdb() { LC_ALL=C initdb -D "$1" --auth=trust --no-locale --encoding=UTF8 >/dev/null; }
+
+# Build a pre-initialized Postgres data dir into $1 (a derivation's $out).
+pg_datadir_build() {
+  mkdir -p "$1" && _pg_initdb "$1/data" || return 1
+  _db_datadir_seal "$1" "$(postgres --version)"
+}
+
 pg_sandbox_start() {
   PGDATA=$(_db_sandbox_dir "${1:-}" pg) || return 1
   export PGDATA PGHOST="$PGDATA" PGPORT=5432 PGDATABASE=postgres
-  LC_ALL=C initdb -D "$PGDATA" --auth=trust --no-locale --encoding=UTF8 >/dev/null || return 1
+  if [ -n "${SPEC_FUT_PG_DATADIR:-}" ]; then
+    _db_use_cached "$SPEC_FUT_PG_DATADIR" "$PGDATA" "$(postgres --version)" || return 1
+    chmod 700 "$PGDATA" || return 1
+  else
+    _pg_initdb "$PGDATA" || return 1
+  fi
   cat >> "$PGDATA/postgresql.conf" <<CONF
 listen_addresses = ''
 unix_socket_directories = '$PGDATA'
@@ -34,21 +98,21 @@ CONF
     || { cat "$PGDATA/postgres.log" >&2; return 1; }
 }
 
-mysql_sandbox_start() {
-  MYSQL_SANDBOX=$(_db_sandbox_dir "${1:-}" my) || return 1
-  export MYSQL_SANDBOX MYSQL_HOME="$MYSQL_SANDBOX" MYSQL_UNIX_PORT="$MYSQL_SANDBOX/mysql.sock"
-  mkdir -p "$MYSQL_SANDBOX/data" "$MYSQL_SANDBOX/tmp"
+# Write my.cnf for a sandbox rooted at $1 (data dir $1/data). The same file is used to initialize
+# a pre-initialized data dir and to run a copy of it, so on-disk settings always agree.
+_mysql_write_cnf() {
+  mkdir -p "$1/data" "$1/tmp" || return 1
   # my.cnf in MYSQL_HOME is read by both server and clients, so plain `mysql` connects over the socket.
-  cat > "$MYSQL_SANDBOX/my.cnf" <<CONF
+  cat > "$1/my.cnf" <<CONF
 [client]
-socket = $MYSQL_UNIX_PORT
+socket = $1/mysql.sock
 user = root
 [mysqld]
-datadir = $MYSQL_SANDBOX/data
-socket = $MYSQL_UNIX_PORT
-pid-file = $MYSQL_SANDBOX/mysqld.pid
-log-error = $MYSQL_SANDBOX/mysqld.log
-tmpdir = $MYSQL_SANDBOX/tmp
+datadir = $1/data
+socket = $1/mysql.sock
+pid-file = $1/mysqld.pid
+log-error = $1/mysqld.log
+tmpdir = $1/tmp
 skip-networking
 mysqlx = OFF
 skip-log-bin
@@ -65,8 +129,32 @@ loose-restrict_fk_on_non_standard_key = OFF
 character-set-server = utf8mb4
 collation-server = utf8mb4_0900_ai_ci
 CONF
-  mysqld --defaults-file="$MYSQL_SANDBOX/my.cnf" --initialize-insecure --user="$(id -un)" >/dev/null 2>&1 \
-    || { cat "$MYSQL_SANDBOX/mysqld.log" >&2; return 1; }
+}
+
+_mysql_initialize() {
+  mysqld --defaults-file="$1/my.cnf" --initialize-insecure --user="$(id -un)" >/dev/null 2>&1 \
+    || { cat "$1/mysqld.log" >&2; return 1; }
+}
+
+# Build a pre-initialized MySQL data dir into $1 (a derivation's $out).
+mysql_datadir_build() {
+  _b=$(_db_sandbox_dir "" myinit) || return 1
+  _mysql_write_cnf "$_b" && _mysql_initialize "$_b" || return 1
+  # TLS keys and the server UUID stay out of the store; the server generates them in each copy.
+  rm -f "$_b"/data/*.pem "$_b/data/auto.cnf"
+  mkdir -p "$1" && mv "$_b/data" "$1/data" || return 1
+  _db_datadir_seal "$1" "$(mysqld --version)"
+}
+
+mysql_sandbox_start() {
+  MYSQL_SANDBOX=$(_db_sandbox_dir "${1:-}" my) || return 1
+  export MYSQL_SANDBOX MYSQL_HOME="$MYSQL_SANDBOX" MYSQL_UNIX_PORT="$MYSQL_SANDBOX/mysql.sock"
+  _mysql_write_cnf "$MYSQL_SANDBOX" || return 1
+  if [ -n "${SPEC_FUT_MYSQL_DATADIR:-}" ]; then
+    _db_use_cached "$SPEC_FUT_MYSQL_DATADIR" "$MYSQL_SANDBOX/data" "$(mysqld --version)" || return 1
+  else
+    _mysql_initialize "$MYSQL_SANDBOX" || return 1
+  fi
   mysqld --defaults-file="$MYSQL_SANDBOX/my.cnf" --user="$(id -un)" >/dev/null 2>&1 &
   i=0
   until mysqladmin --defaults-file="$MYSQL_SANDBOX/my.cnf" ping >/dev/null 2>&1; do

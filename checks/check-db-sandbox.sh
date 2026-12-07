@@ -2,11 +2,23 @@
 # Smoke check: both sandboxes boot, accept SQL over the Unix socket, and expose the semantics Q-IR will model.
 # The server defaults asserted below (utf8mb4_0900_ai_ci) are not S0; S0 is set per session (checks/lib-s0.sh).
 # If the server defaults ever change, this script changes in the same commit.
+# G2-02: both start from the flake's pre-initialized data dirs (SPEC_FUT_PG_DATADIR, SPEC_FUT_MYSQL_DATADIR),
+# which db-sandbox.sh verifies against their recorded manifest and server version before starting.
+# Setup times are printed for the RUN log; above 30 s prints a FLAG line (a report, not a failure).
 set -eu
+: "${SPEC_FUT_PG_DATADIR:?db-sandbox check needs the pre-initialized Postgres data dir}"
+: "${SPEC_FUT_MYSQL_DATADIR:?db-sandbox check needs the pre-initialized MySQL data dir}"
 . nix/db-sandbox.sh
 trap db_sandbox_stop EXIT
-pg_sandbox_start
-mysql_sandbox_start
+# Milliseconds since the epoch (GNU date %N; whole seconds if %N is unsupported).
+ms() { t=$(date +%s%N); case $t in *N) echo $(( $(date +%s) * 1000 )) ;; *) echo $(( t / 1000000 )) ;; esac; }
+setup() {
+  t0=$(ms); "$1_sandbox_start"; dt=$(( $(ms) - t0 ))
+  echo "db-sandbox: $1 setup ${dt} ms (pre-initialized data dir)"
+  [ "$dt" -le 30000 ] || echo "FLAG db-sandbox: $1 setup ${dt} ms is above the 30 s target"
+}
+setup pg
+setup mysql
 psql -X -v ON_ERROR_STOP=1 -tAc "SELECT (NULL = NULL) IS NULL, 'abc' LIKE 'a%'" | grep -qx 't|t'
 # MySQL: three-valued NULL, case-insensitive default collation, LIKE.
 out=$(mysql -N -B -e "SELECT (NULL = NULL) IS NULL, 'ABC' = 'abc', 'abc' LIKE 'a%', @@version, @@collation_server, @@skip_networking")

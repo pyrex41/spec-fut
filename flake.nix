@@ -55,6 +55,18 @@
       # MySQL 8.0 (FG prod is Aurora 3.08.0 = 8.0.39): mysql80 8.0.42 from the pinned nixos-24.11 input.
       mysqlDeps = p: [ nixpkgs-mysql80.legacyPackages.${p.stdenv.hostPlatform.system}.mysql80 ];
       dbSandbox = [ ./nix/db-sandbox.sh ];
+      # G2-02: pre-initialized data dirs, built once per (server package, nix/db-sandbox.sh) and
+      # copied per run. Each output holds data/, its SHA256SUMS manifest and the server-version line;
+      # db-sandbox.sh refuses a copy whose manifest or server version does not match (see its header).
+      # No TLS keys or server UUID are kept in the store.
+      mysqlDatadir = p: p.runCommand "mysql80-datadir" { nativeBuildInputs = mysqlDeps p; } ''
+        . ${./nix/db-sandbox.sh}
+        mysql_datadir_build "$out"
+      '';
+      pgDatadir = p: p.runCommand "pg-datadir" { nativeBuildInputs = pgDeps p; } ''
+        . ${./nix/db-sandbox.sh}
+        pg_datadir_build "$out"
+      '';
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         checkout = p.runCommand "checkout-css" (env p) ''
@@ -206,8 +218,13 @@
           ./checks/q_sqlite_runner.c ./checks/ledger_pg_check.erl
         ]) ([ p.beam27Packages.erlang p.pkg-config ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
+        # G2-02: the sandboxes start from the cached pre-initialized data dirs.
         db-sandbox = check "db-sandbox-check" (dbSandbox ++ [ ./checks/check-db-sandbox.sh ./checks/lib-s0.sh ])
-          (pgDeps p ++ mysqlDeps p) [] "sh checks/check-db-sandbox.sh";
+          (pgDeps p ++ mysqlDeps p) [] ''
+            export SPEC_FUT_PG_DATADIR=${pgDatadir p}
+            export SPEC_FUT_MYSQL_DATADIR=${mysqlDatadir p}
+            sh checks/check-db-sandbox.sh
+          '';
         docs = check "docs-check" (docsSrc ++ [ ./checks/check-docs.sh ])
           [] [] "sh checks/check-docs.sh";
       });
@@ -219,8 +236,11 @@
         };
         # nix develop: full toolchain plus ephemeral Postgres + MySQL 8.0 on Unix sockets, torn down on exit.
         # SPEC_FUT_NO_DB=1 nix develop skips starting the databases.
+        # G2-02: they start from the same pre-initialized data dirs as checks.db-sandbox.
         default = p.mkShell {
           PLTCOLLECTS = "${rosette}:";
+          SPEC_FUT_PG_DATADIR = pgDatadir p;
+          SPEC_FUT_MYSQL_DATADIR = mysqlDatadir p;
           packages = [ p.racket p.z3 p.maude p.beam27Packages.erlang p.pkg-config ]
             ++ pgDeps p ++ mysqlDeps p ++ sqliteDeps p;
           shellHook = ''
