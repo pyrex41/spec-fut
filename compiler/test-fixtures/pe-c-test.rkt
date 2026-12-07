@@ -1,0 +1,162 @@
+#lang racket/base
+;; TEST-ONLY (G1-11a). The pe backend's C lowering on the shipped specs, v1 and
+;; v2, through compile-ledger #:backend 'pe (the code path of `--backend pe`):
+;;
+;;  (1) compile-ledger prints nothing, and writes only under <out>/pe/:
+;;      kernel.c, account_capacity.h, <module>.rir, evidence/obligations.json and
+;;      evidence/tv-time.json; nothing at the top level of <out>, no Erlang;
+;;  (2) pe account_capacity.h is byte-identical to the old pipeline's (the
+;;      checks/golden/emit-old.sha256 pin), so platform.h sees the same frame;
+;;  (3) kernel.c defines only static functions, kir_step, kir_valid, abi_pack,
+;;      abi_valid and abi_step, and none of the template's C type names;
+;;  (4) worker/worker_app.c -DKIR_PE builds against <out>/pe with
+;;      -std=c99 -Wall -Wextra -Werror at -O0 and -O2 with UBSan
+;;      (-fno-sanitize-recover=all), and its object exports exactly one global
+;;      symbol, worker_app (`nm`);
+;;  (5) the built worker answers a pinned-seed corpus (every row id, unknown ids,
+;;      indices in and out of range, amounts 0 / negative / near int64 max,
+;;      frozen accounts) exactly as k-step under D-conc over the verified
+;;      clauses does (the oracle's semantics), and exits 2 on a frame outside the
+;;      signature domain.
+;; The 10k-corpus cmp against oracle-expected and the v2 cmp against the v2
+;; golden oracle-expected run in checks/check-ledger.sh.
+;;
+;; It names ledger fields, so it lives under test-fixtures/ (the emitters stay
+;; app-neutral). Never require it outside a `test` submodule.
+(module+ test
+  (require rackunit json racket/runtime-path racket/list racket/string racket/file
+           racket/port racket/path racket/match
+           (only-in racket/base sha256-bytes) (only-in file/sha1 bytes->hex-string)
+           "../compiler.rkt" "../kir-sig.rkt" "../kir-interp.rkt" "../kir-dom.rkt"
+           (only-in "../sequent.rkt" hi) (only-in rosette current-bitwidth)
+           (only-in "../../specs/ledger-policy.rkt" rules))
+  (current-bitwidth #f)
+
+  (define-runtime-path v1-path "../../specs/ledger.json")
+  (define-runtime-path v2-path "../../specs/ledger-v2.json")
+  (define-runtime-path emit-old "../../checks/golden/emit-old.sha256")
+  (define-runtime-path worker-dir "../../worker")
+  (define (load p) (call-with-input-file p read-json))
+  (define (sha256-file p) (call-with-input-file p (lambda (in) (bytes->hex-string (sha256-bytes in)))))
+  (define pins
+    (for/list ([line (file->lines emit-old)] #:unless (or (string=? line "") (string-prefix? line "#")))
+      (match (regexp-match #px"^([0-9a-f]{64})  (\\S+)$" line)
+        [(list _ h rel) (cons rel h)]
+        [_ (error 'golden "unparsable line ~s" line)])))
+
+  (define (tool name)
+    (or (let ([env (getenv (string-upcase name))]) (and env (find-executable-path env)))
+        (find-executable-path name)
+        (error 'pe-c-test "~a not found on PATH" name)))
+  (define cc (tool "cc"))
+  (define nm (tool "nm"))
+  ;; -> (values exit-code stdout stderr)
+  (define (run exe args [stdin ""])
+    (define-values (p out in err) (apply subprocess #f #f #f exe args))
+    (write-string stdin in)
+    (close-output-port in)
+    (define o (port->string out))
+    (define e (port->string err))
+    (subprocess-wait p)
+    (close-input-port out)
+    (close-input-port err)
+    (values (subprocess-status p) o e))
+  (define (check-run label exe args [stdin ""])
+    (define-values (rc o e) (run exe args stdin))
+    (unless (zero? rc) (eprintf "~a: rc=~a\n~a~a\n" label rc o e))
+    (check-equal? rc 0 label)
+    o)
+
+  (define tmp (make-temporary-directory "g1-11a-pe~a"))
+  (define (rel-files dir)
+    (sort (for/list ([p (in-directory dir)] #:when (file-exists? p))
+            (path->string (find-relative-path dir p)))
+          string<?))
+
+  (for ([spec-path (list v1-path v2-path)] [tag '("v1" "v2")] [pin-prefix '("" "v2/")])
+    (define spec (load spec-path))
+    (define s (parse-signature spec))
+    (define n (hash-ref spec 'accounts))
+    (define module-name (hash-ref spec 'module "ledger_ref"))
+    (define out (build-path tmp tag))
+    (define pe (build-path out "pe"))
+    (define label (format "~a (~a)" tag module-name))
+
+    ;; (1)
+    (check-equal? (with-output-to-string (lambda () (compile-ledger spec out rules #:backend 'pe))) ""
+                  (format "~a: compile-ledger --backend pe prints nothing" label))
+    (check-equal? (rel-files out)
+                  (sort (list "pe/account_capacity.h" "pe/kernel.c" (format "pe/~a.rir" module-name)
+                              "pe/evidence/obligations.json" "pe/evidence/tv-time.json")
+                        string<?)
+                  (format "~a: only <out>/pe/ is written" label))
+    (check-exn #rx"unknown backend" (lambda () (compile-ledger spec out rules #:backend 'erl)))
+
+    ;; (2)
+    (check-equal? (sha256-file (build-path pe "account_capacity.h"))
+                  (cdr (assoc (string-append pin-prefix "account_capacity.h") pins))
+                  (format "~a: account_capacity.h = emit-old pin" label))
+
+    ;; (3)
+    (define kernel (file->string (build-path pe "kernel.c")))
+    (define top-level (filter (lambda (l) (regexp-match? #px"^[A-Za-z_]" l)) (string-split kernel "\n")))
+    (check-true (andmap (lambda (l) (string-prefix? l "static ")) top-level)
+                (format "~a: every top-level definition is static" label))
+    (check-equal? (for/list ([l top-level]) (cadr (regexp-match #px"([a-z_]+)\\(" l)))
+                  '("kir_step" "kir_valid" "abi_pack" "abi_valid" "abi_step"))
+    (for ([type '("AccountArray" "LedgerState" "set_cell")])
+      (check-false (string-contains? kernel type) (format "~a: no ~a in pe kernel.c" label type)))
+
+    ;; (4)
+    (define warn '("-std=c99" "-Wall" "-Wextra" "-Werror"))
+    (define san '("-fsanitize=undefined" "-fno-sanitize-recover=all" "-fno-omit-frame-pointer"))
+    (define incs (list "-DKIR_PE" (format "-I~a" pe) (format "-I~a" worker-dir)))
+    (define app (path->string (build-path worker-dir "worker_app.c")))
+    (define posix (path->string (build-path worker-dir "platform_posix.c")))
+    (define workers
+      (for/list ([opt '("-O0" "-O2")])
+        (define exe (build-path out (format "worker-pe~a" opt)))
+        (check-run (format "~a: cc ~a UBSan -Werror" label opt) cc
+                   (append warn (list opt) san incs (list app posix "-o" (path->string exe))))
+        exe))
+    (define obj (path->string (build-path out "worker-pe.o")))
+    (check-run (format "~a: cc -c" label) cc (append warn incs (list "-c" app "-o" obj)))
+    (define globals
+      (for*/list ([line (string-split (check-run (format "~a: nm" label) nm (list "-g" obj)) "\n")]
+                  [m (in-value (regexp-match #px"^\\S*\\s+([A-TV-Z])\\s+(\\S+)$" line))]
+                  #:when m)
+        (regexp-replace #rx"^_" (third m) "")))
+    (check-equal? globals '("worker_app") (format "~a: the only global symbol is worker_app" label))
+
+    ;; (5)
+    (define clauses (checked-ledger spec rules))
+    (define rows (length (hash-ref spec 'transitions)))
+    (random-seed 1105)
+    (define (pick xs) (list-ref xs (random (length xs))))
+    (define (cell-value) (pick (list 0 1 10 99 1000 (random 5000) (- hi 5) (- hi 1) hi)))
+    (define frames
+      (for/list ([k (in-range 3000)])
+        (define b (for/list ([_ n]) (cell-value)))
+        (define f (for/list ([_ n]) (if (< (random 10) 4) 1 0)))
+        (define e (if (< k (* 4 (+ rows 3))) (- (modulo k (+ rows 3)) 1) (- (random (+ rows 3)) 1)))
+        (list b f e
+              (- (random (+ n 2)) 1) (- (random (+ n 2)) 1)
+              (pick (list 0 1 -1 5 50 (random 2000) (- (random 200) 50) (- hi 1) hi)))))
+    (define (line xs) (string-join (map number->string xs) " "))
+    (define input (string-append* (for/list ([fr frames]) (match-define (list b f e from to a) fr)
+                                    (string-append (line (append b f (list e from to a))) "\n"))))
+    (define expected
+      (string-append*
+       (for/list ([fr frames])
+         (match-define (list b f e from to a) fr)
+         (match-define (list nb nf t) (k-step D-conc s clauses (k-env s (list b f) e (list from to a))))
+         (string-append (string-append* (for/list ([x (append nb nf)]) (format "~a " x))) (format "~a\n" t)))))
+    (for ([exe workers])
+      (check-equal? (check-run (format "~a: ~a on the corpus" label exe) exe '() input) expected
+                    (format "~a: worker-pe = k-step (D-conc) on 3000 frames" label)))
+    ;; A frame outside the signature domain (negative cell) ends the worker with 2.
+    (define-values (rc o _e)
+      (run (first workers) '() (string-append (line (append (cons -1 (make-list (sub1 n) 0)) (make-list n 0) '(0 0 0 1))) "\n")))
+    (check-equal? (list rc o) '(2 "") (format "~a: invalid state -> exit 2, no reply" label)))
+
+  (delete-directory/files tmp))

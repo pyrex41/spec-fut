@@ -33,6 +33,42 @@ sh checks/check-golden.sh files checks/golden/ledger-v2.sha256 "$out/v2-oracle" 
 "$out/worker-san" < "$out/oracle-input" > "$out/oracle-results"
 cmp "$out/oracle-expected" "$out/oracle-results"
 
+# Side-by-side pe backend (G1-11a): kernel.c is the C lowering of the residual,
+# written under <out>/pe/ by `--backend pe`, and worker_app.c takes its -DKIR_PE
+# path (abi_valid/abi_step). Only -I<dir>/pe: the legacy kernel.c and
+# account_capacity.h must not be reachable from these builds.
+racket compiler/compiler.rkt --backend pe specs/ledger.json "$out" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --backend pe specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
+pe_cc() { # $1 pe dir, $2 optimization level, then extra cc arguments
+  pe_dir=$1 pe_opt=$2; shift 2
+  cc -std=c99 -Wall -Wextra -Werror "$pe_opt" -fsanitize="$sanitizers" -fno-sanitize-recover=all \
+    -fno-omit-frame-pointer -DKIR_PE -I"$pe_dir" -Iworker worker/worker_app.c "$@"
+}
+# Defined global symbols of an object, one per line (Darwin's leading _ stripped).
+pe_globals() { ${NM:-nm} -g "$1" | awk 'NF >= 3 && $2 ~ /^[A-TV-Z]$/ { print $3 }' | sed 's/^_//'; }
+cc -std=c99 -Wall -Wextra -Werror -O2 -DKIR_PE -I"$out/pe" -Iworker -c worker/worker_app.c -o "$out/pe.o"
+cc -std=c99 -Wall -Wextra -Werror -O2 -DKIR_PE -Dworker_app=worker_app_v2 -I"$out/v2/pe" -Iworker \
+  -c worker/worker_app.c -o "$out/pe-v2.o"
+for pe_pair in "pe.o worker_app" "pe-v2.o worker_app_v2"; do
+  set -- $pe_pair
+  pe_got=$(pe_globals "$out/$1")
+  [ "$pe_got" = "$2" ] || { echo "FAIL pe $1 global symbols: '$pe_got' (want only $2)" >&2; exit 1; }
+done
+for pe_opt in -O0 -O2; do
+  pe_cc "$out/pe" "$pe_opt" worker/platform_posix.c -o "$out/worker-pe$pe_opt"
+  pe_cc "$out/v2/pe" "$pe_opt" worker/platform_posix.c -o "$out/worker-pe-v2$pe_opt"
+  # The cmp is the catcher; the exit code is checked after it (a lowering bug in
+  # the validator would otherwise stop the script before the cmp reports).
+  pe_rc=0
+  "$out/worker-pe$pe_opt" < "$out/oracle-input" > "$out/pe/oracle-results$pe_opt" || pe_rc=$?
+  cmp "$out/oracle-expected" "$out/pe/oracle-results$pe_opt"
+  [ "$pe_rc" -eq 0 ]
+  "$out/worker-pe-v2$pe_opt" < "$out/v2-oracle/oracle-input" > "$out/v2/pe/oracle-results$pe_opt" || pe_rc=$?
+  cmp "$out/v2-oracle/oracle-expected" "$out/v2/pe/oracle-results$pe_opt"
+  [ "$pe_rc" -eq 0 ]
+done
+echo "PASS pe backend: worker-pe and worker-pe-v2 = oracle-expected at -O0 and -O2 (UBSan), only worker_app global"
+
 OUT="$out" erl -noshell -pa "$out" -eval '
 D=os:getenv("OUT"),
 {ok,Sup}=ledger_sup:start_link(filename:join(D,"worker0"),filename:join(D,"ledger.log"),4),

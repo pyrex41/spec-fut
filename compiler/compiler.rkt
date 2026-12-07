@@ -6,7 +6,9 @@
          (only-in "kir-pe.rkt" specialize pe-result-step pe-result-valid pe-result-erased)
          (only-in "kir-tv.rkt" translation-validate)
          (only-in "residual.rkt" residual->string)
-         (only-in "lower-erl.rkt" lower-erl))
+         (only-in "lower-erl.rkt" lower-erl)
+         (only-in "lower-c.rkt" lower-c-function)
+         (only-in "abi.rkt" abi-adapter-c abi-capacity-h))
 
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 10000)))
@@ -31,7 +33,15 @@
 ;; nothing is written. The emitted C/Erlang still come from the templates below
 ;; (G1-10); the residual is checked, recorded in <module>.rir and, side by side,
 ;; lowered to <out>/pe/<module>.erl (G1-11b), which only check-ledger.sh reads.
-(define (compile-ledger spec out [extra '()])
+;;
+;; #:backend 'pe (CLI `--backend pe`, side by side until G1-12, G1-11a): every
+;; artifact goes under <out>/pe/ instead, nothing is written at the top level of
+;; <out>, and the templates are not run. kernel.c is the C lowering of the
+;; residuals (lower-c.rkt) plus the compatible ABI adapter (abi.rkt); its symbols
+;; (kir_*, abi_*) are all static. worker/worker_app.c built with -DKIR_PE calls
+;; abi_valid and abi_step.
+(define (compile-ledger spec out [extra '()] #:backend [backend 'templates])
+  (unless (memq backend '(templates pe)) (error 'core "unknown backend ~s" backend))
   (define-values (all-clauses live manifest) (kir-verify spec (append extra ledger-rules)))
   (define clauses (filter (lambda (clause) (memv (first clause) live)) all-clauses))
   (define n (hash-ref spec 'accounts))
@@ -52,23 +62,45 @@
   ;; (residual outside dispatch normal form) also writes nothing.
   (define pe-erl
     (with-diagnostics "lower" "erlang" 'null (lower-erl (pe-result-step pe) module-name)))
-  (make-directory* out)
+  ;; Lowered before anything is written, so a lowering failure writes nothing.
+  (define lowered (and (eq? backend 'pe) (pe-artifacts s pe)))
+  (define dir (if (eq? backend 'pe) (build-path out "pe") out))
+  (make-directory* dir)
   (define (emit filename body)
-    (display-to-file body (build-path out filename) #:exists 'replace))
+    (display-to-file body (build-path dir filename) #:exists 'replace))
   (define (emit-json filename x)
-    (call-with-output-file (build-path out filename) #:exists 'replace
+    (call-with-output-file (build-path dir filename) #:exists 'replace
       (lambda (o) (write-json x o) (newline o))))
-  (make-directory* (build-path out "evidence"))
+  (make-directory* (build-path dir "evidence"))
   (emit (string-append module-name ".rir")
         (string-append (residual->string (pe-result-step pe)) (residual->string (pe-result-valid pe))))
   (emit-json "evidence/obligations.json" obligations)
-  (make-directory* (build-path out "pe"))
-  (emit (build-path "pe" (string-append module-name ".erl")) pe-erl)
+  (unless lowered
+    (make-directory* (build-path out "pe"))
+    (emit (build-path "pe" (string-append module-name ".erl")) pe-erl))
   ;; Wall-clock timing: not deterministic, so it is kept apart from every other
   ;; artifact (a double-compile compare must skip this file).
   (emit-json "evidence/tv-time.json"
              (hasheq 'module module-name 'accounts n
                      'specialize_ms pe-ms 'translation_validation_ms tv-ms))
+  (if lowered
+      (for ([artifact lowered]) (emit (car artifact) (cdr artifact)))
+      (emit-templates clauses n module-name emit)))
+
+;; pe backend (G1-11a): C lowering of the residuals plus the ABI adapter.
+;; -> list of (filename . contents).
+(define (pe-artifacts s pe)
+  (define step (pe-result-step pe))
+  (define valid (pe-result-valid pe))
+  (list (cons "account_capacity.h" (abi-capacity-h s))
+        (cons "kernel.c"
+              (string-append "#include <stdint.h>\n\n"
+                             (lower-c-function step "kir_step" 'step) "\n"
+                             (lower-c-function valid "kir_valid" 'predicate) "\n"
+                             (abi-adapter-c s step valid "kir_step" "kir_valid")))))
+
+;; Template backend (unchanged output; deleted at G1-12).
+(define (emit-templates clauses n module-name emit)
   (define (render e target) (render-core e target n))
   (emit "account_capacity.h" (format "#define NUM_ACCOUNTS ~a\n" n))
   (emit "kernel.c"
@@ -94,14 +126,19 @@
          "step(Balances, Frozen, _, _, _, _) ->\n  {Balances, Frozen, -1}.\n")))
 
 (define (compile-cli)
-  (define-values (input out extra)
+  (define-values (backend args)
     (match (vector->list (current-command-line-arguments))
+      [(list* "--backend" "pe" rest) (values 'pe rest)]
+      [(list* "--backend" other _) (error 'core "unknown backend ~s (only pe)" other)]
+      [args (values 'templates args)]))
+  (define-values (input out extra)
+    (match args
       [(list input out) (values input out '())]
       [(list input out rules)
        (values input out (dynamic-require (path->complete-path rules) 'rules))]))
   (define spec (call-with-input-file input read-json))
   (unless (hash? spec) (error 'core "ledger spec must be a JSON object with accounts and transitions"))
-  (compile-ledger spec out extra))
+  (compile-ledger spec out extra #:backend backend))
 
 (module+ main (run-cli "core" compile-cli))
 

@@ -1,6 +1,23 @@
 #include "platform.h"
 #include "kernel.c"
 
+#ifdef KIR_PE
+/* Side-by-side pe backend (G1-11a): kernel.c from `compiler.rkt --backend pe`
+   provides the static abi_valid / abi_step adapter over the lowered residuals.
+   G1-12 makes this the only path. */
+int worker_app(PlatCtx *ctx) {
+    InputFrame i;
+    int status;
+    while ((status = plat_recv_frame(ctx, &i)) == 1) {
+        OutputFrame o;
+        if (!abi_valid(&i)) return 2;
+        abi_step(&i, &o);
+        if (plat_send_frame(ctx, &o)) return 1;
+        plat_yield(ctx);
+    }
+    return status == 0 ? 0 : 2;
+}
+#else
 int worker_app(PlatCtx *ctx) {
     InputFrame i;
     int status;
@@ -23,3 +40,4 @@ int worker_app(PlatCtx *ctx) {
     }
     return status == 0 ? 0 : 2;
 }
+#endif

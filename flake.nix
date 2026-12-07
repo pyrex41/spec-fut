@@ -18,6 +18,7 @@
         ./compiler/prims.rkt ./compiler/kir-interp.rkt ./compiler/kir-dom.rkt
         ./compiler/kir-verify.rkt ./compiler/kir-pe.rkt ./compiler/kir-tv.rkt
         ./compiler/lower-erl.rkt
+        ./compiler/lower.rkt ./compiler/lower-c.rkt ./compiler/abi.rkt
       ];
       layout = [ ./compiler/layout.rkt ./specs/checkout.json ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ];
       rollout = [ ./compiler/rollout-compiler.rkt ./specs/rollout-spec.rkt ./compiler/diagnostics.rkt ];
@@ -120,14 +121,18 @@
         # G1-11b: lower-erl's unit tests (neutral names) and the shipped-spec
         # fixture (pe/<module>.erl = lower-erl of the .rir step, pinned clause heads,
         # deterministic). erlc -Werror and the pe oracle replay run in `ledger`.
-        kir = check "kir-check" (core ++ [
+        # G1-11a: the emitters' unit tests (lower, lower-c, abi), the emitter purity
+        # check, and the pe C fixture (compile-ledger --backend pe on the shipped
+        # specs; builds worker_app.c -DKIR_PE with cc -Werror/UBSan, nm, corpus run).
+        kir = check "kir-check" (core ++ posix ++ [
           ./compiler/test-fixtures/interp-differential.rkt ./checks/check-kir-lint.rkt
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
           ./compiler/test-fixtures/tv-test.rkt ./checks/golden/emit-old.sha256 ./checks/tv-time.rkt
           ./compiler/test-fixtures/erl-lower-test.rkt
+          ./checks/check-emitter-purity.rkt ./compiler/test-fixtures/pe-c-test.rkt
         ]) [] []
-          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/interp-differential.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt";
+          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/interp-differential.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt";
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
           [ p.maude ] [] "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
