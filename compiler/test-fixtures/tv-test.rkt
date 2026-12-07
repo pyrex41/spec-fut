@@ -10,6 +10,8 @@
 ;;      <out>/evidence/obligations.json reports TV1 and TV2 unsat, a positive
 ;;      range-node count, every row live, nothing pruned, and per row the erased
 ;;      and eliminated obligations; <out>/evidence/tv-time.json holds the timing;
+;;      with an unreachable row appended, TV still holds and the row is listed
+;;      under "pruned";
 ;;  (4) M5 (kir-pe test hook swap-select-arms) is rejected with
 ;;      specialize/translation-validation, and M6 (hoist-branch-binds) with
 ;;      specialize/residual-range, and in both cases nothing is written.
@@ -87,6 +89,20 @@
   (for ([pin pins])
     (check-equal? (sha256-file (build-path tmp (car pin))) (cdr pin)
                   (format "~a matches checks/golden/emit-old.sha256" (car pin))))
+
+  ;; (3) pruning is reported: v1 plus an unreachable row compiles, TV still holds
+  ;; (it compares against the unpruned k-step), and obligations.json lists it.
+  (let* ([v1 (load v1-path)]
+         [rows (hash-ref v1 'transitions)]
+         [dead (list "dead" '(">" 0 ("get" "balances" 0)) "balances" "frozen" "preserve" (sixth (first rows)))]
+         [dir (build-path tmp "dead")])
+    (check-equal? (compile-quietly (hash-set v1 'transitions (append rows (list dead))) dir) "")
+    (define ob (call-with-input-file (build-path dir "evidence" "obligations.json") read-json))
+    (check-equal? (hash-ref ob 'pruned) (list (hasheq 'id 4 'name "dead")))
+    (check-equal? (hash-ref (list-ref (hash-ref ob 'transitions) 4) 'live) #f)
+    (check-equal? (hash-ref (list-ref (hash-ref ob 'transitions) 4) 'erased) '())
+    (check-equal? (hash-ref (hash-ref ob 'translation_validation) 'step) "unsat")
+    (check-true (andmap (lambda (t) (hash-ref t 'live)) (take (hash-ref ob 'transitions) 4))))
 
   ;; (4) M5 and M6 through compile-ledger on v1.
   (define (diagnostic-of thunk)
