@@ -4,12 +4,25 @@
 #   sh checks/tcb-report.sh [ROOT]        (ROOT defaults to .)
 #
 # 1. Classification gate. Every .rkt file under ROOT/compiler (test-fixtures/
-#    included) must appear in exactly one class of the table below: trusted,
-#    support (trusted, but outside the 178-line baseline on both sides),
-#    untrusted, or out (out of G1 scope: Q-IR, T-IR, layout, test fixtures).
+#    included) must appear in exactly one class of the table below:
+#      trusted     K-IR trusted (counted in TCB-K)
+#      support     K-IR support (trusted, but outside the 178-line baseline on
+#                  both sides; reported separately)
+#      trusted-q   Q-IR trusted (counted in TCB-Q; G2-06a)
+#      support-q   Q-IR support (trusted, reported separately, not in TCB-Q)
+#      checked     checked-untrusted (G2-06a): not counted in TCB-K or TCB-Q;
+#                  the row must name its differential and its mutant
+#      untrusted   untrusted (output re-checked by a trusted module)
+#      out         out of G2 TCB scope: T-IR, layout, test fixtures.
 #    An unclassified module, a table row naming a file that does not exist, or a
 #    file listed twice fails the run (exit 1). The checks/ harness modules in
 #    the untrusted class are named too, and must exist.
+#    A `checked` row reads `checked FILE DIFFERENTIAL MUTANT`: DIFFERENTIAL is
+#    the path of the check script (or module) that runs the differential, and
+#    MUTANT the path of the must-fail mutant it kills (e.g. checks/mutants/M8.patch).
+#    A missing field, or a named file that does not exist, fails the run. The
+#    named files must be in the kir fileset (flake.nix) in the same commit, or
+#    the run fails closed with MISSING (§0.5 fileset rule).
 # 2. Report. Per module: raw `wc -l`, and the lines outside top-level
 #    `(module+ test` forms (a top-level form starts with "(" in column 0), with
 #    the non-blank, non-comment part of those. Then the like-for-like compare
@@ -38,6 +51,31 @@
 #
 # A trusted like-for-like total above 800 lines prints a FLAG line (G1-DESIGN
 # §12: reviewers push back above about 800). It is a report, not a failure.
+#
+# G2 headline (G2-06a; G2-DESIGN §7.3, Critic C9/C13/C15), printed first:
+#   TCB-K    = non-blank non-comment non-test lines of the `trusted` rows plus
+#              the raw sequent.rkt discharge/expect region (the G1 "1236
+#              code-only" figure, computed the same way);
+#   TCB-Q    = non-blank non-comment non-test lines of the `trusted-q` rows;
+#   combined = TCB-K + TCB-Q.
+# Each is printed next to its baseline, measured at 75554b7 (g1-integration
+# after G2-00, the first measurement with Q-IR counted), and the delta from it.
+# Every G2 growth figure is current minus this baseline. No ratio to the G1
+# figure is printed, and no budget is enforced: the budget is gate R-TCB.
+#
+# Q-IR classification (G2-06a), first counted at 75554b7:
+#   q-core.rkt      trusted-q  symbolic evaluator, bag equivalence, tenant NI,
+#                              concrete oracle and SQL rendering (:929 "Trusted
+#                              SQL Rendering"). Not yet split into separate
+#                              modules (G2-05), so the whole module is counted,
+#                              which overstates TCB-Q, never understates it
+#   q-schema.rkt    trusted-q  schema facts the proofs rely on
+#   q-compiler.rkt  trusted-q  driver (policy, verified opt, rendering), the Q
+#                              analogue of compiler.rkt
+#   store-schema.rkt trusted-q journal DDL appended to the rendered pg DDL
+#   q-rules.rkt     support-q  sequent policy judgments (cf. protocol-rules)
+#   q-datalog.rkt   support-q  Datalog elaborator; its output is re-checked by
+#                              q-rules (G2-DESIGN §7.2 support class)
 set -eu
 root=${1:-.}
 cd "$root"
@@ -45,8 +83,13 @@ test -d compiler || { echo "tcb-report: no compiler/ under $root" >&2; exit 2; }
 
 baseline=178
 budget=800
+# G2 baseline, measured at 75554b7 with this classification (G2-06a).
+base_sha=75554b7
+base_tcbk=1236
+base_tcbq=1383
 
 # class  file  [baseline whole-file lines at 4fa3461, support class only]
+#        checked rows: checked file differential mutant
 table='
 trusted compiler/prims.rkt
 trusted compiler/kir-sig.rkt
@@ -72,12 +115,12 @@ untrusted compiler/spec-compat.rkt
 untrusted checks/check-kir-lint.rkt
 untrusted checks/check-emitter-purity.rkt
 untrusted checks/mutant-build.rkt
-out compiler/q-core.rkt
-out compiler/q-rules.rkt
-out compiler/q-datalog.rkt
-out compiler/q-compiler.rkt
-out compiler/q-schema.rkt
-out compiler/store-schema.rkt
+trusted-q compiler/q-core.rkt
+trusted-q compiler/q-schema.rkt
+trusted-q compiler/q-compiler.rkt
+trusted-q compiler/store-schema.rkt
+support-q compiler/q-rules.rkt
+support-q compiler/q-datalog.rkt
 out compiler/rollout-compiler.rkt
 out compiler/layout.rkt
 out compiler/test-fixtures/legacy-signature.rkt
@@ -102,6 +145,26 @@ for f in $(find compiler -type f -name '*.rkt' | LC_ALL=C sort); do
   printf '%s\n' "$rows" | awk -v f="$f" '$2 == f {found=1} END {exit !found}' ||
     { echo "UNCLASSIFIED module: $f (classify it in checks/tcb-report.sh)" >&2; fail=1; }
 done
+# Every row has a known class; every checked row names an existing
+# differential and an existing mutant.
+bad=$(printf '%s\n' "$rows" | awk '$1 !~ /^(trusted|support|trusted-q|support-q|checked|untrusted|out)$/ {print $1 ":" $2}')
+for r in $bad; do echo "UNKNOWN class in row: $r" >&2; fail=1; done
+for f in $(printf '%s\n' "$rows" | awk '$1 == "checked" {print $2}'); do
+  set -- $(printf '%s\n' "$rows" | awk -v f="$f" '$1 == "checked" && $2 == f {print $3, $4, $5}')
+  if [ "$#" -lt 1 ] || [ -z "${1:-}" ]; then
+    echo "CHECKED module $f names no differential" >&2; fail=1
+  elif [ ! -f "$1" ]; then
+    echo "CHECKED module $f: differential $1 does not exist" >&2; fail=1
+  fi
+  if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+    echo "CHECKED module $f names no mutant" >&2; fail=1
+  elif [ ! -f "$2" ]; then
+    echo "CHECKED module $f: mutant $2 does not exist" >&2; fail=1
+  fi
+  if [ "$#" -gt 2 ]; then
+    echo "CHECKED module $f: extra fields after the mutant" >&2; fail=1
+  fi
+done
 test "$fail" -eq 0 || { echo "FAIL tcb-report: classification incomplete" >&2; exit 1; }
 
 # Lines outside top-level (module+ test ...) forms: "total code".
@@ -121,6 +184,39 @@ seq_region=$(awk '
   END { print n + 0 }' compiler/sequent.rkt)
 test "$seq_region" -gt 0 ||
   { echo "tcb-report: discharge/expect region not found in compiler/sequent.rkt" >&2; exit 2; }
+
+code_of() {
+  t=0
+  for f in $(printf '%s\n' "$rows" | awk -v c="$1" '$1 == c {print $2}'); do
+    set -- $(nontest "$f")
+    t=$((t + $2))
+  done
+  echo "$t"
+}
+tcbk=$(( $(code_of trusted) + seq_region ))
+tcbq=$(code_of trusted-q)
+supk=$(code_of support)
+supq=$(code_of support-q)
+chk=$(code_of checked)
+base_comb=$((base_tcbk + base_tcbq))
+comb=$((tcbk + tcbq))
+sgn() { if [ "$1" -ge 0 ]; then echo "+$1"; else echo "$1"; fi; }
+
+echo "G2 TCB headline (G2-06a). Code-only: non-blank, non-comment, outside (module+ test)."
+printf '%-36s %8s %8s %8s\n' metric "base@${base_sha}" now delta
+printf '%-36s %8s %8s %8s\n' "TCB-K (trusted + sequent region)" "$base_tcbk" "$tcbk" "$(sgn $((tcbk - base_tcbk)))"
+printf '%-36s %8s %8s %8s\n' "TCB-Q (trusted-q)" "$base_tcbq" "$tcbq" "$(sgn $((tcbq - base_tcbq)))"
+printf '%-36s %8s %8s %8s\n' "combined TCB-K + TCB-Q" "$base_comb" "$comb" "$(sgn $((comb - base_comb)))"
+echo "support class, code-only (reported, not counted): K ${supk}, Q ${supq}"
+echo "checked class, code-only (not counted): ${chk}"
+echo "checked list (module, differential, mutant):"
+if printf '%s\n' "$rows" | awk '$1 == "checked" {found=1} END {exit !found}'; then
+  printf '%s\n' "$rows" | awk '$1 == "checked" {printf "  %s  differential=%s  mutant=%s\n", $2, $3, $4}'
+else
+  echo "  (none)"
+fi
+echo "No budget is enforced here: the TCB budget is gate R-TCB."
+echo
 
 echo "K-IR TCB report (G1-15). Baseline ${baseline} lines at 4fa3461."
 echo
@@ -169,4 +265,22 @@ echo "support class whole-file lines: ${support_base} at 4fa3461 -> ${support_no
 if [ "$after" -gt "$budget" ]; then
   echo "FLAG: like-for-like trusted lines ${after} > ${budget} (G1-DESIGN §12 review threshold; Reuben §7.4 accepted ~640-660)"
 fi
+echo
+echo "Q-IR TCB report (G2-06a). First counted at ${base_sha}."
+echo
+for class in trusted-q support-q checked; do
+  echo "== $class"
+  printf '%-44s %6s %8s %6s\n' module wc-l non-test code
+  printf '%s\n' "$rows" | awk -v c="$class" '$1 == c {print $2}' | {
+    traw=0; tnt=0; tc=0
+    while read -r f; do
+      raw=$(wc -l < "$f" | tr -d ' ')
+      set -- $(nontest "$f")
+      printf '%-44s %6s %8s %6s\n' "$f" "$raw" "$1" "$2"
+      traw=$((traw + raw)); tnt=$((tnt + $1)); tc=$((tc + $2))
+    done
+    printf '%-44s %6s %8s %6s\n' "total $class" "$traw" "$tnt" "$tc"
+  }
+  echo
+done
 echo "PASS tcb-report: every compiler module is classified"
