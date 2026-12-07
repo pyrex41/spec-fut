@@ -133,6 +133,7 @@
         # G1-15: checks/tcb-report.sh (TCB report and module classification gate).
         # It sees every .rkt under compiler/ (fileFilter), so a tracked module that
         # is not classified as trusted, support, untrusted or out turns kir red.
+        # It runs first, so the classification gate fails in seconds.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           ./checks/tcb-report.sh ./checks/mutant-build.rkt
@@ -143,7 +144,7 @@
           ./compiler/test-fixtures/erl-lower-test.rkt
           ./checks/check-emitter-purity.rkt ./compiler/test-fixtures/pe-c-test.rkt
         ]) [] []
-          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt && racket checks/check-emitter-purity.rkt && racket checks/check-kir-lint.rkt && sh checks/tcb-report.sh";
+          "sh checks/tcb-report.sh && raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt && racket checks/check-emitter-purity.rkt && racket checks/check-kir-lint.rkt";
         # G1-13 must-fail suite (G1-DESIGN 11.3/11.4, Critic S1/S5): every mutant
         # in checks/mutants/ is killed by every listed catcher, the noop patch is
         # not, and the alpha-rename, shape-variant, determinism, purity and lint
