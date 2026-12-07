@@ -96,3 +96,18 @@ db_sandbox_reap_on_exit() {
     while kill -0 "$_owner" 2>/dev/null; do sleep 1; done
     db_sandbox_stop ) >/dev/null 2>&1 </dev/null &
 }
+
+# Reference session S0 (G2-DESIGN §3.1, plus G2-DAG G2-01 / Critic C2, C3, C4).
+# S0 is set per session by the client's --init-command (rerun on reconnect), never as a server
+# default: the server keeps its own defaults (utf8mb4_0900_ai_ci, ONLY_FULL_GROUP_BY, SYSTEM tz),
+# which checks/check-db-sandbox.sh asserts. One SET statement, so a C runner can reuse the text.
+# collation_connection comes last: setting character_set_connection resets it.
+# max_execution_time, innodb_lock_wait_timeout and cte_max_recursion_depth are pinned to the
+# sandbox defaults; their prod values are [OPEN]. innodb_rollback_on_timeout (OFF) and
+# innodb_autoinc_lock_mode (2) are server-only (not settable per session), so S0 does not set
+# them; checks/lib-s0.sh asserts them. checks/lib-s0.sh holds the expected values, kept apart
+# from this text on purpose.
+MYSQL_S0_SET="SET @@SESSION.character_set_client = 'utf8mb3', @@SESSION.character_set_connection = 'utf8mb3', @@SESSION.character_set_results = 'utf8mb3', @@SESSION.collation_connection = 'utf8mb3_general_ci', @@SESSION.sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', @@SESSION.time_zone = '+00:00', @@SESSION.group_concat_max_len = 1024, @@SESSION.div_precision_increment = 4, @@SESSION.transaction_isolation = 'REPEATABLE-READ', @@SESSION.max_execution_time = 0, @@SESSION.innodb_lock_wait_timeout = 50, @@SESSION.autocommit = 1, @@SESSION.cte_max_recursion_depth = 1000"
+
+# mysql_s0 [mysql args...]: the sandbox `mysql` client with S0 set on its session.
+mysql_s0() { mysql --init-command="$MYSQL_S0_SET" "$@"; }

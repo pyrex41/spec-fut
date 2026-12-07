@@ -206,7 +206,7 @@
           ./checks/q_sqlite_runner.c ./checks/ledger_pg_check.erl
         ]) ([ p.beam27Packages.erlang p.pkg-config ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
-        db-sandbox = check "db-sandbox-check" (dbSandbox ++ [ ./checks/check-db-sandbox.sh ])
+        db-sandbox = check "db-sandbox-check" (dbSandbox ++ [ ./checks/check-db-sandbox.sh ./checks/lib-s0.sh ])
           (pgDeps p ++ mysqlDeps p) [] "sh checks/check-db-sandbox.sh";
         docs = check "docs-check" (docsSrc ++ [ ./checks/check-docs.sh ])
           [] [] "sh checks/check-docs.sh";
