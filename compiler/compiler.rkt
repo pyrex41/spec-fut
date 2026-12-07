@@ -39,7 +39,9 @@
 ;; <out>, and the templates are not run. kernel.c is the C lowering of the
 ;; residuals (lower-c.rkt) plus the compatible ABI adapter (abi.rkt); its symbols
 ;; (kir_*, abi_*) are all static. worker/worker_app.c built with -DKIR_PE calls
-;; abi_valid and abi_step.
+;; abi_valid and abi_step. <module>.erl next to it is the same Erlang lowering
+;; (G1-11b) the templates backend writes to <out>/pe/<module>.erl, byte for byte,
+;; so both backends leave the one pe Erlang module check-ledger.sh replays.
 (define (compile-ledger spec out [extra '()] #:backend [backend 'templates])
   (unless (memq backend '(templates pe)) (error 'core "unknown backend ~s" backend))
   (define-values (all-clauses live manifest) (kir-verify spec (append extra ledger-rules)))
@@ -63,7 +65,7 @@
   (define pe-erl
     (with-diagnostics "lower" "erlang" 'null (lower-erl (pe-result-step pe) module-name)))
   ;; Lowered before anything is written, so a lowering failure writes nothing.
-  (define lowered (and (eq? backend 'pe) (pe-artifacts s pe)))
+  (define lowered (and (eq? backend 'pe) (pe-artifacts s pe module-name pe-erl)))
   (define dir (if (eq? backend 'pe) (build-path out "pe") out))
   (make-directory* dir)
   (define (emit filename body)
@@ -75,6 +77,8 @@
   (emit (string-append module-name ".rir")
         (string-append (residual->string (pe-result-step pe)) (residual->string (pe-result-valid pe))))
   (emit-json "evidence/obligations.json" obligations)
+  ;; Templates backend: the side-by-side Erlang goes to <out>/pe/<module>.erl
+  ;; (G1-11b). The pe backend writes the same bytes from `lowered`, into its dir.
   (unless lowered
     (make-directory* (build-path out "pe"))
     (emit (build-path "pe" (string-append module-name ".erl")) pe-erl))
@@ -87,12 +91,14 @@
       (for ([artifact lowered]) (emit (car artifact) (cdr artifact)))
       (emit-templates clauses n module-name emit)))
 
-;; pe backend (G1-11a): C lowering of the residuals plus the ABI adapter.
+;; pe backend (G1-11a): C lowering of the residuals plus the ABI adapter, and
+;; the Erlang lowering (G1-11b, computed by the caller) as <module>.erl.
 ;; -> list of (filename . contents).
-(define (pe-artifacts s pe)
+(define (pe-artifacts s pe module-name erl)
   (define step (pe-result-step pe))
   (define valid (pe-result-valid pe))
   (list (cons "account_capacity.h" (abi-capacity-h s))
+        (cons (string-append module-name ".erl") erl)
         (cons "kernel.c"
               (string-append "#include <stdint.h>\n\n"
                              (lower-c-function step "kir_step" 'step) "\n"

@@ -3,8 +3,11 @@
 ;; v2, through compile-ledger #:backend 'pe (the code path of `--backend pe`):
 ;;
 ;;  (1) compile-ledger prints nothing, and writes only under <out>/pe/:
-;;      kernel.c, account_capacity.h, <module>.rir, evidence/obligations.json and
-;;      evidence/tv-time.json; nothing at the top level of <out>, no Erlang;
+;;      kernel.c, account_capacity.h, <module>.erl, <module>.rir,
+;;      evidence/obligations.json and evidence/tv-time.json; nothing at the top
+;;      level of <out>. <module>.erl and <module>.rir are byte-identical to the
+;;      templates backend's <out>/pe/<module>.erl (the G1-11b side-by-side
+;;      Erlang, which check-ledger.sh replays) and <out>/<module>.rir;
 ;;  (2) pe account_capacity.h is byte-identical to the old pipeline's (the
 ;;      checks/golden/emit-old.sha256 pin), so platform.h sees the same frame;
 ;;  (3) kernel.c defines only static functions, kir_step, kir_valid, abi_pack,
@@ -95,10 +98,19 @@
     (check-equal? (with-output-to-string (lambda () (compile-ledger spec out rules #:backend 'pe))) ""
                   (format "~a: compile-ledger --backend pe prints nothing" label))
     (check-equal? (rel-files out)
-                  (sort (list "pe/account_capacity.h" "pe/kernel.c" (format "pe/~a.rir" module-name)
+                  (sort (list "pe/account_capacity.h" "pe/kernel.c" (format "pe/~a.erl" module-name)
+                              (format "pe/~a.rir" module-name)
                               "pe/evidence/obligations.json" "pe/evidence/tv-time.json")
                         string<?)
                   (format "~a: only <out>/pe/ is written" label))
+    (define templates-out (build-path tmp (string-append tag "-templates")))
+    (check-equal? (with-output-to-string (lambda () (compile-ledger spec templates-out rules))) ""
+                  (format "~a: compile-ledger (templates) prints nothing" label))
+    (for ([pair (list (cons (format "~a.erl" module-name) (build-path "pe" (format "~a.erl" module-name)))
+                      (cons (format "~a.rir" module-name) (format "~a.rir" module-name)))])
+      (check-equal? (file->bytes (build-path pe (car pair)))
+                    (file->bytes (build-path templates-out (cdr pair)))
+                    (format "~a: pe/~a = templates backend's ~a" label (car pair) (cdr pair))))
     (check-exn #rx"unknown backend" (lambda () (compile-ledger spec out rules #:backend 'erl)))
 
     ;; (2)

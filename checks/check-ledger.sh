@@ -36,7 +36,10 @@ cmp "$out/oracle-expected" "$out/oracle-results"
 # Side-by-side pe backend (G1-11a): kernel.c is the C lowering of the residual,
 # written under <out>/pe/ by `--backend pe`, and worker_app.c takes its -DKIR_PE
 # path (abi_valid/abi_step). Only -I<dir>/pe: the legacy kernel.c and
-# account_capacity.h must not be reachable from these builds.
+# account_capacity.h must not be reachable from these builds. `--backend pe`
+# also rewrites <dir>/pe/<module>.erl with the same bytes the templates compile
+# wrote there (G1-11b; pe-c-test.rkt pins the byte identity), so the pe Erlang
+# replay below runs on the pe backend's Erlang.
 racket compiler/compiler.rkt --backend pe specs/ledger.json "$out" specs/ledger-policy.rkt
 racket compiler/compiler.rkt --backend pe specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
 pe_cc() { # $1 pe dir, $2 optimization level, then extra cc arguments
@@ -150,7 +153,8 @@ racket checks/check-mutations.rkt "$out"
 # Side-by-side Erlang lowered from the residual (G1-11b): compiled warning-free,
 # then replayed in a separate VM whose code path holds only the pe modules (the
 # template-built ledger_ref.beam in $out is never on it) against the v1 and v2
-# oracle corpora. Nothing else consumes $out/pe until the cutover (G1-12).
+# oracle corpora. Only the side-by-side checks (this replay and the pe C build
+# above) consume $out/pe until the cutover (G1-12).
 erlc -Werror -o "$out/pe" "$out/pe/ledger_ref.erl"
 erlc -Werror -o "$out/v2/pe" "$out/v2/pe/ledger_ref_v2.erl"
 OUT="$out" erl -noshell -pa "$out/pe" -pa "$out/v2/pe" -eval '
