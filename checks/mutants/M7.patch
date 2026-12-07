@@ -1,0 +1,19 @@
+M7 (G1-DESIGN 11.3): lower-c prints residual `le` as C `<`. C only: kernel.c
+changes, the Erlang and the oracle do not. Required catchers: the worker-vs-oracle
+cmp (check-ledger.sh, 4fa3461 :26) and DST. G1-DESIGN 11.3 expected the DST
+digest; since G1-12 the validator is lowered too, so `<` makes kir_valid strict and
+DST stops at step 0 on worker_frame (the pinned catcher). Applied by g1-mutants.
+
+diff --git a/compiler/lower-c.rkt b/compiler/lower-c.rkt
+index 90ae71e..9c41b9d 100644
+--- a/compiler/lower-c.rkt
++++ b/compiler/lower-c.rkt
+@@ -46,7 +46,7 @@
+ 
+ (define (c-binop op)
+   (match op
+-    ['add "+"] ['sub "-"] ['eq "=="] ['ne "!="] ['gt ">"] ['le "<="]
++    ['add "+"] ['sub "-"] ['eq "=="] ['ne "!="] ['gt ">"] ['le "<"]
+     [_ (error 'lower-c "unknown op ~s" op)]))
+ 
+ (define (indent lines) (for/list ([l lines]) (string-append "  " l)))

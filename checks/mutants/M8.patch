@@ -1,0 +1,19 @@
+M8 (G1-DESIGN 11.3): lower-erl prints residual `le` as Erlang `<`. Erlang only.
+Required catchers: the Erlang replay of oracle.terms through ledger_ref:step
+(check-ledger.sh, 4fa3461 :56) and ledger_ctl's active_divergence stop
+(ledger_ctl.erl: the C worker's reply differs from the Erlang reference).
+Applied by g1-mutants.
+
+diff --git a/compiler/lower-erl.rkt b/compiler/lower-erl.rkt
+index 1cbd0e6..e69dc85 100644
+--- a/compiler/lower-erl.rkt
++++ b/compiler/lower-erl.rkt
+@@ -59,7 +59,7 @@
+     [(ne) "=/="]
+     [(gt) ">"]
+     [(le)
+-     "=<"]
++     "<"]
+     [else (fail "unknown-op ~s" op)]))
+ 
+ (define (group atoms)

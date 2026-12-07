@@ -1,0 +1,394 @@
+#lang rosette
+;; TEST-ONLY build helpers for the g1-mutants check (G1-13, G1-DESIGN §11.3/§11.4,
+;; Critic S1/S5). Lives under checks/ and is never required by compiler/ (the
+;; security review checks both); it is the only place that turns the kir-pe test
+;; hooks on, through (submod kir-pe.rkt test-hooks). No environment variable
+;; reaches anything here; every mode is an explicit command-line argument.
+;;
+;;   build <spec.json> <out> [<rules.rkt>]
+;;       Unverified build: elaborate every row with the sequent rules (no
+;;       obligation is discharged), specialize every row (kir-pe), lower
+;;       (lower-c + abi, lower-erl). NO kir-verify, NO translation validation.
+;;       Writes kernel.c, account_capacity.h, <module>.erl and <module>.rir like
+;;       compile-ledger (no evidence/). Used for M4 (which kir-verify rejects)
+;;       and M9 (which TV1 rejects), so their downstream catchers can run.
+;;   oracle <spec.json> <out> [<rules.rkt>]
+;;       checks/oracle.rkt's seed-42 corpus over the unverified clauses (the same
+;;       three files). On the unmutated tree, g1-mutants requires both outputs
+;;       to equal the real compiler's and the G1-03 oracle goldens.
+;;   compile-twice <spec.json> <out1> <out2> <rules.rkt> [--keep-name-counter]
+;;       compile-ledger twice in ONE process. With --keep-name-counter the kir-pe
+;;       determinism hook skips the per-call name-counter reset, so the second
+;;       compile must print differently (the determinism control).
+;;   alpha-rename <spec.json> <renamed.json> <map>
+;;       Renames every signature name (state, diag, wire, selector, input, tag
+;;       wire, contract, c_aliases macro), every row name and the module; writes
+;;       the renamed spec and the "old new" token map.
+;;   alpha-compare <dir-a> <dir-b> <map>
+;;       The file sets must match (file names renamed through the map), and
+;;       every artifact but evidence/tv-time.json must match: a .rir residual
+;;       byte for byte with NO renaming (its names are positional: w<k>, v<n>,
+;;       o<k>), every other artifact byte for byte after renaming each
+;;       identifier token of dir-a's copy through the map. Exit 1 otherwise.
+;;   shape-spec <1|3> <spec.json>
+;;       A scratch spec with 1 or 3 state fields and its own guards.
+;;   shape-driver <spec.json> <dir> <rules.rkt>
+;;       Writes <dir>/driver.c (frames from the signature's wire names, a main
+;;       that calls abi_valid/abi_step on stdin frames), <dir>/corpus-input,
+;;       <dir>/corpus-expected (k-valid-state and k-step under D-conc over the
+;;       verified clauses) and <dir>/corpus.terms (valid frames, Erlang step).
+(require json racket/match racket/list racket/string racket/file
+         "../compiler/compiler.rkt"
+         (only-in "../compiler/sequent.rkt" term-value expect make-judgment hi)
+         (only-in "../compiler/vc-scope.rkt" fresh-vc)
+         (only-in "../compiler/core.rkt" concrete-tree?)
+         (only-in "../compiler/kir-verify.rkt" rule-vars rule-sig)
+         "../compiler/kir-sig.rkt" "../compiler/kir-interp.rkt" "../compiler/kir-dom.rkt"
+         (only-in "../compiler/kir-pe.rkt" specialize pe-result-step pe-result-valid)
+         (submod "../compiler/kir-pe.rkt" test-hooks)
+         (only-in "../compiler/residual.rkt" residual->string)
+         (only-in "../compiler/lower-erl.rkt" lower-erl)
+         (only-in "../compiler/abi.rkt" abi-capacity-h))
+
+(current-bitwidth #f)
+
+(define (load-json p) (call-with-input-file p read-json))
+(define (load-rules p) (if p (dynamic-require (path->complete-path p) 'rules) '()))
+(define (emit dir name body)
+  (make-directory* dir)
+  (display-to-file body (build-path dir name) #:exists 'replace))
+
+;; ---- Unverified elaboration ---------------------------------------------------
+;; kir-verify's elaboration step without its discharges: the same rules (the
+;; spec's extra rules, then ledger-rules), the same symbolic environment for the
+;; rules (rule-vars / rule-sig), the same concrete-tree check. -> clauses for
+;; every row, in row order, columns in signature state order.
+(define (unverified-clauses spec extra)
+  (define s (parse-signature spec))
+  (define cells
+    (for/list ([f (sig-fields s)])
+      (for/list ([i (in-range (sig-field-len f))])
+        (constant (string->symbol (format "~a~a" (sig-field-diag f) i)) integer?))))
+  (define inputs (for/list ([name (sig-input-names s)]) (constant (string->symbol name) integer?)))
+  (define env
+    (for/fold ([h (hash)]) ([name (append (sig-state-names s) (sig-input-names s))]
+                            [v (append cells inputs)])
+      (hash-set h name v)))
+  (define derive (make-judgment (append extra ledger-rules)))
+  (define (elaborate source sort)
+    (define ast (term-value (fresh-vc (expect (derive #t source 128) sort))))
+    (unless (concrete-tree? ast) (error 'mutant-build "expected a concrete expression tree"))
+    ast)
+  (parameterize ([rule-vars env] [rule-sig s])
+    (for/list ([row (hash-ref spec 'transitions)] [id (in-naturals)])
+      (list* id (elaborate (sig-row-guard s row) 'bool)
+             (for/list ([col (sig-row-columns s row)]) (elaborate (cdr col) 'array))))))
+
+(define (module-of spec)
+  (define m (hash-ref spec 'module "ledger_ref"))
+  (unless (regexp-match? #px"^[a-z][a-z0-9_]*$" m) (error 'mutant-build "invalid module name"))
+  m)
+
+(define (build spec out extra)
+  (define s (parse-signature spec))
+  (define clauses (unverified-clauses spec extra))
+  (define pe (specialize s clauses (map first clauses)))
+  (define m (module-of spec))
+  (define kernel (lower-kernel-c s (pe-result-step pe) (pe-result-valid pe)))
+  (define erl (lower-erl (pe-result-step pe) m))
+  (emit out (string-append m ".rir")
+        (string-append (residual->string (pe-result-step pe)) (residual->string (pe-result-valid pe))))
+  (emit out "account_capacity.h" (abi-capacity-h s))
+  (emit out "kernel.c" kernel)
+  (emit out (string-append m ".erl") erl))
+
+;; checks/oracle.rkt's corpus loop, verbatim but for the clauses.
+(define (oracle spec out extra)
+  (define n (hash-ref spec 'accounts))
+  (define spec-sig (parse-signature spec))
+  (define clauses (unverified-clauses spec extra))
+  (define (step b f e from to a)
+    (k-step D-conc spec-sig clauses (k-env spec-sig (list b f) e (list from to a))))
+  (define (frame xs) (string-join (map number->string xs)))
+  (define (tuple xs) (format "{~a}" (string-join (map number->string xs) ",")))
+  (make-directory* out)
+  (random-seed 42)
+  (define-values (inputs results terms)
+    (values (open-output-file (build-path out "oracle-input") #:exists 'replace)
+            (open-output-file (build-path out "oracle-expected") #:exists 'replace)
+            (open-output-file (build-path out "oracle.terms") #:exists 'replace)))
+  (define-values (_balance _flags)
+   (for/fold ([b (make-list n 0)] [f (make-list n 0)]) ([i (in-range 10000)])
+    (define bs b)
+    (define fs f)
+    (define e (cond [(zero? i) 0] [(= i 1) 1] [(>= i 9980) (random 5)] [else (random 3)]))
+    (define from (if (= i 1) 0 (- (random (+ n 2)) 1)))
+    (define to (if (zero? i) 0 (- (random (+ n 2)) 1)))
+    (define a (cond [(zero? i) hi] [(= i 1) (- hi 50)] [else (- (random 200) 50)]))
+    (match-define (list nb nf tag) (step bs fs e from to a))
+    (fprintf inputs "~a~n" (frame (append bs fs (list e from to a))))
+    (fprintf results "~a~n" (frame (append nb nf (list tag))))
+    (fprintf terms "{~a,~a,~a,~a,~a,~a,{~a,~a,~a}}.~n"
+             (tuple bs) (tuple fs) e from to a (tuple nb) (tuple nf) tag)
+    (values nb nf)))
+  (for-each close-output-port (list inputs results terms)))
+
+;; ---- Determinism -------------------------------------------------------------
+(define (compile-twice spec out1 out2 extra keep?)
+  (parameterize ([keep-name-counter? keep?])
+    (compile-ledger spec out1 extra)
+    (compile-ledger spec out2 extra)))
+
+;; ---- Alpha-rename ------------------------------------------------------------
+(define (alpha-rename spec)
+  (define sg (hash-ref spec 'signature))
+  (define names '())
+  (define (note! x) (unless (assoc x names) (set! names (cons (cons x #f) names))))
+  (define (port-names p) (note! (hash-ref p 'name)) (note! (hash-ref p 'wire)))
+  (for ([f (hash-ref sg 'state)])
+    (note! (hash-ref f 'name)) (note! (hash-ref f 'diag)) (note! (hash-ref f 'wire)))
+  (port-names (hash-ref sg 'selector))
+  (for-each port-names (hash-ref sg 'input))
+  (note! (hash-ref (hash-ref (hash-ref sg 'output) 'tag) 'wire))
+  (for ([k (in-list (sort (hash-keys (hash-ref sg 'contracts)) symbol<?))]) (note! (symbol->string k)))
+  (for ([row (hash-ref spec 'transitions)]) (note! (first row)))
+  (note! (module-of spec))
+  (define lower-map
+    (for/list ([pr (reverse names)] [k (in-naturals)]) (cons (car pr) (format "zq~a_~a" k (car pr)))))
+  (define macro-map
+    (for/list ([k (in-list (sort (hash-keys (hash-ref sg 'c_aliases (hasheq))) symbol<?))] [i (in-naturals)])
+      (cons (symbol->string k) (format "ZQ~a_~a" i k))))
+  ;; (No cond `=>` here: in #lang rosette `=>` is logical implication.)
+  (define (rn x) (let ([p (assoc x lower-map)]) (if p (cdr p) (error 'alpha "no new name for ~s" x))))
+  (define var-names
+    (append (for/list ([f (hash-ref sg 'state)]) (hash-ref f 'name))
+            (for/list ([p (hash-ref sg 'input)]) (hash-ref p 'name))))
+  ;; K-IR trees: rename every string that is a state or input name.
+  (define (rn-tree t)
+    (cond [(and (string? t) (member t var-names)) (rn t)]
+          [(list? t) (map rn-tree t)]
+          [else t]))
+  (define (rn-port p) (hash-set* p 'name (rn (hash-ref p 'name)) 'wire (rn (hash-ref p 'wire))))
+  (define nfields (length (hash-ref sg 'state)))
+  (define new-sig
+    (hash-set*
+     sg
+     'state (for/list ([f (hash-ref sg 'state)])
+              (define f1 (hash-set* f 'name (rn (hash-ref f 'name)) 'diag (rn (hash-ref f 'diag))
+                                    'wire (rn (hash-ref f 'wire))))
+              (if (hash-has-key? f 'conserved)
+                  (hash-set f1 'conserved (hasheq 'delta (rn (hash-ref (hash-ref f 'conserved) 'delta))))
+                  f1))
+     'selector (rn-port (hash-ref sg 'selector))
+     'input (map rn-port (hash-ref sg 'input))
+     'output (hasheq 'tag (hash-set (hash-ref (hash-ref sg 'output) 'tag) 'wire
+                                    (rn (hash-ref (hash-ref (hash-ref sg 'output) 'tag) 'wire))))
+     'contracts (for/hasheq ([(k v) (in-hash (hash-ref sg 'contracts))])
+                  (values (string->symbol (rn (symbol->string k))) v))))
+  (define new-sig*
+    (if (hash-has-key? sg 'c_aliases)
+        (hash-set new-sig 'c_aliases
+                  (for/hasheq ([(k v) (in-hash (hash-ref sg 'c_aliases))])
+                    (define m (regexp-match #px"^([a-z][a-z0-9_]*)\\.len$" v))
+                    (values (string->symbol (cdr (assoc (symbol->string k) macro-map)))
+                            (string-append (rn (cadr m)) ".len"))))
+        new-sig))
+  (define new-rows
+    (for/list ([row (hash-ref spec 'transitions)])
+      ;; [name guard col_1 .. col_k contract effects]
+      (append (list (rn (first row)) (rn-tree (second row)))
+              (map rn-tree (take (drop row 2) nfields))
+              (list (rn (list-ref row (+ 2 nfields))) (list-ref row (+ 3 nfields))))))
+  (values (hash-set* spec 'signature new-sig* 'transitions new-rows 'module (rn (module-of spec)))
+          (append lower-map macro-map)))
+
+(define (read-map p)
+  (for/hash ([line (file->lines p)] #:unless (string=? line ""))
+    (match (string-split line) [(list a b) (values a b)])))
+
+;; Renames every maximal [A-Za-z0-9_] run that is a key of the map.
+(define (rename-tokens text m)
+  (regexp-replace* #px"[A-Za-z0-9_]+" text (lambda (tok) (hash-ref m tok tok))))
+
+(define (artifacts dir)
+  (sort (for/list ([p (in-directory dir)]
+                   #:when (file-exists? p)
+                   #:unless (equal? (path->string (find-relative-path dir p)) "evidence/tv-time.json"))
+          (path->string (find-relative-path dir p)))
+        string<?))
+
+(define (alpha-compare a b m)
+  (define fa (artifacts a))
+  (define fb (artifacts b))
+  (define renamed (for/list ([f fa]) (rename-tokens f m)))
+  (define problems
+    (append
+     (if (equal? (sort renamed string<?) fb) '()
+         (list (format "file sets differ: ~s (renamed) vs ~s" renamed fb)))
+     (for/list ([f fa] [g renamed]
+                #:when (member g fb)
+                #:unless (let ([x (file->string (build-path a f))] [y (file->string (build-path b g))])
+                           (if (regexp-match? #rx"[.]rir$" f)
+                               (string=? x y)
+                               (string=? (rename-tokens x m) y))))
+       (format "~a vs ~a differ~a" f g (if (regexp-match? #rx"[.]rir$" f) "" " after renaming")))))
+  (for ([p problems]) (eprintf "alpha-compare: ~a\n" p))
+  (when (null? fa) (eprintf "alpha-compare: no artifacts in ~a\n" a))
+  (if (and (null? problems) (pair? fa))
+      (printf "alpha-compare: PASS ~a artifacts equal modulo renaming\n" (length fa))
+      (exit 1)))
+
+;; ---- Shape variants -----------------------------------------------------------
+(define effects '(("begin" "tx") ("journal-append" "tx") ("journal-sync" "tx") ("commit" "tx")))
+
+(define (shape-spec k)
+  (match k
+    [1
+     (define in-slot '(("<=" 0 "slot") ("<=" "slot" 2)))
+     (hasheq
+      'accounts 3 'module "shape_one"
+      'signature
+      (hasheq 'state (list (hasheq 'name "lv" 'len 3 'min 0 'max 1000 'diag "lvd" 'wire "lw"
+                                   'conserved (hasheq 'delta "qty")))
+              'selector (hasheq 'name "op" 'wire "opw")
+              'input (list (hasheq 'name "slot" 'wire "sw") (hasheq 'name "qty" 'wire "qw"))
+              'output (hasheq 'tag (hasheq 'wire "rw" 'reject -5))
+              'contracts (hasheq 'keep 0 'fill 1 'drain -1))
+      'transitions
+      (list (list "fill" `("and" ,@in-slot (">" "qty" 0) ("<=" "qty" ("-" 1000 ("get" "lv" "slot"))))
+                  '("set" "lv" "slot" ("+" ("get" "lv" "slot") "qty")) "fill" effects)
+            (list "drain" `("and" ,@in-slot (">" "qty" 0) ("<=" "qty" ("get" "lv" "slot")))
+                  '("set" "lv" "slot" ("-" ("get" "lv" "slot") "qty")) "drain" effects)
+            (list "touch" `("and" ,@in-slot) "lv" "keep" effects)))]
+    [3
+     (define in-idx '(("<=" 0 "idx") ("<=" "idx" 1)))
+     (define open '("=" ("get" "locked" "idx") 0))
+     (define room '("<=" ("get" "hits" "idx") 99))
+     (define bump '("set" "hits" "idx" ("+" ("get" "hits" "idx") 1)))
+     (hasheq
+      'accounts 2 'module "shape_three"
+      'signature
+      (hasheq 'state (list (hasheq 'name "stock" 'len 2 'min 0 'max 500 'diag "st" 'wire "sk"
+                                   'conserved (hasheq 'delta "n"))
+                           (hasheq 'name "locked" 'len 2 'min 0 'max 1 'diag "lk" 'wire "lkw")
+                           (hasheq 'name "hits" 'len 2 'min 0 'max 100 'diag "ht" 'wire "hw"))
+              'selector (hasheq 'name "cmd" 'wire "cw")
+              'input (list (hasheq 'name "idx" 'wire "iw") (hasheq 'name "n" 'wire "nw"))
+              'output (hasheq 'tag (hasheq 'wire "res" 'reject -1))
+              'contracts (hasheq 'same 0 'put 1 'take -1))
+      'transitions
+      (list (list "put" `("and" ,@in-idx ,open (">" "n" 0) ("<=" "n" ("-" 500 ("get" "stock" "idx"))) ,room)
+                  '("set" "stock" "idx" ("+" ("get" "stock" "idx") "n")) "locked" bump "put" effects)
+            (list "take" `("and" ,@in-idx ,open (">" "n" 0) ("<=" "n" ("get" "stock" "idx")) ,room)
+                  '("set" "stock" "idx" ("-" ("get" "stock" "idx") "n")) "locked" bump "take" effects)
+            (list "lock" `("and" ,@in-idx) "stock" '("set" "locked" "idx" 1) "hits" "same" effects)
+            (list "reset" `("and" ,@in-idx ("=" ("get" "locked" "idx") 1))
+                  "stock" '("set" "locked" "idx" 0) '("set" "hits" "idx" 0) "same" effects)))]
+    [_ (error 'mutant-build "shape-spec takes 1 or 3, got ~s" k)]))
+
+;; Struct fields in first-appearance order of the words: (wire len-or-#f).
+(define (frame-fields words)
+  (for/fold ([acc '()] #:result (reverse acc)) ([w words])
+    (match w
+      [(list wire #f) (cons (list wire #f) acc)]
+      [(list wire i)
+       (match (assoc wire acc)
+         [#f (cons (list wire (add1 i)) acc)]
+         [(list _ n) (cons (list wire (max n (add1 i))) (remove (assoc wire acc) acc))])])))
+
+(define (c-word w) (match w [(list wire #f) wire] [(list wire i) (format "~a[~a]" wire i)]))
+
+(define (driver-c s)
+  (define (struct-def name words)
+    (string-append
+     "typedef struct {\n"
+     (string-append*
+      (for/list ([f (frame-fields words)])
+        (match f
+          [(list wire #f) (format "  int64_t ~a;\n" wire)]
+          [(list wire n) (format "  int64_t ~a[~a];\n" wire n)])))
+     (format "} ~a;\n" name)))
+  (define in (sig-in-words s))
+  (define out (sig-out-words s))
+  (string-append
+   "#include <stdint.h>\n#include <stdio.h>\n"
+   (struct-def "InputFrame" in)
+   (struct-def "OutputFrame" out)
+   "#include \"kernel.c\"\n"
+   "static int word(int64_t *v) {\n  long long x;\n  if (scanf(\"%lld\", &x) != 1) return 0;\n  *v = (int64_t)x;\n  return 1;\n}\n"
+   "int main(void) {\n  for (;;) {\n    InputFrame i;\n    OutputFrame o;\n"
+   (format "    if (!word(&i.~a)) return 0;\n" (c-word (first in)))
+   (string-append* (for/list ([w (cdr in)]) (format "    if (!word(&i.~a)) return 3;\n" (c-word w))))
+   "    if (!abi_valid(&i)) {\n      puts(\"invalid\");\n      continue;\n    }\n"
+   "    abi_step(&i, &o);\n"
+   (format "    printf(\"~a\\n\", ~a);\n"
+           (string-join (for/list ([w out]) "%lld") " ")
+           (string-join (for/list ([w out]) (format "(long long)o.~a" (c-word w))) ", "))
+   "  }\n}\n"))
+
+(define (shape-driver spec dir extra)
+  (define s (parse-signature spec))
+  (define clauses (checked-ledger spec extra))
+  (define fields (sig-fields s))
+  (define rows (length (hash-ref spec 'transitions)))
+  (define (pick lo hi)
+    (match (random 6)
+      [0 lo] [1 hi] [2 (min hi (+ lo 1))] [3 (max lo (- hi 1))]
+      [_ (+ lo (random (add1 (min 1000 (- hi lo)))))]))
+  (random-seed 7)
+  (define lines-in '())
+  (define lines-out '())
+  (define terms '())
+  (for ([k (in-range 2000)])
+    (define bad? (zero? (random 10)))
+    (define state
+      (for/list ([f fields])
+        (for/list ([i (in-range (sig-field-len f))])
+          (pick (sig-field-min f) (sig-field-max f)))))
+    (define state*
+      (if bad?
+          (let* ([fi (random (length fields))] [f (list-ref fields fi)] [ci (random (sig-field-len f))])
+            (list-set state fi (list-set (list-ref state fi) ci
+                                         (if (zero? (random 2)) (- (sig-field-min f) 1) (+ (sig-field-max f) 1)))))
+          state))
+    (define selector (- (random (+ rows 2)) 1))
+    (define inputs (for/list ([p (sig-inputs s)]) (- (random 12) 2)))
+    (define env (k-env s state* selector inputs))
+    (define words (append (append* state*) (list selector) inputs))
+    (set! lines-in (cons (string-join (map number->string words)) lines-in))
+    (cond
+      [(not (k-valid-state D-conc s env)) (set! lines-out (cons "invalid" lines-out))]
+      [else
+       (define r (k-step D-conc s clauses env))
+       (set! lines-out (cons (string-join (map number->string (append (append* (drop-right r 1)) (list (last r))))) lines-out))
+       (define (tup xs) (format "{~a}" (string-join (map number->string xs) ",")))
+       (set! terms (cons (format "{[~a],{~a}}."
+                                 (string-join (append (map tup state*) (map number->string (cons selector inputs))) ",")
+                                 (string-join (append (map tup (drop-right r 1)) (list (number->string (last r)))) ","))
+                         terms))]))
+  (emit dir "driver.c" (driver-c s))
+  (emit dir "corpus-input" (string-append (string-join (reverse lines-in) "\n") "\n"))
+  (emit dir "corpus-expected" (string-append (string-join (reverse lines-out) "\n") "\n"))
+  (emit dir "corpus.terms" (string-append (string-join (reverse terms) "\n") "\n"))
+  (printf "shape-driver: ~a frames (~a valid)\n" (length lines-in) (length terms)))
+
+;; ---- CLI ---------------------------------------------------------------------
+(module+ main
+  (match (vector->list (current-command-line-arguments))
+    [(list "build" spec out) (build (load-json spec) out '())]
+    [(list "build" spec out rules) (build (load-json spec) out (load-rules rules))]
+    [(list "oracle" spec out) (oracle (load-json spec) out '())]
+    [(list "oracle" spec out rules) (oracle (load-json spec) out (load-rules rules))]
+    [(list "compile-twice" spec o1 o2 rules) (compile-twice (load-json spec) o1 o2 (load-rules rules) #f)]
+    [(list "compile-twice" spec o1 o2 rules "--keep-name-counter")
+     (compile-twice (load-json spec) o1 o2 (load-rules rules) #t)]
+    [(list "alpha-rename" spec out map-out)
+     (define-values (renamed m) (alpha-rename (load-json spec)))
+     (call-with-output-file out #:exists 'replace (lambda (o) (write-json renamed o) (newline o)))
+     (display-lines-to-file (for/list ([pr m]) (format "~a ~a" (car pr) (cdr pr))) map-out #:exists 'replace)]
+    [(list "alpha-compare" a b m) (alpha-compare a b (read-map m))]
+    [(list "shape-spec" k out)
+     (call-with-output-file out #:exists 'replace
+       (lambda (o) (write-json (shape-spec (string->number k)) o) (newline o)))]
+    [(list "shape-driver" spec dir rules) (shape-driver (load-json spec) dir (load-rules rules))]
+    [args (eprintf "mutant-build: bad arguments ~s\n" args) (exit 2)]))

@@ -1,0 +1,17 @@
+P1 (G1-13 purity control, Critic S5): one denied application token (AccountArray,
+inside a C template string) inserted into lower-c.rkt. checks/check-emitter-purity.rkt
+must fail on the patched tree. Applied by g1-mutants.
+
+diff --git a/compiler/lower-c.rkt b/compiler/lower-c.rkt
+index 90ae71e..0ee6929 100644
+--- a/compiler/lower-c.rkt
++++ b/compiler/lower-c.rkt
+@@ -49,6 +49,8 @@
+     ['add "+"] ['sub "-"] ['eq "=="] ['ne "!="] ['gt ">"] ['le "<="]
+     [_ (error 'lower-c "unknown op ~s" op)]))
+ 
++(define purity-control "typedef struct { int64_t cells[4]; } AccountArray;")
++
+ (define (indent lines) (for/list ([l lines]) (string-append "  " l)))
+ 
+ (define c-lowering

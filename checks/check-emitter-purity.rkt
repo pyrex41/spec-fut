@@ -22,13 +22,23 @@
 ;;     G1-DESIGN §8 names residual.rkt and kir-sig.rkt; lower.rkt is the shared
 ;;     walker that section also defines. Requires inside submodules (tests) are
 ;;     not module imports and are not restricted.
+;;  3. Loaded imports (G1-13, G1-DESIGN §11.4 `module->imports`). Each emitter is
+;;     declared in a fresh namespace and its module->imports (every phase,
+;;     submodules excluded) resolved: an import inside the compiler directory
+;;     must be one of the three allowed modules, and an import elsewhere in the
+;;     source tree (checks/, specs/, ...) is refused. The transitive closure of
+;;     the emitters' imports inside the compiler directory must stay within
+;;     closure-allowed (the emitters, their three allowed modules, and what
+;;     residual.rkt and kir-sig.rkt themselves need), so no emitter reaches the
+;;     interpreter, the specializer, the verifier or the domains by any path.
 ;;
 ;; Fails closed: each of lower.rkt, lower-c.rkt, abi.rkt, residual.rkt and
 ;; prims.rkt must exist (a fileset omission must not make the check vacuous), and
 ;; an unreadable or empty target is an error.
 ;;
 ;; Usage: racket checks/check-emitter-purity.rkt [compiler-dir]
-(require racket/list racket/match racket/port racket/string racket/file racket/runtime-path)
+(require racket/list racket/match racket/port racket/string racket/file racket/path racket/runtime-path
+         (only-in syntax/modresolve resolve-module-path-index))
 (provide denied-tokens purity-string purity-dir (struct-out violation))
 
 (struct violation (file line message) #:transparent)
@@ -38,6 +48,9 @@
     "balances" "frozen" "ledger_ref"))
 (define required-targets '("lower.rkt" "lower-c.rkt" "abi.rkt" "residual.rkt" "prims.rkt"))
 (define allowed-emitter-imports '("residual.rkt" "kir-sig.rkt" "lower.rkt"))
+(define closure-allowed
+  '("lower.rkt" "lower-c.rkt" "lower-erl.rkt" "abi.rkt" "residual.rkt" "kir-sig.rkt"
+    "sequent.rkt" "diagnostics.rkt" "vc-scope.rkt"))
 
 (define (target? name) (regexp-match? #px"^(lower.*|abi|residual|prims|kir-.*)\\.rkt$" name))
 (define (emitter? name) (regexp-match? #px"^(lower.*|abi)\\.rkt$" name))
@@ -121,6 +134,58 @@
                      (purity-string (call-with-input-file (build-path dir n) port->string) n
                                     (build-path dir n))))))
 
+(define (dir-of p) (let-values ([(base _n _d) (split-path p)]) (simplify-path base)))
+(define (file-name-of p) (let-values ([(_b n _d) (split-path p)]) (path->string n)))
+
+;; Resolved module names of a file's own imports (every phase), declared in ns: complete paths,
+;; or symbols for primitive modules. Submodule references are reduced to their
+;; enclosing file.
+(define (loaded-imports ns file)
+  (parameterize ([current-namespace ns])
+    (define mp (list 'file (path->string file)))
+    (unless (module-declared? mp #t) (error 'emitter-purity "cannot declare ~a" file))
+    (for*/list ([phase+mpis (module->imports mp)] [mpi (cdr phase+mpis)])
+      ;; Resolved relative to the importing file, not the current directory.
+      (define name (resolve-module-path-index mpi file))
+      (cond [(path? name) (simplify-path name)]
+            [(and (pair? name) (eq? (car name) 'submod) (path? (cadr name))) (simplify-path (cadr name))]
+            [else name]))))
+
+;; -> (values closure violations): closure is the sorted list of compiler-dir
+;; module names reachable from the emitters through loaded imports.
+(define (import-closure dir)
+  (define cdir (path->directory-path (simplify-path (path->complete-path dir))))
+  (define root (dir-of cdir))
+  (define emitters (sort (filter emitter? (map path->string (directory-list cdir))) string<?))
+  (when (null? emitters) (error 'emitter-purity "no emitters in ~a" dir))
+  (define ns (make-base-namespace))
+  (define (under? p d)
+    (define ps (explode-path p))
+    (define ds (explode-path d))
+    (and (> (length ps) (length ds)) (equal? (take ps (length ds)) ds)))
+  (let loop ([todo emitters] [seen '()] [vs '()])
+    (match todo
+      ['() (values (sort seen string<?) (reverse vs))]
+      [(cons n rest)
+       #:when (member n seen)
+       (loop rest seen vs)]
+      [(cons n rest)
+       (define imports (loaded-imports ns (build-path cdir n)))
+       (define local (for/list ([p imports] #:when (and (path? p) (equal? (dir-of p) cdir))) (file-name-of p)))
+       (define here
+         (append
+          (if (emitter? n)
+              (for/list ([m local] #:unless (member m allowed-emitter-imports))
+                (violation n #f (format "emitter imports ~a at load time (allowed: ~a)"
+                                        m (string-join allowed-emitter-imports ", "))))
+              '())
+          (for/list ([p imports] #:when (and (path? p) (under? p root) (not (equal? (dir-of p) cdir))))
+            (violation n #f (format "imports ~a, outside the compiler directory but inside the source tree" p)))
+          (for/list ([m local] #:unless (member m closure-allowed))
+            (violation n #f (format "the emitters' import closure reaches ~a" m)))))
+       (loop (append rest (filter (lambda (m) (member m closure-allowed)) local))
+             (cons n seen) (append (reverse here) vs))])))
+
 (define-runtime-path default-dir "../compiler")
 
 (module+ main
@@ -129,10 +194,13 @@
       [(vector) default-dir]
       [(vector p) p]
       [_ (eprintf "usage: racket checks/check-emitter-purity.rkt [compiler-dir]\n") (exit 2)]))
-  (define-values (names vs) (purity-dir dir))
+  (define-values (names vs0) (purity-dir dir))
+  (define-values (closure vs1) (import-closure dir))
+  (define vs (append vs0 vs1))
   (for ([v vs]) (eprintf "emitter-purity: ~a:~a: ~a\n" (violation-file v) (violation-line v) (violation-message v)))
   (if (null? vs)
-      (printf "emitter-purity: PASS ~a modules: ~a\n" (length names) (string-join names " "))
+      (printf "emitter-purity: PASS ~a modules: ~a; emitter import closure: ~a\n"
+              (length names) (string-join names " ") (string-join closure " "))
       (exit 1)))
 
 (module+ test
@@ -173,6 +241,35 @@
                 "test submodule requires are not module imports")
   (check-equal? (v-of "#lang racket/base\n(require \"kir-pe.rkt\")\n" "kir-tv.rkt") '()
                 "import rules apply to emitters only")
+  ;; Loaded imports (G1-13): the real emitters' closure stays in closure-allowed
+  ;; and contains no interpreter, specializer, verifier or domain module.
+  (define-values (closure cvs) (import-closure default-dir))
+  (check-equal? cvs '())
+  (for ([m '("lower-c.rkt" "lower-erl.rkt" "abi.rkt" "residual.rkt" "kir-sig.rkt")])
+    (check-not-false (member m closure)))
+  (for ([m '("kir-interp.rkt" "kir-pe.rkt" "kir-dom.rkt" "kir-verify.rkt" "kir-tv.rkt" "prims.rkt")])
+    (check-false (member m closure)))
+  ;; ... and a loaded-import leak is caught even when hidden from the reader
+  ;; (an allowed module that itself requires the specializer), as is a direct
+  ;; one and a require into checks/.
+  (let ([tmp (make-temporary-directory "purity-closure~a")])
+    (define (put dir name text) (call-with-output-file (build-path dir name) (lambda (o) (void (write-string text o)))))
+    (make-directory (build-path tmp "compiler"))
+    (make-directory (build-path tmp "checks"))
+    (define cdir (build-path tmp "compiler"))
+    (put cdir "kir-pe.rkt" "#lang racket/base\n(provide z)\n(define z 1)\n")
+    (put cdir "residual.rkt" "#lang racket/base\n(require \"kir-pe.rkt\")\n(provide z)\n")
+    (put cdir "lower.rkt" "#lang racket/base\n(require \"residual.rkt\")\n")
+    (put cdir "abi.rkt" "#lang racket/base\n(require \"kir-pe.rkt\")\n")
+    (put (build-path tmp "checks") "x.rkt" "#lang racket/base\n")
+    (put cdir "lower-c.rkt" "#lang racket/base\n(require (file \"../checks/x.rkt\"))\n")
+    (define-values (_c vs) (import-closure cdir))
+    (define msgs (map (lambda (v) (format "~a: ~a" (violation-file v) (violation-message v))) vs))
+    (check-not-false (findf (lambda (m) (regexp-match? #rx"^abi.rkt: emitter imports kir-pe.rkt" m)) msgs))
+    (check-not-false (findf (lambda (m) (regexp-match? #rx"^residual.rkt: the emitters' import closure reaches kir-pe.rkt" m)) msgs))
+    (check-not-false (findf (lambda (m) (regexp-match? #rx"^lower-c.rkt: imports .*checks.*x.rkt" m)) msgs))
+    (delete-directory/files tmp))
+
   ;; Fail closed.
   (check-exn #rx"is empty" (lambda () (purity-string "  \n" "lower-c.rkt")))
   (check-exn #rx"missing directory" (lambda () (purity-dir "/nonexistent/compiler")))

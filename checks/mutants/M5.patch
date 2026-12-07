@@ -1,0 +1,18 @@
+M5 (G1-DESIGN 11.3): the kir-pe test hook swap-select-arms is ON by default, so the
+real CLI compile specializes with every emitted select's arms swapped. Required
+catcher: the compile exits non-zero with specialize/translation-validation (TV1).
+Applied by g1-mutants.
+
+diff --git a/compiler/kir-pe.rkt b/compiler/kir-pe.rkt
+index bb56294..d929628 100644
+--- a/compiler/kir-pe.rkt
++++ b/compiler/kir-pe.rkt
+@@ -60,7 +60,7 @@
+ (struct dyn (name type) #:transparent)
+ 
+ ;; ---- Test hooks (exported by the test-hooks submodule only) -------------------
+-(define swap-select-arms? (make-parameter #f))  ; M5: emitted select arms swapped
++(define swap-select-arms? (make-parameter #t))  ; M5: emitted select arms swapped
+ (define hoist-branch-binds? (make-parameter #f)) ; M6: branch binds moved to the parent block
+ (define keep-name-counter? (make-parameter #f))  ; determinism control: no counter reset
+ (define shared-counter (box 0))

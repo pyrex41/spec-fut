@@ -1,0 +1,18 @@
+L1 (G1-13 lint control, G1-05 control (b)): a host `if` on (k-eval ...) inserted into
+kir-interp.rkt. checks/check-kir-lint.rkt must fail on the patched tree. Applied by
+g1-mutants.
+
+diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
+index a2662ee..09fe208 100644
+--- a/compiler/kir-interp.rkt
++++ b/compiler/kir-interp.rkt
+@@ -93,6 +93,9 @@
+                    ["<=" (prim 'le l r)]))]
+     [_ (error 'core "unknown K-IR form ~s" expr)]))
+ 
++;; Lint control: a host branch on a domain value.
++(define (lint-control D s e env) (if (k-eval D s e env #t) 1 0))
++
+ ;; The state field an update column denotes, read from the AST alone: a column is
+ ;; a state variable or nested `set`s over one.
+ (define (column-root e)

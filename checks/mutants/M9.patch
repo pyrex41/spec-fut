@@ -1,0 +1,20 @@
+M9 (G1-DESIGN 11.3): prims.rkt `le` means strict `<` (shared common mode: the
+oracle moves, the lowering's `<=` text does not). Required catcher: the
+worker-vs-oracle cmp (check-ledger.sh, 4fa3461 :26), run on the mutant-build.rkt
+bypass build: G1-DESIGN 11.3 expected TV to be blind here, but TV1 rejects M9 at
+this tree (residual.rkt's eval-res has its own `le`), which g1-mutants records as an
+additional catcher. Applied by g1-mutants.
+
+diff --git a/compiler/prims.rkt b/compiler/prims.rkt
+index 1769fa0..c3ff9f2 100644
+--- a/compiler/prims.rkt
++++ b/compiler/prims.rkt
+@@ -29,7 +29,7 @@
+         (prim-entry 'eq '(int int) 'bool (lambda (a b) (= a b)) #f #f)
+         (prim-entry 'ne '(int int) 'bool (lambda (a b) (! (= a b))) #f #f)
+         (prim-entry 'gt '(int int) 'bool (lambda (a b) (> a b)) #f #f)
+-        (prim-entry 'le '(int int) 'bool (lambda (a b) (<= a b)) #f #f)
++        (prim-entry 'le '(int int) 'bool (lambda (a b) (< a b)) #f #f)
+         (prim-entry 'select '(bool any any) 'any (lambda (c a b) (if c a b)) #f #f)))
+ 
+ (define prim-names (map prim-entry-name prim-table))

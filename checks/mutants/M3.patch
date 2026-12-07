@@ -1,0 +1,17 @@
+M3 (G1-DESIGN 11.3): prims.rkt `sub` returns its left argument. Does NOT survive
+kir-verify: the compile must exit non-zero with the pinned (stage, rule,
+transition) diagnostic (checks/check-interp-mutants.sh). Applied by g1-mutants.
+
+diff --git a/compiler/prims.rkt b/compiler/prims.rkt
+index 1769fa0..ea7f66b 100644
+--- a/compiler/prims.rkt
++++ b/compiler/prims.rkt
+@@ -25,7 +25,7 @@
+ 
+ (define prim-table
+   (list (prim-entry 'add '(int int) 'int (lambda (a b) (+ a b)) signed-range "signed-range")
+-        (prim-entry 'sub '(int int) 'int (lambda (a b) (- a b)) signed-range "signed-range")
++        (prim-entry 'sub '(int int) 'int (lambda (a b) a) signed-range "signed-range")
+         (prim-entry 'eq '(int int) 'bool (lambda (a b) (= a b)) #f #f)
+         (prim-entry 'ne '(int int) 'bool (lambda (a b) (! (= a b))) #f #f)
+         (prim-entry 'gt '(int int) 'bool (lambda (a b) (> a b)) #f #f)

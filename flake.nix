@@ -126,6 +126,8 @@
         # check, and the C fixture (compile-ledger on the shipped specs; builds
         # worker_app.c with cc -Werror/UBSan, nm, corpus run).
         # G1-12 (cutover): the residual is the only backend; no new modules.
+        # G1-13: the purity check (now also module->imports and the emitters'
+        # import closure) and the binding-time lint also run through their CLIs.
         kir = check "kir-check" (core ++ posix ++ [
           ./checks/check-kir-lint.rkt
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -134,7 +136,23 @@
           ./compiler/test-fixtures/erl-lower-test.rkt
           ./checks/check-emitter-purity.rkt ./compiler/test-fixtures/pe-c-test.rkt
         ]) [] []
-          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt";
+          "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt && racket checks/check-emitter-purity.rkt && racket checks/check-kir-lint.rkt";
+        # G1-13 must-fail suite (G1-DESIGN 11.3/11.4, Critic S1/S5): every mutant
+        # in checks/mutants/ is killed by every listed catcher, the noop patch is
+        # not, and the alpha-rename, shape-variant, determinism, purity and lint
+        # controls pass. See checks/check-interp-mutants.sh.
+        g1-mutants = check "g1-mutants-check" (core ++ rollout ++ posix ++ runtime ++ [
+          ./worker/platform_dst.c
+          ./checks/check-interp-mutants.sh ./checks/mutant-build.rkt ./checks/oracle.rkt
+          ./checks/check-ledger.sh ./checks/check-golden.sh ./checks/golden/SEMANTICS_VERSION
+          ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256 ./checks/golden/dst.digest
+          ./checks/check-emitter-purity.rkt ./checks/check-kir-lint.rkt
+          ./checks/mutants/M1.patch ./checks/mutants/M2.patch ./checks/mutants/M3.patch
+          ./checks/mutants/M4.patch ./checks/mutants/M5.patch ./checks/mutants/M6.patch
+          ./checks/mutants/M7.patch ./checks/mutants/M8.patch ./checks/mutants/M9.patch
+          ./checks/mutants/M10.patch ./checks/mutants/noop.patch
+          ./checks/mutants/P1.patch ./checks/mutants/L1.patch
+        ]) [ p.beam27Packages.erlang ] [] "sh checks/check-interp-mutants.sh";
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
           [ p.maude ] [] "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])

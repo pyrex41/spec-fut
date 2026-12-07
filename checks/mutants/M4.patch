@@ -1,0 +1,20 @@
+M4 (G1-DESIGN 11.3): K-IR "<=" evaluates to true. kir-verify rejects it, so it is
+built through checks/mutant-build.rkt (elaborate + specialize + lower, with NO
+kir-verify and NO translation validation). Required catchers: DST reaches an
+out-of-bounds state (negative balance), and the oracle goldens (oracle from
+mutant-build.rkt, the same seed-42 corpus over the unverified clauses).
+Applied by g1-mutants.
+
+diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
+index a2662ee..e97bc6d 100644
+--- a/compiler/kir-interp.rkt
++++ b/compiler/kir-interp.rkt
+@@ -90,7 +90,7 @@
+                    ["=" (prim 'eq l r)]
+                    ["!=" (prim 'ne l r)]
+                    [">" (prim 'gt l r)]
+-                   ["<=" (prim 'le l r)]))]
++                   ["<=" (lit #t)]))]
+     [_ (error 'core "unknown K-IR form ~s" expr)]))
+ 
+ ;; The state field an update column denotes, read from the AST alone: a column is

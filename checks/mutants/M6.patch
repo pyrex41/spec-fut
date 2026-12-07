@@ -1,0 +1,17 @@
+M6 (G1-DESIGN 11.3): the kir-pe test hook hoist-branch-binds is ON by default
+(branch binds move to the parent block, above their guard). Required catcher: the
+compile exits non-zero with specialize/residual-range (TV2). Applied by g1-mutants.
+
+diff --git a/compiler/kir-pe.rkt b/compiler/kir-pe.rkt
+index bb56294..317ca79 100644
+--- a/compiler/kir-pe.rkt
++++ b/compiler/kir-pe.rkt
+@@ -61,7 +61,7 @@
+ 
+ ;; ---- Test hooks (exported by the test-hooks submodule only) -------------------
+ (define swap-select-arms? (make-parameter #f))  ; M5: emitted select arms swapped
+-(define hoist-branch-binds? (make-parameter #f)) ; M6: branch binds moved to the parent block
++(define hoist-branch-binds? (make-parameter #t)) ; M6: branch binds moved to the parent block
+ (define keep-name-counter? (make-parameter #f))  ; determinism control: no counter reset
+ (define shared-counter (box 0))
+ 

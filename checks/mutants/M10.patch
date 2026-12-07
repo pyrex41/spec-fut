@@ -1,0 +1,17 @@
+M10 (G1-DESIGN 11.3): K-IR ">" evaluates as ">=". Survives kir-verify; the emitted
+code changes. No hand assertion uses amount 0, so the required catchers are the
+oracle goldens (v1, v2) and the DST digest ONLY. Applied by g1-mutants.
+
+diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
+index a2662ee..bfb9132 100644
+--- a/compiler/kir-interp.rkt
++++ b/compiler/kir-interp.rkt
+@@ -89,7 +89,7 @@
+      (term 'bool (match op
+                    ["=" (prim 'eq l r)]
+                    ["!=" (prim 'ne l r)]
+-                   [">" (prim 'gt l r)]
++                   [">" (prim 'le r l)]
+                    ["<=" (prim 'le l r)]))]
+     [_ (error 'core "unknown K-IR form ~s" expr)]))
+ 

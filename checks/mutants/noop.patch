@@ -1,0 +1,18 @@
+noop (G1-13 control of the controls): a comment-only change to kir-interp.rkt. Run
+with M1's catchers it must be reported "NOT KILLED". g1-mutants runs it itself
+and fails unless it is reported NOT KILLED; the check owner's must-fail control
+copies it over M1.patch in a scratch tree, and g1-mutants must then go red.
+
+diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
+index a2662ee..f85fee1 100644
+--- a/compiler/kir-interp.rkt
++++ b/compiler/kir-interp.rkt
+@@ -121,7 +121,7 @@
+               (lambda (else-path)
+                 (append (state-of s env) (list ((dom-lit D) (sig-reject s)))))))
+ 
+-;; First clause whose id equals the selector; no match -> unchanged state and reject.
++;; First clause whose id equals the selector; no match -> the unchanged state and reject.
+ (define (k-step D s clauses env [path #t])
+   (define selector (hash-ref env (sig-port-name (sig-selector s))))
+   (let dispatch ([remaining clauses] [where path])
