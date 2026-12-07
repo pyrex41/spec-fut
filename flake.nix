@@ -157,7 +157,7 @@
         # `touch $out` run after tcb-report.sh or raco test failed (G1-15 control C1).
         # G2-07: compiler/spec-compat.rkt (untrusted, reject-only check of the
         # deprecated top-level `accounts` alias, called by kir-verify) and its tests.
-        # G2-09: ledger-rules.rkt renamed compiler/kir-rules.rkt (support; now also a
+        # G2-09: the rules module is now compiler/kir-rules.rkt (support; now also a
         # purity target by the kir-*.rkt pattern); the header is kir_abi.h and the
         # compiler CLI requires --module. No new modules.
         kir = check "kir-check" (core ++ posix ++ [
