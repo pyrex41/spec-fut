@@ -5,7 +5,8 @@
          (only-in "kir-sig.rkt" parse-signature)
          (only-in "kir-pe.rkt" specialize pe-result-step pe-result-valid pe-result-erased)
          (only-in "kir-tv.rkt" translation-validate)
-         (only-in "residual.rkt" residual->string))
+         (only-in "residual.rkt" residual->string)
+         (only-in "lower-erl.rkt" lower-erl))
 
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 10000)))
@@ -28,7 +29,8 @@
 ;; under `out` (checks run in a read-only store path), and nothing is printed: in
 ;; --json mode stdout stays the single JSON object run-cli writes. If TV rejects,
 ;; nothing is written. The emitted C/Erlang still come from the templates below
-;; (G1-10); the residual is only checked and recorded in <module>.rir.
+;; (G1-10); the residual is checked, recorded in <module>.rir and, side by side,
+;; lowered to <out>/pe/<module>.erl (G1-11b), which only check-ledger.sh reads.
 (define (compile-ledger spec out [extra '()])
   (define-values (all-clauses live manifest) (kir-verify spec (append extra ledger-rules)))
   (define clauses (filter (lambda (clause) (memv (first clause) live)) all-clauses))
@@ -45,6 +47,11 @@
     (translation-validate s (hash-ref spec 'transitions) all-clauses live manifest
                           (pe-result-step pe) (pe-result-valid pe) (pe-result-erased pe)))
   (define tv-ms (elapsed-ms t-tv))
+  ;; Side-by-side Erlang lowered from the validated step residual (G1-11b), into
+  ;; <out>/pe/. Computed before anything is written, so a lowering rejection
+  ;; (residual outside dispatch normal form) also writes nothing.
+  (define pe-erl
+    (with-diagnostics "lower" "erlang" 'null (lower-erl (pe-result-step pe) module-name)))
   (make-directory* out)
   (define (emit filename body)
     (display-to-file body (build-path out filename) #:exists 'replace))
@@ -55,6 +62,8 @@
   (emit (string-append module-name ".rir")
         (string-append (residual->string (pe-result-step pe)) (residual->string (pe-result-valid pe))))
   (emit-json "evidence/obligations.json" obligations)
+  (make-directory* (build-path out "pe"))
+  (emit (build-path "pe" (string-append module-name ".erl")) pe-erl)
   ;; Wall-clock timing: not deterministic, so it is kept apart from every other
   ;; artifact (a double-compile compare must skip this file).
   (emit-json "evidence/tv-time.json"

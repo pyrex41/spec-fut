@@ -111,6 +111,24 @@ cmp "$out/before" "$JOURNAL"
 
 racket checks/check-mutations.rkt "$out"
 
+# Side-by-side Erlang lowered from the residual (G1-11b): compiled warning-free,
+# then replayed in a separate VM whose code path holds only the pe modules (the
+# template-built ledger_ref.beam in $out is never on it) against the v1 and v2
+# oracle corpora. Nothing else consumes $out/pe until the cutover (G1-12).
+erlc -Werror -o "$out/pe" "$out/pe/ledger_ref.erl"
+erlc -Werror -o "$out/v2/pe" "$out/v2/pe/ledger_ref_v2.erl"
+OUT="$out" erl -noshell -pa "$out/pe" -pa "$out/v2/pe" -eval '
+D=os:getenv("OUT"),
+Replay=fun(M,Dir,Terms)->
+ Beam=code:which(M), true=lists:prefix(filename:join(D,Dir),Beam),
+ {ok,Cases}=file:consult(filename:join(D,Terms)),
+ 10000=length(Cases),
+ lists:foreach(fun({B,F,E,From,To,A,Expected})->Expected=M:step(B,F,E,From,To,A) end,Cases),
+ io:format("PASS pe ~s replay: 10000 oracle cases (~s)~n",[M,Beam]) end,
+Replay(ledger_ref,"pe","oracle.terms"),
+Replay(ledger_ref_v2,"v2/pe","v2-oracle/oracle.terms"),
+halt().'
+
 if [ "$golden" -ne 0 ]; then
   echo "FAIL golden pins (see GOLDEN FAIL above)" >&2
   exit 1
