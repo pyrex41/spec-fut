@@ -2,7 +2,7 @@
 # Never use these settings in production.
 #
 # Source this file, then call:
-#   pg_sandbox_start [dir]     exports PGDATA PGHOST PGPORT PGDATABASE
+#   pg_sandbox_start [dir]     exports PGDATA PGHOST PGPORT PGDATABASE PGUSER
 #   mysql_sandbox_start [dir]  exports MYSQL_HOME MYSQL_UNIX_PORT MYSQL_SANDBOX
 #   db_sandbox_stop            stops both and removes their dirs
 # Default dir: the build dir inside `nix build` (destroyed with the build), otherwise mktemp under /tmp.
@@ -68,7 +68,13 @@ _db_use_cached() {
   echo "db-sandbox: cached datadir $1 verified ($(printf '%s\n' "$_got" | wc -l | tr -d ' ') entries)" >&2
 }
 
-_pg_initdb() { LC_ALL=C initdb -D "$1" --auth=trust --no-locale --encoding=UTF8 >/dev/null; }
+# The bootstrap superuser is the fixed role $_PG_SUPERUSER, not the OS user running initdb. A cached
+# data dir is built by whichever build user nix assigns (_nixbldN) and run by another, so a role
+# named after the OS user would not exist at run time. Clients get the same role through PGUSER.
+_PG_SUPERUSER=postgres
+_pg_initdb() {
+  LC_ALL=C initdb -D "$1" -U "$_PG_SUPERUSER" --auth=trust --no-locale --encoding=UTF8 >/dev/null
+}
 
 # Build a pre-initialized Postgres data dir into $1 (a derivation's $out).
 pg_datadir_build() {
@@ -78,7 +84,7 @@ pg_datadir_build() {
 
 pg_sandbox_start() {
   PGDATA=$(_db_sandbox_dir "${1:-}" pg) || return 1
-  export PGDATA PGHOST="$PGDATA" PGPORT=5432 PGDATABASE=postgres
+  export PGDATA PGHOST="$PGDATA" PGPORT=5432 PGDATABASE=postgres PGUSER="$_PG_SUPERUSER"
   if [ -n "${SPEC_FUT_PG_DATADIR:-}" ]; then
     _db_use_cached "$SPEC_FUT_PG_DATADIR" "$PGDATA" "$(postgres --version)" || return 1
     chmod 700 "$PGDATA" || return 1
