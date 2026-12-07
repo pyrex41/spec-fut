@@ -43,6 +43,9 @@
         ++ nixpkgs.lib.optional (p.postgresql ? dev) p.postgresql.dev
         ++ nixpkgs.lib.optional (p.postgresql ? lib) p.postgresql.lib
         ++ nixpkgs.lib.optional (p.postgresql ? pg_config) p.postgresql.pg_config;
+      # MySQL 8: mysql80 is EOL and gone from nixpkgs; 8.4 LTS is the closest supported 8.x.
+      mysqlDeps = p: [ p.mysql84 ];
+      dbSandbox = [ ./nix/db-sandbox.sh ];
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         checkout = p.runCommand "checkout-css" (env p) ''
@@ -122,10 +125,28 @@
           ./checks/q_sqlite_runner.c ./checks/ledger_pg_check.erl
         ]) ([ p.beam27Packages.erlang p.pkg-config ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
+        db-sandbox = check "db-sandbox-check" (dbSandbox ++ [ ./checks/check-db-sandbox.sh ])
+          (pgDeps p ++ mysqlDeps p) [] "sh checks/check-db-sandbox.sh";
         docs = check "docs-check" (docsSrc ++ [ ./checks/check-docs.sh ])
           [] [] "sh checks/check-docs.sh";
       });
       devShells = each (system: let p = nixpkgs.legacyPackages.${system}; in {
+        # nix develop: full toolchain plus ephemeral Postgres + MySQL 8.4 on Unix sockets, torn down on exit.
+        # SPEC_FUT_NO_DB=1 nix develop skips starting the databases.
+        default = p.mkShell {
+          PLTCOLLECTS = "${rosette}:";
+          packages = [ p.racket p.z3 p.maude p.beam27Packages.erlang p.pkg-config ]
+            ++ pgDeps p ++ mysqlDeps p ++ sqliteDeps p;
+          shellHook = ''
+            if [ -z "''${SPEC_FUT_NO_DB:-}" ]; then
+              . ${./nix/db-sandbox.sh}
+              trap db_sandbox_stop EXIT
+              pg_sandbox_start && mysql_sandbox_start \
+                && db_sandbox_reap_on_exit $$ \
+                && echo "db sandboxes: psql (PGHOST=$PGHOST)  mysql (socket $MYSQL_UNIX_PORT)"
+            fi
+          '';
+        };
         lynx = p.mkShell {
           PLTCOLLECTS = "${rosette}:";
           packages = [ p.beam27Packages.erlang p.beam27Packages.elixir p.racket p.z3 p.git ];
