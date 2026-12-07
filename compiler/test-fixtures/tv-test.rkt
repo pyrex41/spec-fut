@@ -1,0 +1,103 @@
+#lang rosette
+;; TEST-ONLY (G1-10). Translation validation and the side artifacts on the
+;; shipped specs, v1 and v2, through compile-ledger (the CLI's code path):
+;;
+;;  (1) compile-ledger prints nothing (the --json stdout contract: run-cli's one
+;;      JSON object is the only stdout, check-mutations.rkt and cegis.rkt parse it);
+;;  (2) the emitted C/Erlang bytes are those of the old pipeline
+;;      (checks/golden/emit-old.sha256, G1-03): they still come from the templates;
+;;  (3) <out>/<module>.rir holds the step and valid residuals, readable back;
+;;      <out>/evidence/obligations.json reports TV1 and TV2 unsat, a positive
+;;      range-node count, every row live, nothing pruned, and per row the erased
+;;      and eliminated obligations; <out>/evidence/tv-time.json holds the timing;
+;;  (4) M5 (kir-pe test hook swap-select-arms) is rejected with
+;;      specialize/translation-validation, and M6 (hoist-branch-binds) with
+;;      specialize/residual-range, and in both cases nothing is written.
+;;
+;; It names ledger fields, so it lives under test-fixtures/ (kir-tv.rkt stays
+;; app-neutral). Never require it outside a `test` submodule.
+(module+ test
+  (require rackunit json racket/runtime-path racket/match racket/list racket/string racket/file racket/port
+           (only-in racket/base sha256-bytes) (only-in file/sha1 bytes->hex-string)
+           "../compiler.rkt" "../residual.rkt" "../diagnostics.rkt"
+           (submod "../kir-pe.rkt" test-hooks)
+           (only-in "../../specs/ledger-policy.rkt" rules))
+  (current-bitwidth #f)
+
+  (define-runtime-path v1-path "../../specs/ledger.json")
+  (define-runtime-path v2-path "../../specs/ledger-v2.json")
+  (define-runtime-path emit-old "../../checks/golden/emit-old.sha256")
+  (define (load p) (call-with-input-file p read-json))
+  (define (sha256-file p) (call-with-input-file p (lambda (in) (bytes->hex-string (sha256-bytes in)))))
+
+  (define tmp (make-temporary-directory "g1-10-tv~a"))
+  (define (compile-quietly spec dir)
+    (with-output-to-string (lambda () (compile-ledger spec dir rules))))
+
+  ;; v1 into tmp, v2 into tmp/v2: the layout of check-ledger.sh and emit-old.sha256.
+  (for ([spec-path (list v1-path v2-path)] [dir (list tmp (build-path tmp "v2"))])
+    (define spec (load spec-path))
+    (define label (path->string spec-path))
+    (define module-name (hash-ref spec 'module "ledger_ref"))
+    (define rows (hash-ref spec 'transitions))
+    ;; (1)
+    (check-equal? (compile-quietly spec dir) "" (format "~a: compile-ledger prints nothing" label))
+    ;; (3) residuals
+    (define rir (file->string (build-path dir (string-append module-name ".rir"))))
+    (define in (open-input-string rir))
+    (define progs
+      (parameterize ([read-accept-reader #f] [read-accept-lang #f])
+        (for/list ([datum (in-port read in)]) (sexp->prog datum))))
+    (check-equal? (map prog-name progs) '(step valid) (format "~a: .rir holds step then valid" label))
+    (check-equal? (string-append (residual->string (first progs)) (residual->string (second progs))) rir
+                  (format "~a: .rir is the stable printer's output" label))
+    ;; (3) obligations
+    (define ob (call-with-input-file (build-path dir "evidence" "obligations.json") read-json))
+    (define tv (hash-ref ob 'translation_validation))
+    (check-equal? (hash-ref tv 'step) "unsat")
+    (check-equal? (hash-ref tv 'valid) "unsat")
+    (check-true (> (hash-ref tv 'residual_range_nodes) 0) (format "~a: TV2 proved some add/sub nodes" label))
+    (check-equal? (hash-ref ob 'pruned) '() (format "~a: nothing pruned" label))
+    (define ts (hash-ref ob 'transitions))
+    (check-equal? (map (lambda (t) (hash-ref t 'name)) ts) (map first rows))
+    (check-equal? (map (lambda (t) (hash-ref t 'id)) ts) (range (length rows)))
+    (check-true (andmap (lambda (t) (eq? (hash-ref t 'live) #t)) ts))
+    (check-true (andmap (lambda (t) (pair? (hash-ref t 'erased))) ts) (format "~a: every row erases obligations" label))
+    (check-true (andmap (lambda (t) (= (hash-ref t 'discharged)
+                                       (+ (length (hash-ref t 'erased)) (length (hash-ref t 'eliminated)))))
+                        ts)
+                (format "~a: discharged = erased + eliminated, per row" label))
+    ;; Contract obligations are proof-only: discharged, never erased.
+    (check-not-false (for/or ([t ts]) (for/or ([e (hash-ref t 'eliminated)]) (equal? (hash-ref e 'rule) "conservation"))))
+    (check-true (for*/and ([t ts] [e (hash-ref t 'eliminated)] #:when (equal? (hash-ref e 'rule) "inductive-supply"))
+                  (string? (hash-ref e 'assumes #f))))
+    (define tt (call-with-input-file (build-path dir "evidence" "tv-time.json") read-json))
+    (check-equal? (sort (hash-keys tt) symbol<?) '(accounts module specialize_ms translation_validation_ms))
+    (check-equal? (hash-ref tt 'module) module-name)
+    (printf "TV-TIME ~a accounts=~a specialize_ms=~a translation_validation_ms=~a\n"
+            module-name (hash-ref tt 'accounts) (hash-ref tt 'specialize_ms) (hash-ref tt 'translation_validation_ms)))
+
+  ;; (2) C/Erlang bytes unchanged (every emit-old line, v1 and v2).
+  (define pins
+    (for/list ([line (file->lines emit-old)] #:unless (or (string=? line "") (string-prefix? line "#")))
+      (match (regexp-match #px"^([0-9a-f]{64})  (\\S+)$" line)
+        [(list _ h rel) (cons rel h)]
+        [_ (error 'golden "unparsable line ~s" line)])))
+  (check-equal? (length pins) 6)
+  (for ([pin pins])
+    (check-equal? (sha256-file (build-path tmp (car pin))) (cdr pin)
+                  (format "~a matches checks/golden/emit-old.sha256" (car pin))))
+
+  ;; (4) M5 and M6 through compile-ledger on v1.
+  (define (diagnostic-of thunk)
+    (with-handlers ([exn:diagnostic? (lambda (e) (define p (exn:diagnostic-payload e))
+                                       (list (hash-ref p 'stage) (hash-ref p 'rule)))])
+      (thunk) 'ok))
+  (define v1 (load v1-path))
+  (for ([hook (list swap-select-arms? hoist-branch-binds?)]
+        [expected '(("specialize" "translation-validation") ("specialize" "residual-range"))])
+    (define dir (build-path tmp "mutant"))
+    (check-equal? (diagnostic-of (lambda () (parameterize ([hook #t]) (compile-quietly v1 dir)))) expected)
+    (check-false (directory-exists? dir) "a rejected compile writes nothing"))
+
+  (delete-directory/files tmp))

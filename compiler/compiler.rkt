@@ -1,7 +1,11 @@
 #lang rosette
 (require json racket/match racket/string racket/file rosette/solver/smt/z3
          "core.rkt" "sequent.rkt" "ledger-rules.rkt" "kir-verify.rkt"
-         "diagnostics.rkt" "protocol-rules.rkt")
+         "diagnostics.rkt" "protocol-rules.rkt"
+         (only-in "kir-sig.rkt" parse-signature)
+         (only-in "kir-pe.rkt" specialize pe-result-step pe-result-valid pe-result-erased)
+         (only-in "kir-tv.rkt" translation-validate)
+         (only-in "residual.rkt" residual->string))
 
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 10000)))
@@ -17,15 +21,45 @@
   (define-values (clauses live manifest) (kir-verify spec (append extra ledger-rules)))
   (filter (lambda (clause) (memv (first clause) live)) clauses))
 
+(define (elapsed-ms since) (inexact->exact (round (- (current-inexact-milliseconds) since))))
+
+;; Verify, then specialize (kir-pe) and translation-validate (kir-tv) the
+;; residual, then write the side artifacts and the templates. Every artifact goes
+;; under `out` (checks run in a read-only store path), and nothing is printed: in
+;; --json mode stdout stays the single JSON object run-cli writes. If TV rejects,
+;; nothing is written. The emitted C/Erlang still come from the templates below
+;; (G1-10); the residual is only checked and recorded in <module>.rir.
 (define (compile-ledger spec out [extra '()])
-  (define clauses (checked-ledger spec extra))
+  (define-values (all-clauses live manifest) (kir-verify spec (append extra ledger-rules)))
+  (define clauses (filter (lambda (clause) (memv (first clause) live)) all-clauses))
   (define n (hash-ref spec 'accounts))
   (define module-name (hash-ref spec 'module "ledger_ref"))
   (unless (regexp-match? #px"^[a-z][a-z0-9_]*$" module-name)
     (error 'core "invalid module name"))
+  (define s (parse-signature spec))
+  (define t-pe (current-inexact-milliseconds))
+  (define pe (with-diagnostics "specialize" "partial-evaluation" 'null (specialize s all-clauses live)))
+  (define pe-ms (elapsed-ms t-pe))
+  (define t-tv (current-inexact-milliseconds))
+  (define obligations
+    (translation-validate s (hash-ref spec 'transitions) all-clauses live manifest
+                          (pe-result-step pe) (pe-result-valid pe) (pe-result-erased pe)))
+  (define tv-ms (elapsed-ms t-tv))
   (make-directory* out)
   (define (emit filename body)
     (display-to-file body (build-path out filename) #:exists 'replace))
+  (define (emit-json filename x)
+    (call-with-output-file (build-path out filename) #:exists 'replace
+      (lambda (o) (write-json x o) (newline o))))
+  (make-directory* (build-path out "evidence"))
+  (emit (string-append module-name ".rir")
+        (string-append (residual->string (pe-result-step pe)) (residual->string (pe-result-valid pe))))
+  (emit-json "evidence/obligations.json" obligations)
+  ;; Wall-clock timing: not deterministic, so it is kept apart from every other
+  ;; artifact (a double-compile compare must skip this file).
+  (emit-json "evidence/tv-time.json"
+             (hasheq 'module module-name 'accounts n
+                     'specialize_ms pe-ms 'translation_validation_ms tv-ms))
   (define (render e target) (render-core e target n))
   (emit "account_capacity.h" (format "#define NUM_ACCOUNTS ~a\n" n))
   (emit "kernel.c"
