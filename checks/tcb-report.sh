@@ -99,6 +99,7 @@ trusted compiler/kir-interp.rkt
 trusted compiler/kir-dom.rkt
 trusted compiler/kir-verify.rkt
 trusted compiler/residual.rkt
+trusted compiler/residual-eval.rkt
 trusted compiler/kir-tv.rkt
 trusted compiler/lower.rkt
 trusted compiler/lower-c.rkt

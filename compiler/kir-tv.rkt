@@ -31,7 +31,7 @@
 (require racket/match racket/list
          (only-in "sequent.rkt" discharge diagnostic-vars lo hi)
          "diagnostics.rkt" "vc-scope.rkt" "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt"
-         "prims.rkt" "residual.rkt")
+         "prims.rkt" "residual.rkt" "residual-eval.rkt")
 (provide tv-step tv-valid tv-range check-erased obligations-report translation-validate)
 
 ;; ---- Symbolic frame -----------------------------------------------------------

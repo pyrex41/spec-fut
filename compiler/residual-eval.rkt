@@ -1,0 +1,75 @@
+#lang rosette
+;; Residual IR semantics (G1-DESIGN §6). Trusted: translation validation
+;; (kir-tv.rkt) compares eval-res of the residual against the K-IR interpreter.
+;; Split out of residual.rkt at G2-03 so that the emitters' import closure holds
+;; only the residual syntax: this module is outside that closure, so it may
+;; require prims.rkt, and the residual ops apply prims.rkt's table (one
+;; semantics, G2-DESIGN §8 F8). add/sub are mathematical integers there
+;; (overflow freedom is TV2's job).
+(require racket/match (only-in "sequent.rkt" lo hi) (only-in "prims.rkt" prim-apply) "residual.rkt")
+(provide eval-res)
+
+(define (arg-ok? t v)
+  (if (term? v)
+      (eq? (type-of v) (if (eq? t 'i64) integer? boolean?))
+      (if (eq? t 'i64) (and (exact-integer? v) (<= lo v hi)) (boolean? v))))
+
+;; (eval-res p args) -> flat list of root results; args are concrete or symbolic.
+;; wf runs first and concretely: under a symbolic `if`, Rosette would turn an error
+;; inside a branch into an assertion instead of an exception. wf also rejects any
+;; op outside residual-ops, so prim-apply only sees residual ops.
+(define (eval-res p args)
+  (residual-wf p)
+  (define params (prog-params p))
+  (unless (= (length args) (length params)) (error 'eval-res "arity ~a/~a" (length args) (length params)))
+  (for ([pm params] [v args])
+    (unless (arg-ok? (param-type pm) v) (error 'eval-res "bad-arg ~a ~s" (param-name pm) v)))
+  (eval-block (prog-body p) (for/fold ([e (hasheq)]) ([pm params] [v args]) (hash-set e (param-name pm) v))))
+
+(define (eval-atom a env)
+  (match a [(i64 n) n] [(bool b) b] [(? symbol? x) (hash-ref env x)]))
+
+(define (eval-block b env)
+  (define inner
+    (for/fold ([e env]) ([bd (block-binds b)])
+      (define vals
+        (match (bind-rhs bd)
+          [(prim-rhs op args) (list (apply prim-apply op (for/list ([a args]) (eval-atom a e))))]
+          [(if-rhs c then else) (if (eval-atom c e) (eval-block then e) (eval-block else e))]))
+      (for/fold ([e e]) ([v (bind-vars bd)] [x vals]) (hash-set e (param-name v) x))))
+  (for/list ([a (block-results b)]) (eval-atom a inner)))
+
+(module+ test
+  (require rackunit (only-in "prims.rkt" prim-names) (submod "residual.rkt" test))
+  (current-bitwidth #f)
+
+  ;; residual.rkt keeps its own op table (it may not require prims.rkt); the two
+  ;; name the same ops in the same order.
+  (check-equal? residual-ops prim-names)
+
+  ;; eval-res on concrete inputs.
+  (check-equal? (eval-res step '(10 20 #f 0 3)) '(7 23 #f 0))
+  (check-equal? (eval-res step '(10 20 #f 0 -3)) '(10 20 #f 0))
+  (check-equal? (eval-res step '(10 20 #f 1 30)) '(10 20 #t -1))
+  (check-equal? (eval-res step '(10 20 #f 2 3)) '(10 20 #f 1))
+  (check-equal? (eval-res tiny '(-1)) '(#f))
+  (check-exn #rx"bad-arg" (lambda () (eval-res tiny (list (add1 hi)))))
+  (check-exn #rx"bad-arg" (lambda () (eval-res tiny '(#t))))
+  (check-exn #rx"arity" (lambda () (eval-res tiny '())))
+
+  ;; eval-res on symbolic inputs equals the hand-written semantics (unsat = equal).
+  (define-symbolic b0 b1 e a integer?)
+  (define-symbolic f0 boolean?)
+  (define expected
+    (if (= e 0)
+        (if (<= 0 a) (list (- b0 a) (+ b1 a) f0 0) (list b0 b1 f0 0))
+        (list b0 b1 (if (! (= e 1)) f0 #t) (if (> a b0) -1 1))))
+  (check-true (unsat? (verify (assert (equal? (eval-res step (list b0 b1 f0 e a)) expected)))))
+  (check-true (sat? (verify (assert (equal? (eval-res step (list b0 b1 f0 e a)) (list b0 b1 f0 0))))))
+  (check-true (unsat? (verify (assert (equal? (eval-res tiny (list a)) (list (<= 0 a)))))))
+
+  ;; eval-res fails closed on every program residual-wf rejects (residual.rkt's
+  ;; `rejects` cases), with the same diagnostic.
+  (check-true (> (length rejected) 20))
+  (for ([r rejected])
+    (check-exn (car r) (lambda () (eval-res (cdr r) '(1 #t))))))

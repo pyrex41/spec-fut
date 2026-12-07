@@ -16,7 +16,7 @@
         ./compiler/compiler.rkt ./compiler/core.rkt ./compiler/sequent.rkt
         ./compiler/protocol-rules.rkt ./compiler/vc-scope.rkt ./compiler/kir-rules.rkt
         ./compiler/diagnostics.rkt ./specs/ledger-policy.rkt ./specs/ledger.json ./specs/ledger-v2.json
-        ./compiler/residual.rkt
+        ./compiler/residual.rkt ./compiler/residual-eval.rkt
         ./compiler/kir-sig.rkt ./compiler/test-fixtures/legacy-signature.rkt ./compiler/spec-compat.rkt
         ./compiler/prims.rkt ./compiler/kir-interp.rkt ./compiler/kir-dom.rkt
         ./compiler/kir-verify.rkt ./compiler/kir-pe.rkt ./compiler/kir-tv.rkt
@@ -165,6 +165,8 @@
         # silently shrink it; the check also requires ledger, ledger-v2, q-schema
         # and queries), minus checks/purity-reserved-vocab.txt;
         # checks/purity-fixture-state.json is its unit tests' `state` fixture.
+        # G2-03: compiler/residual-eval.rkt (trusted: the residual semantics eval-res,
+        # split out of residual.rkt so the emitters' import closure is syntax only).
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
@@ -179,7 +181,7 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt
+            raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
           '';

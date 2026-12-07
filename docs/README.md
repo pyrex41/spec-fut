@@ -128,7 +128,7 @@ Buildable Nix packages:
 | Directory | Contents |
 | --- | --- |
 | `specs/` | Declarative inputs: `ledger.json`, `ledger-v2.json`, `ledger-policy.rkt`, `q-schema.json`, `queries.json`, `rollout-spec.rkt`, `checkout.json` |
-| `compiler/` | K-IR signature, interpreter, verifier, translation validation and lowerings (`kir-*.rkt`, `prims.rkt`, `residual.rkt`, `lower*.rkt`, `abi.rkt`; the trusted set is classified in `checks/tcb-report.sh`), the untrusted partial evaluator (`kir-pe.rkt`), the Q-IR kernel (`q-core.rkt`), sequent engine (`sequent.rkt`, `vc-scope.rkt`), compilers, and `cegis.rkt` |
+| `compiler/` | K-IR signature, interpreter, verifier, translation validation and lowerings (`kir-*.rkt`, `prims.rkt`, `residual.rkt`, `residual-eval.rkt`, `lower*.rkt`, `abi.rkt`; the trusted set is classified in `checks/tcb-report.sh`), the untrusted partial evaluator (`kir-pe.rkt`), the Q-IR kernel (`q-core.rkt`), sequent engine (`sequent.rkt`, `vc-scope.rkt`), compilers, and `cegis.rkt` |
 | `runtime/` | Plain Erlang/OTP control plane (`ledger_sup.erl`, `ledger_ctl.erl`, `ledger_transport_port.erl`, `ledger_store*.erl`, `ledger_wire.erl`, `pg_port.c`) |
 | `worker/` | C99 worker loop (`worker_app.c`) and platform backends (`platform_posix.c`, `platform_dst.c`, `platform_solo5.c`) |
 | `generated/` | Checked-in reference outputs verified against the compilers (`rollout.maude`, `ledger_rollout.erl`, `schema.sql`) |

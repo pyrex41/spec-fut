@@ -1,6 +1,6 @@
 #lang rosette
 ;; Residual IR (G1-DESIGN §6). Trusted: the closed G1 grammar, its well-formedness
-;; checker, its semantics and a stable printer/reader. Exhaustive for G1:
+;; checker and a stable printer/reader (syntax only). Exhaustive for G1:
 ;;   Prog  ::= (prog Name (Param ...) Shape Shape Block)
 ;;   Param ::= (x : T)          Shape ::= x | (tuple Shape ...)
 ;;   Block ::= (block (Bind ...) (Atom ...))
@@ -9,11 +9,15 @@
 ;;   Atom  ::= x | (i64 n) | (bool b)        T ::= i64 | bool
 ;;   Op    ::= add sub (i64 i64 -> i64) | eq ne gt le (i64 i64 -> bool)
 ;;           | select (bool A A -> A)
-;; Op semantics live in the local table `apply-op` until prims.rkt (G1-05) exists.
-(require racket/match racket/string (only-in "sequent.rkt" lo hi))
+;; The semantics (eval-res) is residual-eval.rkt, which applies prims.rkt's table
+;; (one semantics, G2-DESIGN §8 F8). This module is in the emitters' import
+;; closure, so it does not require prims.rkt or sequent.rkt (G2-03): the op sorts
+;; stay in the local `op-sort` table below (residual-eval.rkt's tests pin
+;; residual-ops = prim-names), and the int64 bounds come from kir-sig.rkt.
+(require racket/match racket/string (only-in "kir-sig.rkt" [int64-min lo] [int64-max hi]))
 (provide (struct-out prog) (struct-out param) (struct-out tuple) (struct-out block)
          (struct-out bind) (struct-out prim-rhs) (struct-out if-rhs) (struct-out i64) (struct-out bool)
-         residual-ops residual-wf eval-res shape-leaves
+         residual-ops residual-wf shape-leaves
          prog->sexp sexp->prog residual->string string->residual)
 
 (struct prog (name params shape-in shape-out body) #:transparent)
@@ -99,47 +103,6 @@
      p]
     [_ (wf-fail "unknown-prog ~s" p)]))
 
-;; Semantics. add/sub are mathematical integers (overflow freedom is TV2's job).
-(define (apply-op op vs)
-  (match* (op vs)
-    [('add (list a b)) (+ a b)]
-    [('sub (list a b)) (- a b)]
-    [('eq (list a b)) (= a b)]
-    [('ne (list a b)) (! (= a b))]
-    [('gt (list a b)) (> a b)]
-    [('le (list a b)) (<= a b)]
-    [('select (list c a b)) (if c a b)]
-    [(_ _) (error 'eval-res "unknown-op ~s" op)]))
-
-(define (arg-ok? t v)
-  (if (term? v)
-      (eq? (type-of v) (if (eq? t 'i64) integer? boolean?))
-      (if (eq? t 'i64) (and (exact-integer? v) (<= lo v hi)) (boolean? v))))
-
-;; (eval-res p args) -> flat list of root results; args are concrete or symbolic.
-;; wf runs first and concretely: under a symbolic `if`, Rosette would turn an error
-;; inside a branch into an assertion instead of an exception.
-(define (eval-res p args)
-  (residual-wf p)
-  (define params (prog-params p))
-  (unless (= (length args) (length params)) (error 'eval-res "arity ~a/~a" (length args) (length params)))
-  (for ([pm params] [v args])
-    (unless (arg-ok? (param-type pm) v) (error 'eval-res "bad-arg ~a ~s" (param-name pm) v)))
-  (eval-block (prog-body p) (for/fold ([e (hasheq)]) ([pm params] [v args]) (hash-set e (param-name pm) v))))
-
-(define (eval-atom a env)
-  (match a [(i64 n) n] [(bool b) b] [(? symbol? x) (hash-ref env x)]))
-
-(define (eval-block b env)
-  (define inner
-    (for/fold ([e env]) ([bd (block-binds b)])
-      (define vals
-        (match (bind-rhs bd)
-          [(prim-rhs op args) (list (apply-op op (for/list ([a args]) (eval-atom a e))))]
-          [(if-rhs c then else) (if (eval-atom c e) (eval-block then e) (eval-block else e))]))
-      (for/fold ([e e]) ([v (bind-vars bd)] [x vals]) (hash-set e (param-name v) x))))
-  (for/list ([a (block-results b)]) (eval-atom a inner)))
-
 ;; Stable s-expression form and printer. Layout depends only on the tree.
 (define (prog->sexp p)
   (define (typed v) (list (param-name v) ': (param-type v)))
@@ -193,6 +156,9 @@
   (sexp->prog datum))
 
 (module+ test
+  ;; residual-eval.rkt's tests reuse the examples and run eval-res on every
+  ;; program this module rejects (`rejected`, in order).
+  (provide step tiny rejected)
   (require rackunit)
   (current-bitwidth #f)
   (define (p* name params si so body) (prog name params si so body))
@@ -242,27 +208,6 @@
   (check-equal? (sort (remove-duplicates (append-map nodes examples)) symbol<?)
                 (sort (append residual-ops '(prog block bind prim if tuple leaf i64 bool var t-i64 t-bool)) symbol<?))
 
-  ;; eval-res on concrete inputs.
-  (check-equal? (eval-res step '(10 20 #f 0 3)) '(7 23 #f 0))
-  (check-equal? (eval-res step '(10 20 #f 0 -3)) '(10 20 #f 0))
-  (check-equal? (eval-res step '(10 20 #f 1 30)) '(10 20 #t -1))
-  (check-equal? (eval-res step '(10 20 #f 2 3)) '(10 20 #f 1))
-  (check-equal? (eval-res tiny '(-1)) '(#f))
-  (check-exn #rx"bad-arg" (lambda () (eval-res tiny (list (add1 hi)))))
-  (check-exn #rx"bad-arg" (lambda () (eval-res tiny '(#t))))
-  (check-exn #rx"arity" (lambda () (eval-res tiny '())))
-
-  ;; eval-res on symbolic inputs equals the hand-written semantics (unsat = equal).
-  (define-symbolic b0 b1 e a integer?)
-  (define-symbolic f0 boolean?)
-  (define expected
-    (if (= e 0)
-        (if (<= 0 a) (list (- b0 a) (+ b1 a) f0 0) (list b0 b1 f0 0))
-        (list b0 b1 (if (! (= e 1)) f0 #t) (if (> a b0) -1 1))))
-  (check-true (unsat? (verify (assert (equal? (eval-res step (list b0 b1 f0 e a)) expected)))))
-  (check-true (sat? (verify (assert (equal? (eval-res step (list b0 b1 f0 e a)) (list b0 b1 f0 0))))))
-  (check-true (unsat? (verify (assert (equal? (eval-res tiny (list a)) (list (<= 0 a)))))))
-
   ;; Stable printer: pinned text for `tiny`, parse(print p) = p, print is a fixed point.
   (check-equal? (residual->string tiny)
                 "(prog valid\n  ((x : i64))\n  x\n  ok\n  (block\n    ((bind ((v1 : bool)) (prim le (i64 0) x)))\n    (v1)))\n")
@@ -276,7 +221,10 @@
   (define (one-bind rhs [vars (list (ty 'r 'i64))] [params (list (ty 'x 'i64) (ty 'c 'bool))])
     (p* 'f params (tuple (map param-name params)) (tuple (map param-name vars))
         (block (list (bind vars rhs)) (map param-name vars))))
-  (define (rejects rx p) (check-exn rx (lambda () (residual-wf p))) (check-exn rx (lambda () (eval-res p '(1 #t)))))
+  (define rejected '())
+  (define (rejects rx p)
+    (check-exn rx (lambda () (residual-wf p)))
+    (set! rejected (append rejected (list (cons rx p)))))
   ;; use before def
   (check-not-exn (lambda () (residual-wf (one-bind (prim-rhs 'add '(x x))))))
   (rejects #rx"use-before-def y" (one-bind (prim-rhs 'add '(x y))))

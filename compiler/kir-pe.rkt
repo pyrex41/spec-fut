@@ -289,7 +289,7 @@
 ;; ---- Tests (neutral names; the 10k-corpus differential on the shipped specs is
 ;; in test-fixtures/pe-differential.rkt) --------------------------------------
 (module+ test
-  (require rackunit (submod ".." test-hooks) "kir-dom.rkt")
+  (require rackunit (submod ".." test-hooks) "kir-dom.rkt" "residual-eval.rkt")
   (current-bitwidth #f)
   (define (sig-of #:len [len 2])
     (parse-signature

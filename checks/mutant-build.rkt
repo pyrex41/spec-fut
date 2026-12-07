@@ -11,7 +11,7 @@
 ;;       (lower-c + abi, lower-erl). NO kir-verify, NO translation validation.
 ;;       Writes kernel.c, kir_abi.h, <module>.erl and <module>.rir like
 ;;       compile-ledger (no evidence/). Used for M4 (which kir-verify rejects)
-;;       and M9 (which TV1 rejects), so their downstream catchers can run.
+;;       and M9, so their downstream catchers can run.
 ;;   oracle <spec.json> <out> [<rules.rkt>]
 ;;       checks/oracle.rkt's seed-42 corpus over the unverified clauses (the same
 ;;       three files). On the unmutated tree, g1-mutants requires both outputs

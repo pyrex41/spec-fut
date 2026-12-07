@@ -360,19 +360,16 @@ one() {
     patched_tree M8 M8.patch; emit_cli "$T"; oracle_cli "$T"
     verdict M8 "$T" erl replay_v1 divergence -- kernel compile golden_v1 cmp_v1;;
   M9)
-    # Design §11.3 expected M9 to survive TV; at this tree TV1 rejects it
-    # (residual.rkt's eval-res has its own `le`, not prims.rkt's). The real-CLI
-    # TV1 rejection is recorded as a catcher, and the listed catcher (the
-    # worker-vs-oracle cmp) runs on the bypass build against the real oracle.
+    # Design §11.3: M9 is common mode, so TV is blind to it. Since G2-03
+    # (G2-DESIGN §8 F8) eval-res (residual-eval.rkt) applies prims.rkt, so TV1 no
+    # longer rejects M9 as it did while residual.rkt had its own `le`. The
+    # real-CLI compile is a must-hold: it pins the single semantics (a private
+    # `le` back in the residual evaluator makes TV1 fire and M9 NOT KILLED).
+    # The listed catchers (the worker-vs-oracle cmp and the golden) run on the
+    # bypass build against the real oracle.
     patched_tree M9 M9.patch; emit_cli "$T"
-    prop_compile "$T" specialize translation-validation null; r=$?
     emit_bypass "$T"; oracle_cli "$T"
-    out=$(verdict M9 "$T" cmp_v1 golden_v1); vr=$?
-    if [ $r = 1 ]; then echo "  fired   compile:specialize,translation-validation,null (TV1, real CLI)"
-    else echo "  MISSED  compile:specialize,translation-validation,null (property rc=$r)"; fi
-    printf '%s\n' "$out" | sed "s/^KILLED M9$/__K/; s/^NOT KILLED M9/__N/" | grep -v '^__[KN]'
-    if [ $vr = 0 ] && [ $r = 1 ]; then echo "KILLED M9"; return 0; fi
-    echo "NOT KILLED M9"; return 1;;
+    verdict M9 "$T" cmp_v1 golden_v1 -- compile;;
   M10)
     patched_tree M10 M10.patch; emit_cli "$T"; oracle_cli "$T"
     verdict M10 "$T" kernel erl golden_v1 golden_v2 dst_digest -- compile cmp_v1 replay_v1 a35 a51 a66 a69;;
