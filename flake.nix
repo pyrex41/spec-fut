@@ -1,8 +1,11 @@
 {
   description = "Ledger projection compiler, Q-IR query verifier, and offline qualification";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # FG prod is Aurora MySQL 3.08.0 (MySQL 8.0.39-compatible); mysql80 left nixpkgs-unstable at EOL,
+  # so it comes from the last stable release that ships it (8.0.42, closest cached 8.0.x).
+  inputs.nixpkgs-mysql80.url = "github:NixOS/nixpkgs/nixos-24.11";
   inputs.rosette = { url = "github:emina/rosette/373c8c35e4a7667f38fce10cf0b74ae17de07f1d"; flake = false; };
-  outputs = { self, nixpkgs, rosette }:
+  outputs = { self, nixpkgs, nixpkgs-mysql80, rosette }:
     let
       each = nixpkgs.lib.genAttrs [ "aarch64-darwin" "x86_64-linux" "aarch64-linux" ];
       source = files: nixpkgs.lib.fileset.toSource {
@@ -49,6 +52,9 @@
         ++ nixpkgs.lib.optional (p.postgresql ? dev) p.postgresql.dev
         ++ nixpkgs.lib.optional (p.postgresql ? lib) p.postgresql.lib
         ++ nixpkgs.lib.optional (p.postgresql ? pg_config) p.postgresql.pg_config;
+      # MySQL 8.0 (FG prod is Aurora 3.08.0 = 8.0.39): mysql80 8.0.42 from the pinned nixos-24.11 input.
+      mysqlDeps = p: [ nixpkgs-mysql80.legacyPackages.${p.stdenv.hostPlatform.system}.mysql80 ];
+      dbSandbox = [ ./nix/db-sandbox.sh ];
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         checkout = p.runCommand "checkout-css" (env p) ''
@@ -198,6 +204,8 @@
           ./checks/q_sqlite_runner.c ./checks/ledger_pg_check.erl
         ]) ([ p.beam27Packages.erlang p.pkg-config ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
+        db-sandbox = check "db-sandbox-check" (dbSandbox ++ [ ./checks/check-db-sandbox.sh ])
+          (pgDeps p ++ mysqlDeps p) [] "sh checks/check-db-sandbox.sh";
         docs = check "docs-check" (docsSrc ++ [ ./checks/check-docs.sh ])
           [] [] "sh checks/check-docs.sh";
       });
@@ -206,6 +214,22 @@
         kir = p.mkShell {
           PLTCOLLECTS = "${rosette}:";
           packages = [ p.racket p.z3 ];
+        };
+        # nix develop: full toolchain plus ephemeral Postgres + MySQL 8.0 on Unix sockets, torn down on exit.
+        # SPEC_FUT_NO_DB=1 nix develop skips starting the databases.
+        default = p.mkShell {
+          PLTCOLLECTS = "${rosette}:";
+          packages = [ p.racket p.z3 p.maude p.beam27Packages.erlang p.pkg-config ]
+            ++ pgDeps p ++ mysqlDeps p ++ sqliteDeps p;
+          shellHook = ''
+            if [ -z "''${SPEC_FUT_NO_DB:-}" ]; then
+              . ${./nix/db-sandbox.sh}
+              trap db_sandbox_stop EXIT
+              pg_sandbox_start && mysql_sandbox_start \
+                && db_sandbox_reap_on_exit $$ \
+                && echo "db sandboxes: psql (PGHOST=$PGHOST)  mysql (socket $MYSQL_UNIX_PORT)"
+            fi
+          '';
         };
         lynx = p.mkShell {
           PLTCOLLECTS = "${rosette}:";
