@@ -6,7 +6,7 @@
 ;;  D-sym/check     Rosette terms; every obligation is discharged with
 ;;                  sequent.rkt's `discharge` under the explicit path (I5).
 ;;  D-sym/no-check  Rosette terms; obligations are dropped (equivalence queries,
-;;                  the ledger-rules conjunction rule, translation validation).
+;;                  the kir-rules conjunction rule, translation validation).
 ;;
 ;; D-sym `if` (I5): a concrete condition runs one branch under the unchanged path.
 ;; A symbolic condition c runs the then-thunk under path /\ c and the else-thunk

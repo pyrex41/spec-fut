@@ -1,6 +1,6 @@
 #lang rosette
 (require "sequent.rkt" "kir-verify.rkt" "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt" racket/match)
-(provide ledger-rules rule-vars)
+(provide kir-rules rule-vars)
 
 ;; These rules run under kir-verify, which supplies the signature (rule-sig) and
 ;; the symbolic environment (rule-vars). Outside it they fail closed.
@@ -39,6 +39,6 @@
   ([left <- G a 'int] [right <- G b 'int])
   => (term 'bool (list op (term-value left) (term-value right))))
 
-(define ledger-rules
+(define kir-rules
   (list truth integer array-var variable array-get array-set array-sum
         conjunction arithmetic comparison))

@@ -6,7 +6,7 @@
    InputFrame is int64_t w[ABI_IN_WORDS], OutputFrame is int64_t w[ABI_OUT_WORDS],
    in the signature's word order. A platform moves words; it knows nothing else
    of the spec. */
-#include "account_capacity.h"
+#include "kir_abi.h"
 typedef struct PlatCtx PlatCtx;
 int plat_recv_frame(PlatCtx *, InputFrame *);
 int plat_send_frame(PlatCtx *, const OutputFrame *);

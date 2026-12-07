@@ -21,7 +21,7 @@ All eight diagnostic stages across the repository:
 | Stage | Emitted by | Example `model` payload |
 | --- | --- | --- |
 | `"core"` | `compiler/core.rkt` | `{"balance0": 9223372036854775807, "to": 0, "amount": 1}` |
-| `"sequent"` | `compiler/ledger-rules.rkt`, `specs/ledger-policy.rkt` | `{"balance0": 100, "frozen0": 1, "from": 0, "amount": 1}` |
+| `"sequent"` | `compiler/kir-rules.rkt`, `specs/ledger-policy.rkt` | `{"balance0": 100, "frozen0": 1, "from": 0, "amount": 1}` |
 | `"protocol"` | `compiler/protocol-rules.rkt` | `{"expected": "synced", "actual": "appended", "op": ["commit", "tx"]}` |
 | `"layout"` | `compiler/layout.rkt` | `{"minViewport": 299, "required": 300}` |
 | `"query-sequent"` | `compiler/q-rules.rkt` | `{"tenant_id": 1, "leaking_tables": ["accounts"]}` or `{"scope": "public", "pii_columns": ["contact"]}` |
@@ -35,7 +35,7 @@ Run the built-in offline proposer (`--proposer mock`) against any target:
 
 ```sh
 # 1. Ledger spec repair (core overflow or missing journal-sync)
-racket compiler/cegis.rkt --proposer mock --policy specs/ledger-policy.rkt \
+racket compiler/cegis.rkt --proposer mock --policy specs/ledger-policy.rkt --module ledger_ref \
   broken-ledger.json /tmp/cegis-ledger
 
 # 2. Q-IR repair (tenant leak or broken Cosette opt rewrite)

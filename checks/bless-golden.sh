@@ -66,8 +66,8 @@ out="$tmp/out" stage="$tmp/stage"
 mkdir -p "$out/v2" "$out/v2-oracle" "$stage"
 cd "$root"
 # The compiles are kept so that a spec the compiler rejects cannot be blessed.
-racket compiler/compiler.rkt specs/ledger.json "$out" specs/ledger-policy.rkt
-racket compiler/compiler.rkt specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref specs/ledger.json "$out" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref_v2 specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
 racket checks/oracle.rkt specs/ledger.json "$out"
 racket checks/oracle.rkt specs/ledger-v2.json "$out/v2-oracle"
 

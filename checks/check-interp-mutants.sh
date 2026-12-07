@@ -48,9 +48,9 @@ cflags_ubsan() { echo "-std=c99 -Wall -Wextra -Werror -O2 -fsanitize=$sanitizers
 emit_cli() {
   T=$1
   for v in v1 v2; do
-    spec=specs/ledger.json; [ $v = v2 ] && spec=specs/ledger-v2.json
+    spec=specs/ledger.json; mod=ledger_ref; [ $v = v2 ] && spec=specs/ledger-v2.json && mod=ledger_ref_v2
     mkdir -p "$T/a/$v"
-    (cd "$T" && racket compiler/compiler.rkt --json "$spec" "$T/a/$v" specs/ledger-policy.rkt) \
+    (cd "$T" && racket compiler/compiler.rkt --json --module $mod "$spec" "$T/a/$v" specs/ledger-policy.rkt) \
       > "$T/compile-$v.out" 2> "$T/compile-$v.err"
     echo $? > "$T/compile-$v.rc"
   done
@@ -316,7 +316,7 @@ one() {
     emit_bypass "$B"; oracle_bypass "$B"
     for v in v1 v2; do
       m=ledger_ref; [ $v = v2 ] && m=ledger_ref_v2
-      for f in kernel.c account_capacity.h $m.erl $m.rir; do
+      for f in kernel.c kir_abi.h $m.erl $m.rir; do
         if cmp -s "$T/a/$v/$f" "$B/a/$v/$f"; then echo "  same    bypass $v/$f = compiler $v/$f"
         else echo "  DIFFER  bypass $v/$f != compiler $v/$f"; fail=1; fi
       done
@@ -394,22 +394,25 @@ control_alpha() {
   cd "$W/base" || exit 2
   racket checks/mutant-build.rkt alpha-rename specs/ledger.json "$C/renamed.json" "$C/map" || { echo "FAIL alpha: rename"; return 1; }
   for v in v1 v2; do
-    spec=specs/ledger.json; [ $v = v2 ] && spec=specs/ledger-v2.json
-    out=$(racket compiler/compiler.rkt --json "$spec" "$C/$v" specs/ledger-policy.rkt 2>&1)
+    spec=specs/ledger.json; mod=ledger_ref; [ $v = v2 ] && spec=specs/ledger-v2.json && mod=ledger_ref_v2
+    out=$(racket compiler/compiler.rkt --json --module $mod "$spec" "$C/$v" specs/ledger-policy.rkt 2>&1)
     [ "$out" = '{"ok":true}' ] || { echo "FAIL alpha: $spec does not compile: $out"; return 1; }
   done
-  out=$(racket compiler/compiler.rkt --json "$C/renamed.json" "$C/out" specs/ledger-policy.rkt 2>&1)
+  # The renamed module name is passed as --module (G2-09: no compiler default),
+  # so it comes from the map, not from the compiler.
+  ren=$(awk '$1=="ledger_ref"{print $2}' "$C/map")
+  [ -n "$ren" ] || { echo "FAIL alpha: the map does not rename ledger_ref"; return 1; }
+  out=$(racket compiler/compiler.rkt --json --module "$ren" "$C/renamed.json" "$C/out" specs/ledger-policy.rkt 2>&1)
   [ "$out" = '{"ok":true}' ] || { echo "FAIL alpha: renamed spec does not compile: $out"; return 1; }
   fail=0
   racket checks/mutant-build.rkt alpha-compare "$C/v1" "$C/out" "$C/map" || fail=1
-  ren=$(awk '$1=="ledger_ref"{print $2}' "$C/map")
   # Since G1-14 kernel.c is name-free (flat word arrays: w<k>/v<n> and the ABI
   # functions), so it must be byte-identical; the signature names reach the C
-  # side only through account_capacity.h, which must change.
+  # side only through kir_abi.h, which must change.
   if cmp -s "$C/v1/kernel.c" "$C/out/kernel.c"; then echo "  kernel.c byte-identical under renaming (name-free)"
   else echo "FAIL alpha: kernel.c changed under renaming (it must carry no signature name)"; fail=1; fi
-  if cmp -s "$C/v1/account_capacity.h" "$C/out/account_capacity.h"; then echo "FAIL alpha: account_capacity.h did not change under renaming"; fail=1
-  else echo "  account_capacity.h differs from the original only by renamed tokens ($(grep -c . "$C/map") names renamed)"; fi
+  if cmp -s "$C/v1/kir_abi.h" "$C/out/kir_abi.h"; then echo "FAIL alpha: kir_abi.h did not change under renaming"; fail=1
+  else echo "  kir_abi.h differs from the original only by renamed tokens ($(grep -c . "$C/map") names renamed)"; fi
   [ -f "$C/out/$ren.erl" ] || { echo "FAIL alpha: no $ren.erl"; fail=1; }
   if racket checks/mutant-build.rkt alpha-compare "$C/v2" "$C/out" "$C/map" > "$C/neg.log" 2>&1; then
     echo "FAIL alpha: the compare accepted v2's artifacts as v1's (vacuous)"; fail=1
@@ -426,7 +429,8 @@ control_shape() {
   for k in 1 3; do
     C="$W/c-shape$k"; rm -rf "$C"; mkdir -p "$C/out"
     racket checks/mutant-build.rkt shape-spec $k "$C/spec.json" || { echo "FAIL shape$k: spec"; fail=1; continue; }
-    out=$(racket compiler/compiler.rkt --json "$C/spec.json" "$C/out" specs/ledger-policy.rkt 2>&1)
+    mod=shape_one; [ $k = 3 ] && mod=shape_three
+    out=$(racket compiler/compiler.rkt --json --module $mod "$C/spec.json" "$C/out" specs/ledger-policy.rkt 2>&1)
     [ "$out" = '{"ok":true}' ] || { echo "FAIL shape$k: compile: $out"; fail=1; continue; }
     tr -d ' \n' < "$C/out/evidence/obligations.json" | grep -Fq '"step":"unsat"' \
       && tr -d ' \n' < "$C/out/evidence/obligations.json" | grep -Fq '"valid":"unsat"' \
@@ -437,7 +441,6 @@ control_shape() {
     rc=0; "$C/driver" < "$C/out/corpus-input" > "$C/got" 2> "$C/driver.err" || rc=$?
     if [ $rc -eq 0 ] && cmp -s "$C/out/corpus-expected" "$C/got"; then echo "  shape$k: C driver = k-step on $(wc -l < "$C/got" | tr -d ' ') frames"
     else echo "FAIL shape$k: C driver rc=$rc vs k-step: $(cmp "$C/out/corpus-expected" "$C/got" 2>&1)"; fail=1; fi
-    mod=shape_one; [ $k = 3 ] && mod=shape_three
     erlc -Werror -o "$C/out" "$C/out/$mod.erl" > "$C/erlc.log" 2>&1 || { echo "FAIL shape$k: erlc -Werror: $(head -5 "$C/erlc.log")"; fail=1; continue; }
     r=$(MOD=$mod TERMS="$C/out/corpus.terms" erl -noshell -pa "$C/out" -eval '
 {ok,Cases}=file:consult(os:getenv("TERMS")), M=list_to_atom(os:getenv("MOD")),
@@ -513,7 +516,7 @@ control_width() {
   changed=$(diff -rq worker "$P/worker")
   [ "$changed" = "Files worker/platform_posix.c and $P/worker/platform_posix.c differ" ] \
     || { echo "harness: W1.patch changed more than worker/platform_posix.c: $changed"; exit 2; }
-  if [ -f "$C/run/o/oracle-input" ] && [ -f "$C/run/v1/account_capacity.h" ] \
+  if [ -f "$C/run/o/oracle-input" ] && [ -f "$C/run/v1/kir_abi.h" ] \
      && cc $(cflags_ubsan) -I"$C/run/v1" -I"$P/worker" "$P/worker/worker_app.c" "$P/worker/platform_posix.c" \
           -o "$C/w1-posix" > "$C/w1-cc.log" 2>&1; then
     rc=0; "$C/w1-posix" < "$C/run/o/oracle-input" > "$C/w1-results" 2> /dev/null || rc=$?

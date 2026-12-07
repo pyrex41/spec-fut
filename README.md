@@ -29,7 +29,7 @@ Without Nix (with Racket, Rosette, Z3, Maude, Erlang, PostgreSQL, SQLite, and a 
 Compile the four-account ledger spec with structured JSON output:
 
 ```sh
-racket compiler/compiler.rkt --json specs/ledger.json /tmp/out specs/ledger-policy.rkt
+racket compiler/compiler.rkt --json --module ledger_ref specs/ledger.json /tmp/out specs/ledger-policy.rkt
 # {"ok":true}
 ```
 

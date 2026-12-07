@@ -112,8 +112,10 @@
                                               (sixth row)))])
                      row)))]))
 
-(define (search initial out policy limit proposer target)
+(define (search initial out policy limit proposer target #:module [module #f])
   (unless (exact-positive-integer? limit) (error 'cegis "invalid iteration limit"))
+  ;; The K-IR compiler has no default module name (G2-09): --module is passed through.
+  (when (and (equal? target compiler) (not module)) (error 'cegis "--module is required for the K-IR compiler"))
   (make-directory* out)
   (define input (make-temporary-file "candidate~a.json"))
   (define eff-policy
@@ -126,7 +128,9 @@
         (call-with-output-file input #:exists 'truncate (lambda (p) (write-json spec p)))
         (define-values (status stdout stderr)
           (invoke (find-executable-path "racket")
-                  (append (list target "--json" input (if (equal? target layout) (build-path out "checkout.css") out))
+                  (append (list target "--json")
+                          (if (equal? target compiler) (list "--module" module) '())
+                          (list input (if (equal? target layout) (build-path out "checkout.css") out))
                           (if eff-policy (list eff-policy) '())) ""))
         (define diagnostic (string->jsexpr (if (zero? status) stdout stderr)))
         (cond [(and (zero? status) (eq? #t (hash-ref diagnostic 'ok)))
@@ -138,11 +142,13 @@
 (module+ main
   (define policy #f)
   (define target compiler)
+  (define module #f)
   (define limit 4)
   (define propose mock)
   (command-line
    #:once-each
    [("--policy") path "Rule module" (set! policy path)]
+   [("--module") name "K-IR module name, passed to compiler.rkt --module" (set! module name)]
    [("--schema") path "Query schema JSON (for --query mode)" (set! policy path)]
    [("--layout") "Compile a layout" (set! target layout)]
    [("--query") "Compile and verify Q-IR queries" (set! target q-compiler)]
@@ -156,7 +162,7 @@
                     (string->jsexpr out)))]
    #:args (input output)
    (printf "verified after ~a iteration(s)\n"
-           (search (call-with-input-file input read-json) output policy limit propose target))))
+           (search (call-with-input-file input read-json) output policy limit propose target #:module module))))
 
 (module+ test
   (require rackunit)
@@ -172,7 +178,7 @@
       (list-set transfer-row 1 (drop-right (second transfer-row) 1)))
     (check-equal?
      (search (hash-set ledger 'transitions (list-set transitions transfer-idx dropped-overflow-transfer))
-             dir (path->string default-policy) 2 mock compiler)
+             dir (path->string default-policy) 2 mock compiler #:module "ledger_ref")
      2)
     ;; 2. deposit omits journal-sync before commit -> repaired from protocol diagnostic
     (define deposit-row (first transitions))
@@ -180,7 +186,7 @@
       (list-set deposit-row 5 '(("begin" "tx") ("journal-append" "tx") ("commit" "tx"))))
     (check-equal?
      (search (hash-set ledger 'transitions (list-set transitions 0 dropped-sync-deposit))
-             dir (path->string default-policy) 2 mock compiler)
+             dir (path->string default-policy) 2 mock compiler #:module "ledger_ref")
      2)
     ;; 3. Layout CEGIS regression
     (check-equal? (search (hash-set (call-with-input-file default-checkout read-json) 'minViewport 299)

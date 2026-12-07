@@ -46,15 +46,15 @@ Each transition is a positional JSON tuple `[name, guard, <one update column per
 Compile it with the policy module:
 
 ```sh
-racket compiler/compiler.rkt specs/ledger.json /tmp/ledger-out specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref specs/ledger.json /tmp/ledger-out specs/ledger-policy.rkt
 ```
 
-The compiler computes everything before it writes anything, so a rejected spec writes nothing. On success it writes these files into `/tmp/ledger-out/` (`compiler/compiler.rkt:68-79`). The module name is the spec's `module` key, by default `ledger_ref` (`compiler/compiler.rkt:46`):
+The compiler computes everything before it writes anything, so a rejected spec writes nothing. On success it writes these files into `/tmp/ledger-out/` (`compiler/compiler.rkt:67-84`). The module name is the required `--module` argument; there is no default, and a spec that has its own `module` key must agree with it (`compiler/compiler.rkt:45-49`, `compiler/compiler.rkt:95-99`):
 
 | File | Role |
 | --- | --- |
-| `account_capacity.h` | The flat-word ABI header derived from the signature (`compiler/abi.rkt:8-16`). It defines `ABI_IN_WORDS`, `ABI_OUT_WORDS`, `ABI_STATE_WORDS`, the per-field `ABI_<field>_OFF/_LEN/_MIN/_MAX`, the selector and input offsets, `ABI_TAG_OFF`, `ABI_TAG_REJECT`, and the `InputFrame`/`OutputFrame` word arrays |
-| `kernel.c` | C99 lowering of the validated residuals. `kir_step` and `kir_valid` (`compiler/lower-c.rkt:7-11`) and the ABI adapter `abi_valid`/`abi_step` (`compiler/abi.rkt:24-27`) are all `static`, and the file includes only `<stdint.h>` (`compiler/compiler.rkt:84-88`) |
+| `kir_abi.h` | The flat-word ABI header derived from the signature (`compiler/abi.rkt:8-16`). It defines `ABI_IN_WORDS`, `ABI_OUT_WORDS`, `ABI_STATE_WORDS`, the per-field `ABI_<field>_OFF/_LEN/_MIN/_MAX`, the selector and input offsets, `ABI_TAG_OFF`, `ABI_TAG_REJECT`, and the `InputFrame`/`OutputFrame` word arrays |
+| `kernel.c` | C99 lowering of the validated residuals. `kir_step` and `kir_valid` (`compiler/lower-c.rkt:7-11`) and the ABI adapter `abi_valid`/`abi_step` (`compiler/abi.rkt:24-27`) are all `static`, and the file includes only `<stdint.h>` (`compiler/compiler.rkt:89-93`) |
 | `ledger_ref.erl` | Erlang lowering of the step residual, with event-literal clause heads and an `abi/0` frame layout (`compiler/lower-erl.rkt:8-19`, `compiler/lower-erl.rkt:253`). Differential tests and mutation checks use it as the reference |
 | `ledger_ref.rir` | Stable print of the validated step and valid residual programs (`compiler/compiler.rkt:69-70`) |
 | `evidence/obligations.json` | The obligations kir-verify discharged and the ones the partial evaluator erased (`compiler/kir-tv.rkt:172`) |
@@ -96,7 +96,7 @@ The meaning of a step is `k-step` (`compiler/kir-interp.rkt:124-133`). It runs t
 
 ## Extensible sequent rules (`specs/ledger-policy.rkt`)
 
-The core sequent rules live in `compiler/ledger-rules.rkt` (`compiler/ledger-rules.rkt:42-44`). A user module such as `specs/ledger-policy.rkt` can add `define-rule` clauses. They are tried before the core rules (`compiler/compiler.rkt:44`, `compiler/sequent.rkt:42-48`). `specs/ledger-policy.rkt` defines one business predicate, `positive-amount`, which elaborates to `(> x 0)` and is then checked by the core rules (`specs/ledger-policy.rkt:5-9`):
+The core sequent rules live in `compiler/kir-rules.rkt` (`compiler/kir-rules.rkt:42-44`). A user module such as `specs/ledger-policy.rkt` can add `define-rule` clauses. They are tried before the core rules (`compiler/compiler.rkt:50`, `compiler/sequent.rkt:42-48`). `specs/ledger-policy.rkt` defines one business predicate, `positive-amount`, which elaborates to `(> x 0)` and is then checked by the core rules (`specs/ledger-policy.rkt:5-9`):
 
 ```racket
 ;; Business-level predicates elaborate to expressions checked by the core rules.

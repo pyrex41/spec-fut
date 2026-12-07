@@ -27,7 +27,7 @@
 (module+ test
   (require rackunit json racket/runtime-path racket/list racket/string racket/file
            (only-in racket/base sha256-bytes) (only-in file/sha1 bytes->hex-string)
-           (only-in "../compiler.rkt" ledger-rules)
+           (only-in "../compiler.rkt" kir-rules)
            (only-in "../sequent.rkt" hi)
            "../kir-sig.rkt" "../kir-interp.rkt" "../kir-dom.rkt" "../kir-verify.rkt"
            "../residual.rkt" "../kir-pe.rkt" (submod "../kir-pe.rkt" test-hooks)
@@ -81,7 +81,7 @@
     (define s (parse-signature spec))
     (define n (hash-ref spec 'accounts))
     (define rows (hash-ref spec 'transitions))
-    (define-values (clauses live manifest) (kir-verify spec (append rules ledger-rules)))
+    (define-values (clauses live manifest) (kir-verify spec (append rules kir-rules)))
     (check-equal? live (map first clauses) (format "~a: every row is live" label))
     (define live-clauses (filter (lambda (c) (memv (first c) live)) clauses))
 

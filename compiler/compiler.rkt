@@ -1,6 +1,6 @@
 #lang rosette
 (require json racket/match racket/string racket/file rosette/solver/smt/z3
-         "sequent.rkt" "ledger-rules.rkt" "kir-verify.rkt"
+         "sequent.rkt" "kir-rules.rkt" "kir-verify.rkt"
          "diagnostics.rkt" "protocol-rules.rkt"
          (only-in "kir-sig.rkt" parse-signature sig-fields sig-field-len)
          (only-in "kir-pe.rkt" specialize pe-result-step pe-result-valid pe-result-erased)
@@ -13,7 +13,7 @@
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 10000)))
 
-(provide compile-ledger lower-kernel-c checked-ledger make-judgment ledger-rules)
+(provide compile-ledger lower-kernel-c checked-ledger make-judgment kir-rules)
 
 ;; Unified N-account ledger verifier (1 <= accounts <= 64), now a thin shim over
 ;; kir-verify (G1-07): the spec's signature defines the proof domain, and the
@@ -21,7 +21,7 @@
 ;; ASTs in row order, exactly what checks/oracle.rkt uses.
 ;; A single-account ledger is simply {"accounts": 1, ...}.
 (define (checked-ledger spec [extra '()])
-  (define-values (clauses live manifest) (kir-verify spec (append extra ledger-rules)))
+  (define-values (clauses live manifest) (kir-verify spec (append extra kir-rules)))
   (filter (lambda (clause) (memv (first clause) live)) clauses))
 
 (define (elapsed-ms since) (inexact->exact (round (- (current-inexact-milliseconds) since))))
@@ -30,7 +30,7 @@
 ;; residual, then lower it and write every artifact. The residual is the only
 ;; backend (G1-12): kernel.c is the C lowering of the step and valid residuals
 ;; (lower-c.rkt) plus the flat-word ABI adapter (abi.rkt), every symbol static;
-;; account_capacity.h is the flat-word ABI header derived from the signature
+;; kir_abi.h is the flat-word ABI header derived from the signature
 ;; (abi.rkt, G1-14: ABI_* word macros and the InputFrame/OutputFrame word
 ;; arrays); <module>.erl is the Erlang lowering of the step residual, with its
 ;; abi/0 frame layout (lower-erl.rkt); <module>.rir is the
@@ -39,12 +39,15 @@
 ;; store path), and nothing is printed: in --json mode stdout stays the single
 ;; JSON object run-cli writes. Everything is computed before anything is
 ;; written, so a rejection (TV, or a residual outside dispatch normal form)
-;; writes nothing.
-(define (compile-ledger spec out [extra '()])
-  (define-values (all-clauses live manifest) (kir-verify spec (append extra ledger-rules)))
-  (define module-name (hash-ref spec 'module "ledger_ref"))
-  (unless (regexp-match? #px"^[a-z][a-z0-9_]*$" module-name)
+;; writes nothing. module-name names <module>.erl/.rir and has no default (G2-09):
+;; the CLI takes it from the required --module, and a spec that carries its own
+;; `module` key must agree with it.
+(define (compile-ledger spec out module-name [extra '()])
+  (unless (and (string? module-name) (regexp-match? #px"^[a-z][a-z0-9_]*$" module-name))
     (error 'core "invalid module name"))
+  (unless (equal? (hash-ref spec 'module module-name) module-name)
+    (error 'core "--module ~a does not match the spec's module ~s" module-name (hash-ref spec 'module)))
+  (define-values (all-clauses live manifest) (kir-verify spec (append extra kir-rules)))
   (define s (parse-signature spec))
   ;; The cell count for the timing record: the shared per-field len (G2-07; the
   ;; top-level alias, when present, equals it, checked by spec-compat.rkt).
@@ -76,7 +79,7 @@
   (emit-json "evidence/tv-time.json"
              (hasheq 'module module-name 'accounts n
                      'specialize_ms pe-ms 'translation_validation_ms tv-ms))
-  (emit "account_capacity.h" capacity)
+  (emit "kir_abi.h" capacity)
   (emit "kernel.c" kernel)
   (emit (string-append module-name ".erl") erl))
 
@@ -89,16 +92,18 @@
                  (lower-c-function valid "kir_valid" 'predicate) "\n"
                  (abi-adapter-c s step valid "kir_step" "kir_valid")))
 
+(define (compile-args args) ; -> module input out rules-path-or-#f
+  (match args
+    [(list "--module" m input out) (values m input out #f)]
+    [(list "--module" m input out rules) (values m input out rules)]
+    [_ (error 'core "usage: compiler.rkt [--json] --module <name> <spec.json> <out-dir> [<rules.rkt>], got ~s" args)]))
+
 (define (compile-cli)
-  (define-values (input out extra)
-    (match (vector->list (current-command-line-arguments))
-      [(list input out) (values input out '())]
-      [(list input out rules)
-       (values input out (dynamic-require (path->complete-path rules) 'rules))]
-      [args (error 'core "usage: compiler.rkt [--json] <spec.json> <out-dir> [<rules.rkt>], got ~s" args)]))
+  (define-values (module-name input out rules) (compile-args (vector->list (current-command-line-arguments))))
+  (define extra (if rules (dynamic-require (path->complete-path rules) 'rules) '()))
   (define spec (call-with-input-file input read-json))
   (unless (hash? spec) (error 'core "ledger spec must be a JSON object with accounts and transitions"))
-  (compile-ledger spec out extra))
+  (compile-ledger spec out module-name extra))
 
 (module+ main (run-cli "core" compile-cli))
 
@@ -108,6 +113,21 @@
   ;; fixture (G1-04); kir-verify takes the proof domain from it (G1-07).
   (define (one-row row) (with-legacy-signature (hasheq 'accounts 1 'transitions (list row))))
   (define ok-effects default-effects)
+
+  ;; 0. The CLI's --module is required (G2-09): no default module name.
+  (check-exn #rx"usage: compiler.rkt" (lambda () (compile-args '("s.json" "out" "r.rkt"))))
+  (check-exn #rx"usage: compiler.rkt" (lambda () (compile-args '("s.json" "out"))))
+  (check-exn #rx"usage: compiler.rkt" (lambda () (compile-args '("--module" "s.json" "out"))))
+  (check-equal? (call-with-values (lambda () (compile-args '("--module" "m" "s.json" "out"))) list)
+                '("m" "s.json" "out" #f))
+  (check-equal? (call-with-values (lambda () (compile-args '("--module" "m" "s.json" "out" "r.rkt"))) list)
+                '("m" "s.json" "out" "r.rkt"))
+  ;; A bad or disagreeing module name is rejected before anything is verified or written.
+  (check-exn #rx"invalid module name" (lambda () (compile-ledger (hasheq) "unused-out" "Bad")))
+  (check-exn #rx"invalid module name" (lambda () (compile-ledger (hasheq) "unused-out" '())))
+  (check-exn #rx"does not match the spec's module"
+             (lambda () (compile-ledger (hasheq 'module "other") "unused-out" "mine")))
+  (check-false (directory-exists? "unused-out"))
 
   ;; 1. Single-account ledger (accounts: 1) works natively through the unified N-account kernel
   (check-equal?

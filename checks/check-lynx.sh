@@ -27,8 +27,8 @@ trap cleanup EXIT
 
 # 2. Generate fresh ledger_ref.erl and ledger_ref_v2.erl and stage pure Erlang sources into lynx/generated/.
 mkdir -p "$tmp/v1" "$tmp/v2" "$staged"
-racket compiler/compiler.rkt specs/ledger.json "$tmp/v1" specs/ledger-policy.rkt
-racket compiler/compiler.rkt specs/ledger-v2.json "$tmp/v2" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref specs/ledger.json "$tmp/v1" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref_v2 specs/ledger-v2.json "$tmp/v2" specs/ledger-policy.rkt
 
 rm -f "$staged"/*.erl "$staged"/*.orig
 cp "$tmp/v1/ledger_ref.erl" "$staged/ledger_ref.erl"

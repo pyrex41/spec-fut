@@ -14,7 +14,7 @@
       };
       core = [
         ./compiler/compiler.rkt ./compiler/core.rkt ./compiler/sequent.rkt
-        ./compiler/protocol-rules.rkt ./compiler/vc-scope.rkt ./compiler/ledger-rules.rkt
+        ./compiler/protocol-rules.rkt ./compiler/vc-scope.rkt ./compiler/kir-rules.rkt
         ./compiler/diagnostics.rkt ./specs/ledger-policy.rkt ./specs/ledger.json ./specs/ledger-v2.json
         ./compiler/residual.rkt
         ./compiler/kir-sig.rkt ./compiler/test-fixtures/legacy-signature.rkt ./compiler/spec-compat.rkt
@@ -86,7 +86,7 @@
         default = p.runCommandCC "ledger-worker" (env p) ''
           work=$PWD
           cd ${source (core ++ posix)}
-          racket compiler/compiler.rkt specs/ledger.json "$work" specs/ledger-policy.rkt
+          racket compiler/compiler.rkt --module ledger_ref specs/ledger.json "$work" specs/ledger-policy.rkt
           mkdir -p $out/bin
           cc -std=c99 -Os -I"$work" -Iworker worker/worker_app.c worker/platform_posix.c -o $out/bin/ledger-worker
           strip $out/bin/ledger-worker
@@ -98,7 +98,7 @@
         } ''
           work=$PWD
           cd ${source (core ++ solo5 ++ [ ./worker/solo5-manifest.json ./worker/solo5-run.sh ])}
-          racket compiler/compiler.rkt specs/ledger.json "$work" specs/ledger-policy.rkt
+          racket compiler/compiler.rkt --module ledger_ref specs/ledger.json "$work" specs/ledger-policy.rkt
           tool="${p.stdenv.hostPlatform.parsed.cpu.name}-solo5-none-static"
           solo5-elftool gen-manifest worker/solo5-manifest.json "$work/manifest.c"
           "$tool-cc" -std=c99 -Wall -Wextra -Werror -Os -I"$work" -Iworker -c worker/worker_app.c -o "$work/worker.o"
@@ -157,6 +157,9 @@
         # `touch $out` run after tcb-report.sh or raco test failed (G1-15 control C1).
         # G2-07: compiler/spec-compat.rkt (untrusted, reject-only check of the
         # deprecated top-level `accounts` alias, called by kir-verify) and its tests.
+        # G2-09: ledger-rules.rkt renamed compiler/kir-rules.rkt (support; now also a
+        # purity target by the kir-*.rkt pattern); the header is kir_abi.h and the
+        # compiler CLI requires --module. No new modules.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           ./checks/tcb-report.sh ./checks/mutant-build.rkt

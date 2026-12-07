@@ -50,7 +50,8 @@
 (define (run label spec)
   (define dir (build-path out label))
   (define t0 (current-inexact-milliseconds))
-  (compile-ledger spec dir rules)
+  ;; The module names check-ledger.sh passes as --module (s16 carries its own).
+  (compile-ledger spec dir (hash-ref spec 'module "ledger_ref") rules)
   (define wall (inexact->exact (round (- (current-inexact-milliseconds) t0))))
   (define tt (call-with-input-file (build-path dir "evidence" "tv-time.json") read-json))
   (hash-set tt 'compile_wall_ms wall))

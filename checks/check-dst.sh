@@ -2,7 +2,7 @@
 set -eu
 . ./checks/check-native.sh
 mkdir -p "$out/v2"
-racket compiler/compiler.rkt specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref_v2 specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
 # v1 and v2 are linked into one binary. Every kernel.c symbol is static since
 # the cutover (G1-12), so only worker_app needs renaming; -Dstep=step_v2 is kept
 # and is harmless (no kernel.c or worker_app.c token is `step`).

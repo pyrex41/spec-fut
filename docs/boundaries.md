@@ -7,7 +7,7 @@ Formal tools are only useful when their exact bounds and unverified assumptions 
 | Subsystem | Property checked | Proof or test method | Exact bound / assumption |
 | --- | --- | --- | --- |
 | `K-IR` (`core.rkt`) | Signed 64-bit arithmetic, array bounds, non-negativity, conservation | Rosette + Z3 SMT (`fresh-vc`) | `1 <= accounts <= 64`, 64-bit signed ints `[-2^63, 2^63 - 1]`, Z3 timeout `10,000 ms` |
-| `K-IR` policies (`sequent.rkt`) | Custom transition rules (`ledger-policy.rkt`, `ledger-rules.rkt`) | Bounded sequent derivation + Z3 | Derivation depth fuel `128`; concrete ASTs only |
+| `K-IR` policies (`sequent.rkt`) | Custom transition rules (`ledger-policy.rkt`, `kir-rules.rkt`) | Bounded sequent derivation + Z3 | Derivation depth fuel `128`; concrete ASTs only |
 | `K-IR` durability trace (`protocol-rules.rkt`) | Linear `begin → append → sync → commit` order | Linear type/state checker | Verifies declared trace per transition; host runtime implements actual I/O |
 | `Q-IR` equivalence (`q-core.rkt`) | Bag equivalence `eval(spec) == eval(opt)` | Rosette + Z3 K-relation proof | Bounded base tables `M = 3` (non-recursive), `M = 2` (fixpoint), `NOT NULL` only, Z3 timeout `15,000 ms` |
 | `Q-IR` tenant isolation (`q-rules.rkt`) | Semantic non-interference across `DB_1` and `DB_2` | Rosette + Z3 K-relation proof | Same `M = 3` / `M = 2` table bounds; `text` columns modeled as interned integer IDs |
@@ -41,6 +41,6 @@ To trust the compiled artifacts, you must trust the following components:
 
 ## Explicitly outside the TCB
 
-* **User policy modules** (`specs/ledger-policy.rkt`, `compiler/ledger-rules.rkt`, `compiler/q-rules.rkt`) — cannot bypass `core.rkt` or `q-core.rkt` or fabricate unchecked code.
+* **User policy modules** (`specs/ledger-policy.rkt`, `compiler/kir-rules.rkt`, `compiler/q-rules.rkt`) — cannot bypass `core.rkt` or `q-core.rkt` or fabricate unchecked code.
 * **CEGIS proposers** (`compiler/cegis.rkt` `--proposer mock` or any external `--proposer-cmd` / LLM agent) — every candidate spec is verified from scratch by the trusted compiler before acceptance.
 * **Documentation generator** (`docs/build.rkt`) — pure static Markdown-to-HTML builder verified offline by `checks/check-docs.sh`.

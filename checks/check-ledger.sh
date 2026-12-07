@@ -5,7 +5,7 @@ racket compiler/store-schema.rkt > "$out/schema.sql"
 cmp generated/schema.sql "$out/schema.sql"
 
 mkdir -p "$out/v2"
-racket compiler/compiler.rkt specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref_v2 specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
 
 cc -std=c99 -Wall -Wextra -Werror -O0 -I"$out" -Iworker worker/worker_app.c worker/platform_posix.c -o "$out/worker0"
 cc -std=c99 -Wall -Wextra -Werror -O2 -I"$out" -Iworker worker/worker_app.c worker/platform_posix.c -o "$out/worker2"
@@ -80,9 +80,10 @@ echo "PASS residual workers = oracle-expected (v1, v2) at -O0 and -O2 (UBSan), o
 files_of() { (cd "$1" && find . -type f ! -path ./evidence/tv-time.json | LC_ALL=C sort); }
 sha_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 for spec in ledger ledger-v2; do
+  mod=ledger_ref; [ "$spec" = ledger-v2 ] && mod=ledger_ref_v2
   for k in 1 2; do
     mkdir -p "$out/det-$spec-$k"
-    racket compiler/compiler.rkt "specs/$spec.json" "$out/det-$spec-$k" specs/ledger-policy.rkt
+    racket compiler/compiler.rkt --module "$mod" "specs/$spec.json" "$out/det-$spec-$k" specs/ledger-policy.rkt
   done
   ref=$(files_of "$out/det-$spec-1")
   [ -n "$ref" ] || { echo "FAIL determinism $spec: no artifacts" >&2; exit 1; }

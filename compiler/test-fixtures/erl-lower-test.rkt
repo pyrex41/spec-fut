@@ -27,7 +27,8 @@
   (define (load p) (call-with-input-file p read-json))
   (define tmp (make-temporary-directory "g1-11b-erl~a"))
   (define (compile-quietly spec dir)
-    (with-output-to-string (lambda () (compile-ledger spec dir rules))))
+    ;; The module name check-ledger.sh passes as --module (G2-09: no compiler default).
+    (with-output-to-string (lambda () (compile-ledger spec dir (hash-ref spec 'module "ledger_ref") rules))))
 
   ;; Rows: deposit (0) reads to/amount, withdraw (1) from/amount, transfer (2) all
   ;; three, freeze (3) from only. Words: w0-w3 balances, w4-w7 frozen, w8 event,

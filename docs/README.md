@@ -38,7 +38,7 @@ sh checks/check-lynx.sh
 Compile the default 4-account ledger specification (`specs/ledger.json`) with its policy module (`specs/ledger-policy.rkt`):
 
 ```sh
-racket compiler/compiler.rkt --json specs/ledger.json /tmp/out specs/ledger-policy.rkt
+racket compiler/compiler.rkt --json --module ledger_ref specs/ledger.json /tmp/out specs/ledger-policy.rkt
 ```
 
 ```json

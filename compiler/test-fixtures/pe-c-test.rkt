@@ -4,10 +4,10 @@
 ;; G1-12 the residual is the only backend):
 ;;
 ;;  (1) compile-ledger takes no backend keyword, prints nothing, and writes
-;;      exactly kernel.c, account_capacity.h, <module>.erl, <module>.rir,
+;;      exactly kernel.c, kir_abi.h, <module>.erl, <module>.rir,
 ;;      evidence/obligations.json and evidence/tv-time.json at the top level of
 ;;      <out> (no pe/ directory);
-;;  (2) account_capacity.h is the flat-word ABI header (G1-14), pinned byte for
+;;  (2) kir_abi.h is the flat-word ABI header (G1-14), pinned byte for
 ;;      byte: ABI_IN_WORDS 2N+4, ABI_OUT_WORDS 2N+1, the per-name word offsets
 ;;      in the 4fa3461 frame order (b[N] f[N] e from to a; b[N] f[N] tag), so the
 ;;      wire bytes are unchanged, the field bounds, the tag, and the two word-array
@@ -94,17 +94,17 @@
     (define label (format "~a (~a)" tag module-name))
 
     ;; (1)
-    (check-equal? (with-output-to-string (lambda () (compile-ledger spec out rules))) ""
+    (check-equal? (with-output-to-string (lambda () (compile-ledger spec out module-name rules))) ""
                   (format "~a: compile-ledger prints nothing" label))
     (check-equal? (rel-files out)
-                  (sort (list "account_capacity.h" "kernel.c" (format "~a.erl" module-name)
+                  (sort (list "kir_abi.h" "kernel.c" (format "~a.erl" module-name)
                               (format "~a.rir" module-name)
                               "evidence/obligations.json" "evidence/tv-time.json")
                         string<?)
                   (format "~a: exactly the six artifacts, at the top level of <out>" label))
 
     ;; (2)
-    (check-equal? (file->string (build-path out "account_capacity.h"))
+    (check-equal? (file->string (build-path out "kir_abi.h"))
                   (string-append
                    "/* Generated K-IR ABI. DO NOT EDIT. */\n"
                    "#ifndef KIR_ABI_H\n#define KIR_ABI_H\n#include <stdint.h>\n"
@@ -121,7 +121,7 @@
                    "typedef struct { int64_t w[ABI_IN_WORDS]; } InputFrame;\n"
                    "typedef struct { int64_t w[ABI_OUT_WORDS]; } OutputFrame;\n"
                    "#endif\n")
-                  (format "~a: account_capacity.h = the flat-word ABI of the signature" label))
+                  (format "~a: kir_abi.h = the flat-word ABI of the signature" label))
 
     ;; (3)
     (define kernel (file->string (build-path out "kernel.c")))

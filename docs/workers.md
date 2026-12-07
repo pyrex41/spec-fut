@@ -16,7 +16,7 @@ One C99 worker loop (`worker/worker_app.c`) plus the compiled transition kernel 
 | `plat_wal_sync` | `int plat_wal_sync(PlatCtx *)` | Flush staged WAL record durably |
 | `plat_yield` | `void plat_yield(PlatCtx *)` | Cooperative yield (advances virtual clock in DST; `solo5_yield` on Solo5) |
 
-The frames are flat word arrays generated from the spec signature into `account_capacity.h` (`compiler/abi.rkt:8-16`, `worker/platform.h:5-9`):
+The frames are flat word arrays generated from the spec signature into `kir_abi.h` (`compiler/abi.rkt:8-16`, `worker/platform.h:5-9`):
 
 ```c
 typedef struct { int64_t w[ABI_IN_WORDS]; } InputFrame;

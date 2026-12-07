@@ -87,7 +87,7 @@ static void digest_i64(int64_t v) {
 }
 /* A Reply is the generated OutputFrame: ABI_OUT_WORDS words, the state words
  * (ABI_STATE_WORDS, at the same offsets as in the InputFrame) then the tag at
- * ABI_TAG_OFF (account_capacity.h, compiler/abi.rkt). The words are hashed in
+ * ABI_TAG_OFF (kir_abi.h, compiler/abi.rkt). The words are hashed in
  * frame order, which is the 4fa3461 order b[N], f[N], tag. */
 static void digest_reply(Reply r) {
     for (size_t i = 0; i < ABI_OUT_WORDS; i++) digest_i64(r.w[i]);

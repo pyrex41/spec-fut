@@ -5,7 +5,7 @@
 ;; fields flattened in signature order, then the selector and the inputs; out:
 ;; the state words at the same offsets, then the tag.
 ;;
-;; abi-header-h emits the generated header (written as account_capacity.h,
+;; abi-header-h emits the generated header (written as kir_abi.h,
 ;; which worker/platform.h includes):
 ;;   ABI_IN_WORDS, ABI_OUT_WORDS, ABI_STATE_WORDS
 ;;   ABI_<field>_OFF / _LEN / _MIN / _MAX   per state field

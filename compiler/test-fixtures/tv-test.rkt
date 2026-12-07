@@ -36,7 +36,8 @@
 
   (define tmp (make-temporary-directory "g1-10-tv~a"))
   (define (compile-quietly spec dir)
-    (with-output-to-string (lambda () (compile-ledger spec dir rules))))
+    ;; The module name check-ledger.sh passes as --module (G2-09: no compiler default).
+    (with-output-to-string (lambda () (compile-ledger spec dir (hash-ref spec 'module "ledger_ref") rules))))
 
   ;; v1 into tmp, v2 into tmp/v2: the layout of check-ledger.sh.
   (for ([spec-path (list v1-path v2-path)] [dir (list tmp (build-path tmp "v2"))])

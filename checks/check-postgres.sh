@@ -103,9 +103,9 @@ echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality
 # ---------------------------------------------------------------------------
 # Part B: Real PostgreSQL ledger_store_pg.erl End-to-End & Split-Brain Fencing
 # ---------------------------------------------------------------------------
-racket compiler/compiler.rkt specs/ledger.json "$out" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref specs/ledger.json "$out" specs/ledger-policy.rkt
 mkdir -p "$out/v2"
-racket compiler/compiler.rkt specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref_v2 specs/ledger-v2.json "$out/v2" specs/ledger-policy.rkt
 racket compiler/rollout-compiler.rkt "$out"
 
 sanitizers=address,undefined

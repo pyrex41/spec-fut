@@ -18,7 +18,7 @@
   (define stderr (open-output-string))
   (define status (parameterize ([current-output-port stdout] [current-error-port stderr])
                    (system*/exit-code (find-executable-path "racket") compiler-path "--json"
-                                      input out policy-path)))
+                                      "--module" "ledger_ref" input out policy-path)))
   (values status (string->jsexpr (get-output-string (if (zero? status) stdout stderr)))))
 (for ([guard '(("!=" "from" "to")
                 ("<=" "amount" ("-" 9223372036854775807 ("get" "balances" "to"))))]

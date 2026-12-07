@@ -44,6 +44,8 @@
 # counted function ranges, so it overcounts the after side, never under.
 # The support class was trusted at 4fa3461 too and is outside the 178 on both
 # sides; its whole-file baseline sizes at 4fa3461 are listed for comparison.
+# compiler/kir-rules.rkt was compiler/ledger-rules.rkt until G2-09 (renamed,
+# same rules); its 40 is the ledger-rules.rkt size at 4fa3461.
 #
 # compiler/lower-erl.rkt's own header calls it untrusted (its output is checked
 # by erlc -Werror and the oracle replay); G1-DESIGN §12 lists it as trusted, and
@@ -105,7 +107,7 @@ trusted compiler/abi.rkt
 trusted compiler/core.rkt
 trusted compiler/compiler.rkt
 support compiler/sequent.rkt 59
-support compiler/ledger-rules.rkt 40
+support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
 support compiler/diagnostics.rkt 36
 support compiler/vc-scope.rkt 6

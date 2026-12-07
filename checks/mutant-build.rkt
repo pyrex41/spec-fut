@@ -9,7 +9,7 @@
 ;;       Unverified build: elaborate every row with the sequent rules (no
 ;;       obligation is discharged), specialize every row (kir-pe), lower
 ;;       (lower-c + abi, lower-erl). NO kir-verify, NO translation validation.
-;;       Writes kernel.c, account_capacity.h, <module>.erl and <module>.rir like
+;;       Writes kernel.c, kir_abi.h, <module>.erl and <module>.rir like
 ;;       compile-ledger (no evidence/). Used for M4 (which kir-verify rejects)
 ;;       and M9 (which TV1 rejects), so their downstream catchers can run.
 ;;   oracle <spec.json> <out> [<rules.rkt>]
@@ -39,7 +39,7 @@
 ;;       (index bounds 0..n-1, the n-cell deposit overflow chain); v2 adds the
 ;;       shipped v2's transfer limit (amount <= 100). Module ledger_wide[_v2].
 ;;   shape-driver <spec.json> <dir> <rules.rkt>
-;;       Writes <dir>/driver.c (includes the generated account_capacity.h for the
+;;       Writes <dir>/driver.c (includes the generated kir_abi.h for the
 ;;       flat word frames, a main that calls abi_valid/abi_step on stdin frames), <dir>/corpus-input,
 ;;       <dir>/corpus-expected (k-valid-state and k-step under D-conc over the
 ;;       verified clauses) and <dir>/corpus.terms (valid frames, Erlang step).
@@ -66,7 +66,7 @@
 
 ;; ---- Unverified elaboration ---------------------------------------------------
 ;; kir-verify's elaboration step without its discharges: the same rules (the
-;; spec's extra rules, then ledger-rules), the same symbolic environment for the
+;; spec's extra rules, then kir-rules), the same symbolic environment for the
 ;; rules (rule-vars / rule-sig), the same concrete-tree check. -> clauses for
 ;; every row, in row order, columns in signature state order.
 (define (unverified-clauses spec extra)
@@ -80,7 +80,7 @@
     (for/fold ([h (hash)]) ([name (append (sig-state-names s) (sig-input-names s))]
                             [v (append cells inputs)])
       (hash-set h name v)))
-  (define derive (make-judgment (append extra ledger-rules)))
+  (define derive (make-judgment (append extra kir-rules)))
   (define (elaborate source sort)
     (define ast (term-value (fresh-vc (expect (derive #t source 128) sort))))
     (unless (concrete-tree? ast) (error 'mutant-build "expected a concrete expression tree"))
@@ -91,6 +91,8 @@
              (for/list ([col (sig-row-columns s row)]) (elaborate (cdr col) 'array))))))
 
 (define (module-of spec)
+  ;; Test-only fallback: the name check-ledger.sh passes as --module for a spec
+  ;; without a `module` key (compiler.rkt itself has no default since G2-09).
   (define m (hash-ref spec 'module "ledger_ref"))
   (unless (regexp-match? #px"^[a-z][a-z0-9_]*$" m) (error 'mutant-build "invalid module name"))
   m)
@@ -104,7 +106,7 @@
   (define erl (lower-erl (pe-result-step pe) m))
   (emit out (string-append m ".rir")
         (string-append (residual->string (pe-result-step pe)) (residual->string (pe-result-valid pe))))
-  (emit out "account_capacity.h" (abi-header-h s))
+  (emit out "kir_abi.h" (abi-header-h s))
   (emit out "kernel.c" kernel)
   (emit out (string-append m ".erl") erl))
 
@@ -142,8 +144,8 @@
 ;; ---- Determinism -------------------------------------------------------------
 (define (compile-twice spec out1 out2 extra keep?)
   (parameterize ([keep-name-counter? keep?])
-    (compile-ledger spec out1 extra)
-    (compile-ledger spec out2 extra)))
+    (compile-ledger spec out1 (module-of spec) extra)
+    (compile-ledger spec out2 (module-of spec) extra)))
 
 ;; ---- Alpha-rename ------------------------------------------------------------
 (define (alpha-rename spec)
@@ -331,12 +333,12 @@
          (list "freeze" `("and" ,@(in-range? "from")) "balances" '("set" "frozen" "from" 1) "preserve" fx))))
 
 ;; The driver is the same text for every signature (G1-14): the frames are the
-;; generated account_capacity.h word arrays (compiler/abi.rkt), next to kernel.c
+;; generated kir_abi.h word arrays (compiler/abi.rkt), next to kernel.c
 ;; in the compile's out directory.
 (define (driver-c _s)
   (string-append
    "#include <stdint.h>\n#include <stdio.h>\n"
-   "#include \"account_capacity.h\"\n"
+   "#include \"kir_abi.h\"\n"
    "#include \"kernel.c\"\n"
    "static int word(int64_t *v) {\n  long long x;\n  if (scanf(\"%lld\", &x) != 1) return 0;\n  *v = (int64_t)x;\n  return 1;\n}\n"
    "int main(void) {\n  for (;;) {\n    InputFrame i;\n    OutputFrame o;\n"

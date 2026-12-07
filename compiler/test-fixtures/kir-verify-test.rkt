@@ -1,11 +1,11 @@
 #lang rosette
 ;; TEST-ONLY (G1-07). Unit tests of compiler/kir-verify.rkt, with neutral names.
 ;; They live here rather than in a kir-verify test submodule because they need a
-;; rule set, and ledger-rules.rkt requires kir-verify.rkt (a load cycle).
+;; rule set, and kir-rules.rkt requires kir-verify.rkt (a load cycle).
 ;; Never require this module outside a `test` submodule.
 (module+ test
   (require rackunit racket/list racket/match json
-           "../kir-verify.rkt" "../ledger-rules.rkt" "../kir-sig.rkt" "../sequent.rkt"
+           "../kir-verify.rkt" "../kir-rules.rkt" "../kir-sig.rkt" "../sequent.rkt"
            "../diagnostics.rkt")
   (current-bitwidth #f)
 
@@ -54,7 +54,7 @@
     (define text (get-output-string err))
     (and (positive? (string-length text)) (string->jsexpr text)))
   (define (verify-rows rows #:contracts [contracts #f])
-    (call-with-values (lambda () (kir-verify (spec rows #:contracts contracts) ledger-rules)) list))
+    (call-with-values (lambda () (kir-verify (spec rows #:contracts contracts) kir-rules)) list))
 
   ;; Well-formed: every row verifies; the unreachable one is not live but its
   ;; clause is returned; clauses are (id guard col_xs col_ys) in row order.
@@ -108,7 +108,7 @@
   (define overwrite (list "overwrite" `("and" ,@in-range ("<=" 0 "qty") ("<=" "qty" 1000))
                           '("set" "xs" "src" "qty") "ys" "keep" fx))
   (define-values (nc-clauses nc-live nc-manifest)
-    (kir-verify (spec/no-conserved (list overwrite)) ledger-rules))
+    (kir-verify (spec/no-conserved (list overwrite)) kir-rules))
   (check-equal? nc-live '(0))
   (check-false (for/or ([m nc-manifest]) (member (second m) '("conservation" "total-supply" "inductive-supply"))))
   ;; ... while with a conserved field the same row is rejected.
@@ -134,7 +134,7 @@
                           'stage)
                 "protocol")
   ;; The signature is required.
-  (check-equal? (hash-ref (diag (lambda () (kir-verify (hash-remove (spec (list nop)) 'signature) ledger-rules)))
+  (check-equal? (hash-ref (diag (lambda () (kir-verify (hash-remove (spec (list nop)) 'signature) kir-rules)))
                           'stage)
                 "signature")
   ;; G2-07: kir-verify calls the reject-only alias check (compiler/spec-compat.rkt).
@@ -149,14 +149,14 @@
             'contracts (hasheq 'keep 0)))
   (define one-field-spec (hasheq 'transitions (list (list "nop" #t "xs" "keep" fx)) 'signature one-field))
   (check-not-exn (lambda () (parse-signature (hash-set one-field-spec 'accounts 4))))
-  (define alias-bad (diag (lambda () (kir-verify (hash-set one-field-spec 'accounts 4) ledger-rules))))
+  (define alias-bad (diag (lambda () (kir-verify (hash-set one-field-spec 'accounts 4) kir-rules))))
   (check-equal? (hash-ref alias-bad 'stage) "signature")
   (check-equal? (hash-ref alias-bad 'rule) "accounts")
   ;; The alias is optional: absent, or equal to the len, the spec verifies.
-  (check-false (diag (lambda () (kir-verify one-field-spec ledger-rules))))
-  (check-false (diag (lambda () (kir-verify (hash-set one-field-spec 'accounts 5) ledger-rules))))
-  (check-equal? (call-with-values (lambda () (kir-verify (hash-remove (spec (list grow nop)) 'accounts) ledger-rules)) list)
-                (call-with-values (lambda () (kir-verify (spec (list grow nop)) ledger-rules)) list))
+  (check-false (diag (lambda () (kir-verify one-field-spec kir-rules))))
+  (check-false (diag (lambda () (kir-verify (hash-set one-field-spec 'accounts 5) kir-rules))))
+  (check-equal? (call-with-values (lambda () (kir-verify (hash-remove (spec (list grow nop)) 'accounts) kir-rules)) list)
+                (call-with-values (lambda () (kir-verify (spec (list grow nop)) kir-rules)) list))
   ;; The rules fail closed outside kir-verify (no signature in scope).
   (check-exn #rx"no signature in scope"
-             (lambda () ((make-judgment ledger-rules) #t "xs" 8))))
+             (lambda () ((make-judgment kir-rules) #t "xs" 8))))

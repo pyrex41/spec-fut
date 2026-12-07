@@ -1,7 +1,7 @@
 # Shared setup for the native ledger and simulator qualifications.
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-racket compiler/compiler.rkt specs/ledger.json "$out" specs/ledger-policy.rkt
+racket compiler/compiler.rkt --module ledger_ref specs/ledger.json "$out" specs/ledger-policy.rkt
 racket compiler/rollout-compiler.rkt "$out"
 sanitizers=address,undefined
 case "$(uname -s):$(uname -r)" in Darwin:27.*) sanitizers=undefined;; esac

@@ -4,7 +4,7 @@
 # compiled, and the POSIX worker, the Solo5 guest against checks/solo5-mock.c and
 # the DST simulator are built from the UNEDITED worker/ and checks/ sources and
 # run. Nothing in the platforms may assume 4 cells: they see only the generated
-# account_capacity.h (compiler/abi.rkt).
+# kir_abi.h (compiler/abi.rkt).
 #
 #   sh checks/check-abi-width.sh <scratch-dir>     run from the source root
 #
@@ -44,10 +44,11 @@ done
 for v in v1 v2; do
   racket checks/mutant-build.rkt width-spec $N $v "$C/spec-$v.json" > "$C/gen-$v.log" 2>&1 || { bad "spec $v: $(head -3 "$C/gen-$v.log")"; continue; }
   mkdir -p "$C/$v"
-  out=$(racket compiler/compiler.rkt --json "$C/spec-$v.json" "$C/$v" specs/ledger-policy.rkt 2>&1)
+  mod=ledger_wide; [ $v = v2 ] && mod=ledger_wide_v2
+  out=$(racket compiler/compiler.rkt --json --module $mod "$C/spec-$v.json" "$C/$v" specs/ledger-policy.rkt 2>&1)
   if [ "$out" = '{"ok":true}' ]; then ok "compile $v ($N cells)"; else bad "compile $v: $out"; fi
 done
-h="$C/v1/account_capacity.h"
+h="$C/v1/kir_abi.h"
 if [ -f "$h" ] && grep -Fxq "#define ABI_IN_WORDS $((2*N+4))" "$h" && grep -Fxq "#define ABI_OUT_WORDS $((2*N+1))" "$h" \
    && ! grep -q NUM_ACCOUNTS "$h"; then ok "header: ABI_IN_WORDS $((2*N+4)), ABI_OUT_WORDS $((2*N+1)), no NUM_ACCOUNTS"
 else bad "header $h: $(grep -E 'ABI_(IN|OUT)_WORDS|NUM_ACCOUNTS' "$h" 2>&1 | tr '\n' ' ')"; fi
