@@ -31,22 +31,20 @@ static int read_int(FILE *in, int64_t *value) {
     *value=(int64_t)parsed;
     return 1;
 }
+/* A frame is ABI_IN_WORDS decimal words in; ABI_OUT_WORDS words out, separated
+ * by spaces and ended by a newline. EOF before the first word is a clean end
+ * (0); a short or malformed frame is an error (-1). */
 int plat_recv_frame(PlatCtx *ctx, InputFrame *frame) {
-    int n = read_int(ctx->in, &frame->b[0]);
+    int n = read_int(ctx->in, &frame->w[0]);
     if (n != 1) return n;
-    for (size_t j = 1; j < NUM_ACCOUNTS; j++)
-        if (read_int(ctx->in, &frame->b[j]) != 1) return -1;
-    for (size_t j = 0; j < NUM_ACCOUNTS; j++)
-        if (read_int(ctx->in, &frame->f[j]) != 1) return -1;
-    return read_int(ctx->in,&frame->e)==1 && read_int(ctx->in,&frame->from)==1 &&
-           read_int(ctx->in,&frame->to)==1 && read_int(ctx->in,&frame->a)==1 ? 1 : -1;
+    for (size_t j = 1; j < ABI_IN_WORDS; j++)
+        if (read_int(ctx->in, &frame->w[j]) != 1) return -1;
+    return 1;
 }
 int plat_send_frame(PlatCtx *ctx, const OutputFrame *frame) {
-    for (size_t j = 0; j < NUM_ACCOUNTS; j++)
-        if (fprintf(ctx->out, "%" PRId64 " ", frame->b[j]) < 0) return 1;
-    for (size_t j = 0; j < NUM_ACCOUNTS; j++)
-        if (fprintf(ctx->out, "%" PRId64 " ", frame->f[j]) < 0) return 1;
-    return fprintf(ctx->out, "%" PRId64 "\n", frame->tag) < 0 || fflush(ctx->out);
+    for (size_t j = 0; j + 1 < ABI_OUT_WORDS; j++)
+        if (fprintf(ctx->out, "%" PRId64 " ", frame->w[j]) < 0) return 1;
+    return fprintf(ctx->out, "%" PRId64 "\n", frame->w[ABI_OUT_WORDS - 1]) < 0 || fflush(ctx->out);
 }
 uint64_t plat_clock_monotonic_ns(PlatCtx *ctx) {
     (void)ctx;

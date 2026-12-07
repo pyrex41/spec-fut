@@ -8,7 +8,7 @@
          (only-in "residual.rkt" residual->string)
          (only-in "lower-erl.rkt" lower-erl)
          (only-in "lower-c.rkt" lower-c-function)
-         (only-in "abi.rkt" abi-adapter-c abi-capacity-h))
+         (only-in "abi.rkt" abi-adapter-c abi-header-h))
 
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 10000)))
@@ -29,9 +29,11 @@
 ;; Verify, then specialize (kir-pe) and translation-validate (kir-tv) the
 ;; residual, then lower it and write every artifact. The residual is the only
 ;; backend (G1-12): kernel.c is the C lowering of the step and valid residuals
-;; (lower-c.rkt) plus the compatible ABI adapter (abi.rkt), every symbol static;
-;; account_capacity.h is the signature's c_aliases (abi.rkt); <module>.erl is
-;; the Erlang lowering of the step residual (lower-erl.rkt); <module>.rir is the
+;; (lower-c.rkt) plus the flat-word ABI adapter (abi.rkt), every symbol static;
+;; account_capacity.h is the flat-word ABI header derived from the signature
+;; (abi.rkt, G1-14: ABI_* word macros and the InputFrame/OutputFrame word
+;; arrays); <module>.erl is the Erlang lowering of the step residual, with its
+;; abi/0 frame layout (lower-erl.rkt); <module>.rir is the
 ;; validated residuals' stable print; evidence/ holds the obligations manifest
 ;; and the timing. Every artifact goes under `out` (checks run in a read-only
 ;; store path), and nothing is printed: in --json mode stdout stays the single
@@ -56,7 +58,7 @@
   (define erl
     (with-diagnostics "lower" "erlang" 'null (lower-erl (pe-result-step pe) module-name)))
   (define kernel (lower-kernel-c s (pe-result-step pe) (pe-result-valid pe)))
-  (define capacity (abi-capacity-h s))
+  (define capacity (abi-header-h s))
   (make-directory* out)
   (define (emit filename body)
     (display-to-file body (build-path out filename) #:exists 'replace))
@@ -77,7 +79,7 @@
   (emit (string-append module-name ".erl") erl))
 
 ;; kernel.c from the validated residuals: kir_step and kir_valid (lower-c.rkt)
-;; and the ABI adapter abi_pack / abi_valid / abi_step over them (abi.rkt).
+;; and the ABI adapter abi_valid / abi_step over them (abi.rkt).
 ;; worker/worker_app.c includes it and calls abi_valid and abi_step.
 (define (lower-kernel-c s step valid)
   (string-append "#include <stdint.h>\n\n"

@@ -21,9 +21,10 @@
 ;;       determinism hook skips the per-call name-counter reset, so the second
 ;;       compile must print differently (the determinism control).
 ;;   alpha-rename <spec.json> <renamed.json> <map>
-;;       Renames every signature name (state, diag, wire, selector, input, tag
-;;       wire, contract, c_aliases macro), every row name and the module; writes
-;;       the renamed spec and the "old new" token map.
+;;       Renames every signature name (state, diag, selector, input, contract),
+;;       every row name and the module; writes the renamed spec and the "old new"
+;;       token map, which also maps the ABI header macros derived from the names
+;;       (ABI_<name>_OFF, and _LEN/_MIN/_MAX for state fields; compiler/abi.rkt).
 ;;   alpha-compare <dir-a> <dir-b> <map>
 ;;       The file sets must match (file names renamed through the map), and
 ;;       every artifact but evidence/tv-time.json must match: a .rir residual
@@ -32,9 +33,14 @@
 ;;       identifier token of dir-a's copy through the map. Exit 1 otherwise.
 ;;   shape-spec <1|3> <spec.json>
 ;;       A scratch spec with 1 or 3 state fields and its own guards.
+;;   width-spec <n> <v1|v2> <spec.json>
+;;       A scratch ledger-shaped spec with n cells (G1-14 width control): the
+;;       shipped specs' signature names and rows, with guards regenerated for n
+;;       (index bounds 0..n-1, the n-cell deposit overflow chain); v2 adds the
+;;       shipped v2's transfer limit (amount <= 100). Module ledger_wide[_v2].
 ;;   shape-driver <spec.json> <dir> <rules.rkt>
-;;       Writes <dir>/driver.c (frames from the signature's wire names, a main
-;;       that calls abi_valid/abi_step on stdin frames), <dir>/corpus-input,
+;;       Writes <dir>/driver.c (includes the generated account_capacity.h for the
+;;       flat word frames, a main that calls abi_valid/abi_step on stdin frames), <dir>/corpus-input,
 ;;       <dir>/corpus-expected (k-valid-state and k-step under D-conc over the
 ;;       verified clauses) and <dir>/corpus.terms (valid frames, Erlang step).
 (require json racket/match racket/list racket/string racket/file
@@ -48,7 +54,7 @@
          (submod "../compiler/kir-pe.rkt" test-hooks)
          (only-in "../compiler/residual.rkt" residual->string)
          (only-in "../compiler/lower-erl.rkt" lower-erl)
-         (only-in "../compiler/abi.rkt" abi-capacity-h))
+         (only-in "../compiler/abi.rkt" abi-header-h))
 
 (current-bitwidth #f)
 
@@ -98,7 +104,7 @@
   (define erl (lower-erl (pe-result-step pe) m))
   (emit out (string-append m ".rir")
         (string-append (residual->string (pe-result-step pe)) (residual->string (pe-result-valid pe))))
-  (emit out "account_capacity.h" (abi-capacity-h s))
+  (emit out "account_capacity.h" (abi-header-h s))
   (emit out "kernel.c" kernel)
   (emit out (string-append m ".erl") erl))
 
@@ -144,22 +150,28 @@
   (define sg (hash-ref spec 'signature))
   (define names '())
   (define (note! x) (unless (assoc x names) (set! names (cons (cons x #f) names))))
-  (define (port-names p) (note! (hash-ref p 'name)) (note! (hash-ref p 'wire)))
+  (define (port-names p) (note! (hash-ref p 'name)))
   (for ([f (hash-ref sg 'state)])
-    (note! (hash-ref f 'name)) (note! (hash-ref f 'diag)) (note! (hash-ref f 'wire)))
+    (note! (hash-ref f 'name)) (note! (hash-ref f 'diag)))
   (port-names (hash-ref sg 'selector))
   (for-each port-names (hash-ref sg 'input))
-  (note! (hash-ref (hash-ref (hash-ref sg 'output) 'tag) 'wire))
   (for ([k (in-list (sort (hash-keys (hash-ref sg 'contracts)) symbol<?))]) (note! (symbol->string k)))
   (for ([row (hash-ref spec 'transitions)]) (note! (first row)))
   (note! (module-of spec))
   (define lower-map
     (for/list ([pr (reverse names)] [k (in-naturals)]) (cons (car pr) (format "zq~a_~a" k (car pr)))))
-  (define macro-map
-    (for/list ([k (in-list (sort (hash-keys (hash-ref sg 'c_aliases (hasheq))) symbol<?))] [i (in-naturals)])
-      (cons (symbol->string k) (format "ZQ~a_~a" i k))))
   ;; (No cond `=>` here: in #lang rosette `=>` is logical implication.)
   (define (rn x) (let ([p (assoc x lower-map)]) (if p (cdr p) (error 'alpha "no new name for ~s" x))))
+  ;; The ABI header's per-name macros (compiler/abi.rkt) are single tokens, so
+  ;; they are mapped whole.
+  (define macro-map
+    (append
+     (for*/list ([f (hash-ref sg 'state)] [suffix '("OFF" "LEN" "MIN" "MAX")])
+       (define n (hash-ref f 'name))
+       (cons (format "ABI_~a_~a" n suffix) (format "ABI_~a_~a" (rn n) suffix)))
+     (for/list ([p (cons (hash-ref sg 'selector) (hash-ref sg 'input))])
+       (define n (hash-ref p 'name))
+       (cons (format "ABI_~a_OFF" n) (format "ABI_~a_OFF" (rn n))))))
   (define var-names
     (append (for/list ([f (hash-ref sg 'state)]) (hash-ref f 'name))
             (for/list ([p (hash-ref sg 'input)]) (hash-ref p 'name))))
@@ -168,38 +180,27 @@
     (cond [(and (string? t) (member t var-names)) (rn t)]
           [(list? t) (map rn-tree t)]
           [else t]))
-  (define (rn-port p) (hash-set* p 'name (rn (hash-ref p 'name)) 'wire (rn (hash-ref p 'wire))))
+  (define (rn-port p) (hash-set p 'name (rn (hash-ref p 'name))))
   (define nfields (length (hash-ref sg 'state)))
   (define new-sig
     (hash-set*
      sg
      'state (for/list ([f (hash-ref sg 'state)])
-              (define f1 (hash-set* f 'name (rn (hash-ref f 'name)) 'diag (rn (hash-ref f 'diag))
-                                    'wire (rn (hash-ref f 'wire))))
+              (define f1 (hash-set* f 'name (rn (hash-ref f 'name)) 'diag (rn (hash-ref f 'diag))))
               (if (hash-has-key? f 'conserved)
                   (hash-set f1 'conserved (hasheq 'delta (rn (hash-ref (hash-ref f 'conserved) 'delta))))
                   f1))
      'selector (rn-port (hash-ref sg 'selector))
      'input (map rn-port (hash-ref sg 'input))
-     'output (hasheq 'tag (hash-set (hash-ref (hash-ref sg 'output) 'tag) 'wire
-                                    (rn (hash-ref (hash-ref (hash-ref sg 'output) 'tag) 'wire))))
      'contracts (for/hasheq ([(k v) (in-hash (hash-ref sg 'contracts))])
                   (values (string->symbol (rn (symbol->string k))) v))))
-  (define new-sig*
-    (if (hash-has-key? sg 'c_aliases)
-        (hash-set new-sig 'c_aliases
-                  (for/hasheq ([(k v) (in-hash (hash-ref sg 'c_aliases))])
-                    (define m (regexp-match #px"^([a-z][a-z0-9_]*)\\.len$" v))
-                    (values (string->symbol (cdr (assoc (symbol->string k) macro-map)))
-                            (string-append (rn (cadr m)) ".len"))))
-        new-sig))
   (define new-rows
     (for/list ([row (hash-ref spec 'transitions)])
       ;; [name guard col_1 .. col_k contract effects]
       (append (list (rn (first row)) (rn-tree (second row)))
               (map rn-tree (take (drop row 2) nfields))
               (list (rn (list-ref row (+ 2 nfields))) (list-ref row (+ 3 nfields))))))
-  (values (hash-set* spec 'signature new-sig* 'transitions new-rows 'module (rn (module-of spec)))
+  (values (hash-set* spec 'signature new-sig 'transitions new-rows 'module (rn (module-of spec)))
           (append lower-map macro-map)))
 
 (define (read-map p)
@@ -248,11 +249,11 @@
      (hasheq
       'accounts 3 'module "shape_one"
       'signature
-      (hasheq 'state (list (hasheq 'name "lv" 'len 3 'min 0 'max 1000 'diag "lvd" 'wire "lw"
+      (hasheq 'state (list (hasheq 'name "lv" 'len 3 'min 0 'max 1000 'diag "lvd"
                                    'conserved (hasheq 'delta "qty")))
-              'selector (hasheq 'name "op" 'wire "opw")
-              'input (list (hasheq 'name "slot" 'wire "sw") (hasheq 'name "qty" 'wire "qw"))
-              'output (hasheq 'tag (hasheq 'wire "rw" 'reject -5))
+              'selector (hasheq 'name "op")
+              'input (list (hasheq 'name "slot") (hasheq 'name "qty"))
+              'output (hasheq 'tag (hasheq 'reject -5))
               'contracts (hasheq 'keep 0 'fill 1 'drain -1))
       'transitions
       (list (list "fill" `("and" ,@in-slot (">" "qty" 0) ("<=" "qty" ("-" 1000 ("get" "lv" "slot"))))
@@ -268,13 +269,13 @@
      (hasheq
       'accounts 2 'module "shape_three"
       'signature
-      (hasheq 'state (list (hasheq 'name "stock" 'len 2 'min 0 'max 500 'diag "st" 'wire "sk"
+      (hasheq 'state (list (hasheq 'name "stock" 'len 2 'min 0 'max 500 'diag "st"
                                    'conserved (hasheq 'delta "n"))
-                           (hasheq 'name "locked" 'len 2 'min 0 'max 1 'diag "lk" 'wire "lkw")
-                           (hasheq 'name "hits" 'len 2 'min 0 'max 100 'diag "ht" 'wire "hw"))
-              'selector (hasheq 'name "cmd" 'wire "cw")
-              'input (list (hasheq 'name "idx" 'wire "iw") (hasheq 'name "n" 'wire "nw"))
-              'output (hasheq 'tag (hasheq 'wire "res" 'reject -1))
+                           (hasheq 'name "locked" 'len 2 'min 0 'max 1 'diag "lk")
+                           (hasheq 'name "hits" 'len 2 'min 0 'max 100 'diag "ht"))
+              'selector (hasheq 'name "cmd")
+              'input (list (hasheq 'name "idx") (hasheq 'name "n"))
+              'output (hasheq 'tag (hasheq 'reject -1))
               'contracts (hasheq 'same 0 'put 1 'take -1))
       'transitions
       (list (list "put" `("and" ,@in-idx ,open (">" "n" 0) ("<=" "n" ("-" 500 ("get" "stock" "idx"))) ,room)
@@ -286,44 +287,65 @@
                   "stock" '("set" "locked" "idx" 0) '("set" "hits" "idx" 0) "same" effects)))]
     [_ (error 'mutant-build "shape-spec takes 1 or 3, got ~s" k)]))
 
-;; Struct fields in first-appearance order of the words: (wire len-or-#f).
-(define (frame-fields words)
-  (for/fold ([acc '()] #:result (reverse acc)) ([w words])
-    (match w
-      [(list wire #f) (cons (list wire #f) acc)]
-      [(list wire i)
-       (match (assoc wire acc)
-         [#f (cons (list wire (add1 i)) acc)]
-         [(list _ n) (cons (list wire (max n (add1 i))) (remove (assoc wire acc) acc))])])))
+;; ---- Width (G1-14) -------------------------------------------------------------
+;; The shipped ledger's signature and rows for n cells, guards regenerated for n.
+(define (width-spec n version)
+  (unless (and (exact-integer? n) (<= 1 n 64)) (error 'mutant-build "width-spec takes n in 1..64, got ~s" n))
+  (unless (member version '("v1" "v2")) (error 'mutant-build "width-spec takes v1 or v2, got ~s" version))
+  (define (in-range? x) `(("<=" 0 ,x) ("<=" ,x ,(- n 1))))
+  (define (b i) `("get" "balances" ,i))
+  ;; H - b0 - ... - b(k-1), left-associated (the shipped deposit chain).
+  (define (room k) (for/fold ([e hi]) ([i (in-range k)]) `("-" ,e ,(b i))))
+  (define deposit-guard
+    `("and" ,@(in-range? "to") (">" "amount" 0)
+            ,@(for/list ([i (in-range n)]) `("<=" ,(b i) ,(room i)))
+            ("<=" "amount" ,(room n))))
+  (define open-from '("=" ("get" "frozen" "from") 0))
+  (define transfer-guard
+    `("and" ,@(in-range? "from") ,@(in-range? "to") ("!=" "from" "to") ,open-from (">" "amount" 0)
+            ("<=" "amount" ("get" "balances" "from"))
+            ("<=" "amount" ("-" ,hi ("get" "balances" "to")))
+            ,@(if (equal? version "v2") '(("<=" "amount" 100)) '())))
+  (define fx '(("begin" "tx") ("journal-append" "tx") ("journal-sync" "tx") ("commit" "tx")))
+  (hasheq
+   'accounts n
+   'module (if (equal? version "v2") "ledger_wide_v2" "ledger_wide")
+   'signature
+   (hasheq 'state (list (hasheq 'name "balances" 'len n 'min 0 'max hi 'diag "balance"
+                                'conserved (hasheq 'delta "amount"))
+                        (hasheq 'name "frozen" 'len n 'min 0 'max 1 'diag "frozen"))
+           'selector (hasheq 'name "event")
+           'input (list (hasheq 'name "from") (hasheq 'name "to") (hasheq 'name "amount"))
+           'output (hasheq 'tag (hasheq 'reject -1))
+           'contracts (hasheq 'preserve 0 'credit 1 'debit -1))
+   'transitions
+   (list (list "deposit" deposit-guard '("set" "balances" "to" ("+" ("get" "balances" "to") "amount"))
+               "frozen" "credit" fx)
+         (list "withdraw" `("and" ,@(in-range? "from") ,open-from (">" "amount" 0)
+                                  ("<=" "amount" ("get" "balances" "from")))
+               '("set" "balances" "from" ("-" ("get" "balances" "from") "amount")) "frozen" "debit" fx)
+         (list "transfer" transfer-guard
+               '("set" ("set" "balances" "from" ("-" ("get" "balances" "from") "amount"))
+                       "to" ("+" ("get" "balances" "to") "amount"))
+               "frozen" "preserve" fx)
+         (list "freeze" `("and" ,@(in-range? "from")) "balances" '("set" "frozen" "from" 1) "preserve" fx))))
 
-(define (c-word w) (match w [(list wire #f) wire] [(list wire i) (format "~a[~a]" wire i)]))
-
-(define (driver-c s)
-  (define (struct-def name words)
-    (string-append
-     "typedef struct {\n"
-     (string-append*
-      (for/list ([f (frame-fields words)])
-        (match f
-          [(list wire #f) (format "  int64_t ~a;\n" wire)]
-          [(list wire n) (format "  int64_t ~a[~a];\n" wire n)])))
-     (format "} ~a;\n" name)))
-  (define in (sig-in-words s))
-  (define out (sig-out-words s))
+;; The driver is the same text for every signature (G1-14): the frames are the
+;; generated account_capacity.h word arrays (compiler/abi.rkt), next to kernel.c
+;; in the compile's out directory.
+(define (driver-c _s)
   (string-append
    "#include <stdint.h>\n#include <stdio.h>\n"
-   (struct-def "InputFrame" in)
-   (struct-def "OutputFrame" out)
+   "#include \"account_capacity.h\"\n"
    "#include \"kernel.c\"\n"
    "static int word(int64_t *v) {\n  long long x;\n  if (scanf(\"%lld\", &x) != 1) return 0;\n  *v = (int64_t)x;\n  return 1;\n}\n"
    "int main(void) {\n  for (;;) {\n    InputFrame i;\n    OutputFrame o;\n"
-   (format "    if (!word(&i.~a)) return 0;\n" (c-word (first in)))
-   (string-append* (for/list ([w (cdr in)]) (format "    if (!word(&i.~a)) return 3;\n" (c-word w))))
+   "    if (!word(&i.w[0])) return 0;\n"
+   "    for (int k = 1; k < ABI_IN_WORDS; k++)\n      if (!word(&i.w[k])) return 3;\n"
    "    if (!abi_valid(&i)) {\n      puts(\"invalid\");\n      continue;\n    }\n"
    "    abi_step(&i, &o);\n"
-   (format "    printf(\"~a\\n\", ~a);\n"
-           (string-join (for/list ([w out]) "%lld") " ")
-           (string-join (for/list ([w out]) (format "(long long)o.~a" (c-word w))) ", "))
+   "    for (int k = 0; k < ABI_OUT_WORDS; k++)\n"
+   "      printf(\"%lld%s\", (long long)o.w[k], k + 1 < ABI_OUT_WORDS ? \" \" : \"\\n\");\n"
    "  }\n}\n"))
 
 (define (shape-driver spec dir extra)
@@ -391,4 +413,7 @@
      (call-with-output-file out #:exists 'replace
        (lambda (o) (write-json (shape-spec (string->number k)) o) (newline o)))]
     [(list "shape-driver" spec dir rules) (shape-driver (load-json spec) dir (load-rules rules))]
+    [(list "width-spec" n version out)
+     (call-with-output-file out #:exists 'replace
+       (lambda (o) (write-json (width-spec (string->number n) version) o) (newline o)))]
     [args (eprintf "mutant-build: bad arguments ~s\n" args) (exit 2)]))

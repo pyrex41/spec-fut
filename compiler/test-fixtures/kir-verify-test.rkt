@@ -12,12 +12,12 @@
   (define fx '(("begin" "t") ("journal-append" "t") ("journal-sync" "t") ("commit" "t")))
   (define (signature #:conserved? [conserved? #t]
                      #:contracts [contracts (hasheq 'keep 0 'grow 1 'twice 2 'shrink -1)])
-    (hasheq 'state (list (let ([h (hasheq 'name "xs" 'len 2 'min 0 'max 1000 'diag "x" 'wire "w")])
+    (hasheq 'state (list (let ([h (hasheq 'name "xs" 'len 2 'min 0 'max 1000 'diag "x")])
                            (if conserved? (hash-set h 'conserved (hasheq 'delta "qty")) h))
-                         (hasheq 'name "ys" 'len 2 'min 0 'max 1 'diag "y" 'wire "v"))
-            'selector (hasheq 'name "op" 'wire "o")
-            'input (list (hasheq 'name "src" 'wire "s") (hasheq 'name "qty" 'wire "q"))
-            'output (hasheq 'tag (hasheq 'wire "r" 'reject -1))
+                         (hasheq 'name "ys" 'len 2 'min 0 'max 1 'diag "y"))
+            'selector (hasheq 'name "op")
+            'input (list (hasheq 'name "src") (hasheq 'name "qty"))
+            'output (hasheq 'tag (hasheq 'reject -1))
             'contracts contracts))
   (define (spec rows #:contracts [contracts #f])
     (hasheq 'accounts 2 'transitions rows

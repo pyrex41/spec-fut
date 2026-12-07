@@ -3,7 +3,9 @@
 ;;
 ;; Trusted. This module parses and validates the REQUIRED `signature` key of a
 ;; spec and exposes it as data: names and sorts, the per-cell domain, the
-;; diagnostic model keys, the word layout of the frame, the conserved field and
+;; diagnostic model keys, the flat word layout of the frame (G1-14: the worker
+;; ABI is derived from these names and lengths; the `wire` and `c_aliases`
+;; compatibility shims are gone and are rejected as unknown keys), the conserved field and
 ;; the contract table (contract name -> integer coefficient k, meaning
 ;; "sum(field') = sum(field) + k * delta"), and named access to the positional
 ;; state columns of each transition row.
@@ -30,12 +32,12 @@
 (define int64-min (- (expt 2 63)))
 
 ;; accounts: the spec's cell count. fields: list of sig-field in state order.
-;; selector: sig-port. inputs: list of sig-port. tag-wire/reject: output tag.
-;; contracts: alist (name . k) sorted by name. aliases: alist (macro . field) sorted.
-(struct sig (accounts fields selector inputs tag-wire reject contracts aliases) #:transparent)
+;; selector: sig-port. inputs: list of sig-port. reject: the output tag's reject value.
+;; contracts: alist (name . k) sorted by name.
+(struct sig (accounts fields selector inputs reject contracts) #:transparent)
 ;; delta: #f, or the name of the input that moves the field's sum.
-(struct sig-field (name len min max diag wire delta) #:transparent)
-(struct sig-port (name wire min max) #:transparent)
+(struct sig-field (name len min max diag delta) #:transparent)
+(struct sig-port (name min max) #:transparent)
 
 ;; Names become K-IR variables, C identifiers and (CamelCased) Erlang variables.
 ;; They may not be K-IR operators, C99 keywords or Erlang reserved words.
@@ -50,7 +52,6 @@
     "rem" "try" "when" "xor"))
 
 (define ident-rx #px"^[a-z][a-z0-9_]*$")
-(define macro-rx #px"^[A-Z][A-Z0-9_]*$")
 
 (define (fail rule fmt . args)
   (parameterize ([current-stage "signature"] [current-rule rule])
@@ -88,10 +89,9 @@
 
 (define (port where h)
   (need-obj where h)
-  (only-keys where h '(name wire) '(min max))
+  (only-keys where h '(name) '(min max))
   (define-values (lo hi) (bounds where h))
-  (sig-port (ident (format "~a.name" where) (hash-ref h 'name))
-            (ident (format "~a.wire" where) (hash-ref h 'wire)) lo hi))
+  (sig-port (ident (format "~a.name" where) (hash-ref h 'name)) lo hi))
 
 (define (unique! rule what xs)
   (let loop ([xs xs] [seen '()])
@@ -102,7 +102,7 @@
 (define (parse-field n i h)
   (define where (format "signature.state[~a]" i))
   (need-obj where h)
-  (only-keys where h '(name len diag wire min max) '(conserved))
+  (only-keys where h '(name len diag min max) '(conserved))
   (define len (hash-ref h 'len))
   (unless (equal? len n)
     (fail "len" "~a.len is ~s but accounts is ~a" where len n))
@@ -113,8 +113,7 @@
            (only-keys (format "~a.conserved" where) c '(delta) '())
            (ident (format "~a.conserved.delta" where) (hash-ref c 'delta)))))
   (sig-field (ident (format "~a.name" where) (hash-ref h 'name)) len lo hi
-             (ident (format "~a.diag" where) (hash-ref h 'diag))
-             (ident (format "~a.wire" where) (hash-ref h 'wire)) delta))
+             (ident (format "~a.diag" where) (hash-ref h 'diag)) delta))
 
 ;; spec: a jsexpr object (symbol keys) with `accounts`, `transitions`, `signature`.
 (define (parse-signature spec)
@@ -125,7 +124,7 @@
   (unless (and (exact-integer? n) (<= 1 n 64))
     (fail "accounts" "accounts must be an integer in 1..64, got ~s" n))
   (define s (need-obj "signature" (hash-ref spec 'signature)))
-  (only-keys "signature" s '(state selector input output contracts) '(c_aliases))
+  (only-keys "signature" s '(state selector input output contracts) '())
   (define state (hash-ref s 'state))
   (unless (and (list? state) (pair? state))
     (fail "shape" "signature.state must be a non-empty array"))
@@ -140,17 +139,14 @@
   (define out (need-obj "signature.output" (hash-ref s 'output)))
   (only-keys "signature.output" out '(tag) '())
   (define tag (need-obj "signature.output.tag" (hash-ref out 'tag)))
-  (only-keys "signature.output.tag" tag '(wire reject) '())
-  (define tag-wire (ident "signature.output.tag.wire" (hash-ref tag 'wire)))
+  (only-keys "signature.output.tag" tag '(reject) '())
   (define reject (int64 "signature.output.tag.reject" (hash-ref tag 'reject)))
   (unless (< reject 0)
     (fail "range" "signature.output.tag.reject must be negative (tags are row indices), got ~a" reject))
-  ;; Names and wires are unique across the whole frame.
+  ;; Names are unique across the whole frame.
   (define names (append (map sig-field-name fields) (list (sig-port-name selector))
                         (map sig-port-name inputs)))
   (unique! "name" "name" names)
-  (unique! "name" "wire" (append (map sig-field-wire fields) (list (sig-port-wire selector))
-                                 (map sig-port-wire inputs) (list tag-wire)))
   ;; Conserved field: at most one (a row has a single contract column); its
   ;; delta is a declared input.
   (define conserved (filter sig-field-delta fields))
@@ -172,19 +168,7 @@
       (when (and (null? conserved) (not (zero? coef)))
         (fail "contract" "contract ~s has coefficient ~a but no state field is conserved" name coef))
       (cons name coef)))
-  ;; C macro aliases (compatibility shim for abi.rkt; G1-14 removes it).
-  (define al (need-obj "signature.c_aliases" (hash-ref s 'c_aliases (hasheq))))
-  (define aliases
-    (for/list ([k (in-list (sort (hash-keys al) symbol<?))])
-      (define macro (symbol->string k))
-      (unless (regexp-match? macro-rx macro)
-        (fail "alias" "c_aliases key must match [A-Z][A-Z0-9_]*, got ~s" macro))
-      (define v (hash-ref al k))
-      (define m (and (string? v) (regexp-match #px"^([a-z][a-z0-9_]*)\\.len$" v)))
-      (unless (and m (member (cadr m) (map sig-field-name fields)))
-        (fail "alias" "c_aliases ~a must be \"<state field>.len\", got ~s" macro v))
-      (cons macro (cadr m))))
-  (define result (sig n fields selector inputs tag-wire reject contracts aliases))
+  (define result (sig n fields selector inputs reject contracts))
   ;; Diagnostic model keys must be unique (diag stems + index, and input names).
   (unique! "diag" "diagnostic key" (sig-model-keys result))
   (check-rows! result (hash-ref spec 'transitions #f))
@@ -233,14 +217,16 @@
   (for/list ([p (sig-inputs s)]) (list (sig-port-name p) (sig-port-min p) (sig-port-max p))))
 
 ;; ---- Word layout -----------------------------------------------------------
-;; A word is (list wire index), index #f for scalars. In: state fields flattened
-;; in signature order, then the selector, then the inputs. Out: state, then tag.
+;; A word is (list name index): a state field's name and cell index, or a
+;; scalar's name and #f; the output tag, which has no name, is (list #f #f).
+;; In: state fields flattened in signature order, then the selector, then the
+;; inputs. Out: state (the same words at the same offsets), then the tag.
 (define (state-words s)
-  (for*/list ([f (sig-fields s)] [i (in-range (sig-field-len f))]) (list (sig-field-wire f) i)))
+  (for*/list ([f (sig-fields s)] [i (in-range (sig-field-len f))]) (list (sig-field-name f) i)))
 (define (sig-in-words s)
-  (append (state-words s) (list (list (sig-port-wire (sig-selector s)) #f))
-          (for/list ([p (sig-inputs s)]) (list (sig-port-wire p) #f))))
-(define (sig-out-words s) (append (state-words s) (list (list (sig-tag-wire s) #f))))
+  (append (state-words s) (list (list (sig-port-name (sig-selector s)) #f))
+          (for/list ([p (sig-inputs s)]) (list (sig-port-name p) #f))))
+(define (sig-out-words s) (append (state-words s) (list (list #f #f))))
 
 ;; ---- Contracts -------------------------------------------------------------
 (define (sig-conserved s) (findf sig-field-delta (sig-fields s)))
@@ -264,18 +250,17 @@
 ;; ---- Tests (neutral names only; spec-specific tests live with the fixture) ----
 (module+ test
   (require rackunit)
-  (define (field name diag wire [extra (hasheq)])
-    (for/fold ([h (hasheq 'name name 'len 2 'min 0 'max 7 'diag diag 'wire wire)])
+  (define (field name diag [extra (hasheq)])
+    (for/fold ([h (hasheq 'name name 'len 2 'min 0 'max 7 'diag diag)])
               ([(k v) (in-hash extra)])
       (hash-set h k v)))
   (define base-sig
-    (hasheq 'state (list (field "xs" "x" "w" (hasheq 'conserved (hasheq 'delta "qty")))
-                         (field "ys" "y" "v" (hasheq 'max 1)))
-            'selector (hasheq 'name "op" 'wire "o")
-            'input (list (hasheq 'name "src" 'wire "s") (hasheq 'name "qty" 'wire "q"))
-            'output (hasheq 'tag (hasheq 'wire "r" 'reject -1))
-            'contracts (hasheq 'keep 0 'grow 1 'shrink -1)
-            'c_aliases (hasheq 'NUM_CELLS "xs.len")))
+    (hasheq 'state (list (field "xs" "x" (hasheq 'conserved (hasheq 'delta "qty")))
+                         (field "ys" "y" (hasheq 'max 1)))
+            'selector (hasheq 'name "op")
+            'input (list (hasheq 'name "src") (hasheq 'name "qty"))
+            'output (hasheq 'tag (hasheq 'reject -1))
+            'contracts (hasheq 'keep 0 'grow 1 'shrink -1)))
   (define base-rows
     (list (list "inc" #t '("set" "xs" "src" 1) "ys" "grow" '())
           (list "nop" #t "xs" "ys" "keep" '())))
@@ -300,13 +285,12 @@
   (check-equal? (sig-model-keys s) '("src" "qty" "x0" "x1" "y0" "y1"))
   (check-equal? (sig-cell-bounds s) '(("x0" 0 7) ("x1" 0 7) ("y0" 0 1) ("y1" 0 1)))
   (check-equal? (sig-input-bounds s) `(("src" ,int64-min ,int64-max) ("qty" ,int64-min ,int64-max)))
-  (check-equal? (sig-in-words s) '(("w" 0) ("w" 1) ("v" 0) ("v" 1) ("o" #f) ("s" #f) ("q" #f)))
-  (check-equal? (sig-out-words s) '(("w" 0) ("w" 1) ("v" 0) ("v" 1) ("r" #f)))
+  (check-equal? (sig-in-words s) '(("xs" 0) ("xs" 1) ("ys" 0) ("ys" 1) ("op" #f) ("src" #f) ("qty" #f)))
+  (check-equal? (sig-out-words s) '(("xs" 0) ("xs" 1) ("ys" 0) ("ys" 1) (#f #f)))
   (check-equal? (sig-field-name (sig-conserved s)) "xs")
   (check-equal? (sig-field-delta (sig-conserved s)) "qty")
   (check-equal? (sig-contracts s) '(("grow" . 1) ("keep" . 0) ("shrink" . -1)))
   (check-equal? (sig-contract-coefficient s "shrink") -1)
-  (check-equal? (sig-aliases s) '(("NUM_CELLS" . "xs")))
   (check-equal? (sig-reject s) -1)
   (define r (first base-rows))
   (check-equal? (sig-row-columns s r) '(("xs" . ("set" "xs" "src" 1)) ("ys" . "ys")))
@@ -317,14 +301,14 @@
   (check-equal? (parse-signature (spec)) s)
 
   ;; Shape variants: one and three state fields, rows sized by the signature.
-  (define cxs (field "xs" "x" "w" (hasheq 'conserved (hasheq 'delta "qty"))))
+  (define cxs (field "xs" "x" (hasheq 'conserved (hasheq 'delta "qty"))))
   (define s1 (parse-signature
               (spec (sig-set '(state) (list cxs))
                     #:rows (list (list "nop" #t "xs" "keep" '())))))
   (check-equal? (sig-row-arity s1) 5)
-  (check-equal? (sig-in-words s1) '(("w" 0) ("w" 1) ("o" #f) ("s" #f) ("q" #f)))
+  (check-equal? (sig-in-words s1) '(("xs" 0) ("xs" 1) ("op" #f) ("src" #f) ("qty" #f)))
   (define s3 (parse-signature
-              (spec (sig-set '(state) (list cxs (field "ys" "y" "v") (field "zs" "z" "u")))
+              (spec (sig-set '(state) (list cxs (field "ys" "y") (field "zs" "z")))
                     #:rows (list (list "nop" #t "xs" "ys" '("set" "zs" 0 1) "keep" '())))))
   (check-equal? (sig-row-column s3 (list "nop" #t "xs" "ys" '("set" "zs" 0 1) "keep" '()) "zs")
                 '("set" "zs" 0 1))
@@ -335,7 +319,7 @@
   (rejects "missing" (parse-signature (hasheq 'accounts 2 'transitions base-rows)))
   ;; len must equal accounts (the G1-04 control: len 5, accounts 4).
   (rejects "len" (parse-signature (spec (sig-set '(state)
-                                                 (list (field "xs" "x" "w" (hasheq 'len 5 'conserved (hasheq 'delta "qty")))))
+                                                 (list (field "xs" "x" (hasheq 'len 5 'conserved (hasheq 'delta "qty")))))
                                         #:n 4 #:rows (list (list "nop" #t "xs" "keep" '())))))
   (rejects "len" (parse-signature (spec (state-set 1 'len 3))))
   (rejects "len" (parse-signature (spec #:n 3)))
@@ -350,23 +334,29 @@
   (rejects "range" (parse-signature (spec (state-set 0 'max "7"))))
   (rejects "range" (parse-signature (spec (sig-set '(output tag reject) 0))))
   (rejects "range" (parse-signature (spec (sig-set '(selector min) 0))))
-  ;; Names: identifiers, unique, not keywords; wires unique.
+  ;; Names: identifiers, unique, not keywords.
   (rejects "name" (parse-signature (spec (state-set 1 'name "xs"))))
   (rejects "name" (parse-signature (spec (sig-set '(selector name) "src"))))
   (rejects "name" (parse-signature (spec (state-set 1 'name "get"))))
   (rejects "name" (parse-signature (spec (sig-set '(selector name) "case"))))
   (rejects "name" (parse-signature (spec (sig-set '(selector name) "Op"))))
-  (rejects "name" (parse-signature (spec (sig-set '(selector wire) "w"))))
-  (rejects "name" (parse-signature (spec (sig-set '(output tag wire) "q"))))
   ;; Diagnostic keys must be unique.
   (rejects "diag" (parse-signature (spec (state-set 1 'diag "x"))))
-  (rejects "diag" (parse-signature (spec (sig-set '(input) (list (hasheq 'name "x1" 'wire "s")
-                                                                 (hasheq 'name "qty" 'wire "q"))))))
+  (rejects "diag" (parse-signature (spec (sig-set '(input) (list (hasheq 'name "x1")
+                                                                 (hasheq 'name "qty"))))))
   ;; Strict shape: required and unknown keys.
   (rejects "shape" (parse-signature (spec (hash-remove base-sig 'contracts))))
   (rejects "shape" (parse-signature (spec (hash-set base-sig 'extra 1))))
   (rejects "shape" (parse-signature (spec (state-set 0 'limit 1))))
   (rejects "shape" (parse-signature (spec (hash-remove base-sig 'output))))
+  ;; G1-14: the compatibility shims are gone; a leftover `wire` or `c_aliases`
+  ;; is an unknown key, not silently ignored.
+  (rejects "shape" (parse-signature (spec (state-set 0 'wire "w"))))
+  (rejects "shape" (parse-signature (spec (sig-set '(selector wire) "o"))))
+  (rejects "shape" (parse-signature (spec (sig-set '(input) (list (hasheq 'name "src" 'wire "s")
+                                                                  (hasheq 'name "qty"))))))
+  (rejects "shape" (parse-signature (spec (sig-set '(output tag wire) "r"))))
+  (rejects "shape" (parse-signature (spec (hash-set base-sig 'c_aliases (hasheq 'NUM_CELLS "xs.len")))))
   (rejects "shape" (parse-signature (spec (sig-set '(state) '()))))
   ;; Contracts: rows use declared names; coefficients are small integers;
   ;; the conserved delta is an input; nonzero coefficients need a conserved field.
@@ -379,16 +369,11 @@
   (check-not-exn (lambda () (parse-signature
                              (spec (sig-set '(contracts) (hasheq 'keep 0)
                                             (hash-set base-sig 'state
-                                                      (list (field "xs" "x" "w") (field "ys" "y" "v"))))
+                                                      (list (field "xs" "x") (field "ys" "y"))))
                                    #:rows (list (list "nop" #t "xs" "ys" "keep" '()))))))
   (rejects "contract" (parse-signature
-                       (spec (hash-set base-sig 'state (list (field "xs" "x" "w") (field "ys" "y" "v")))
+                       (spec (hash-set base-sig 'state (list (field "xs" "x") (field "ys" "y")))
                              #:rows (list (list "nop" #t "xs" "ys" "keep" '())))))
-  ;; Aliases name a state field's len.
-  (rejects "alias" (parse-signature (spec (sig-set '(c_aliases NUM_CELLS) "zs.len"))))
-  (rejects "alias" (parse-signature (spec (sig-set '(c_aliases) (hasheq 'cells "xs.len")))))
-  (rejects "alias" (parse-signature (spec (sig-set '(c_aliases NUM_CELLS) "xs.max"))))
-  (check-equal? (sig-aliases (parse-signature (spec (hash-remove base-sig 'c_aliases)))) '())
   ;; Rows must be an array of signature-sized rows with string names.
   (rejects "row" (parse-signature (hash-remove (spec) 'transitions)))
   (rejects "row" (parse-signature (spec #:rows (list (list 7 #t "xs" "ys" "keep" '()))))))

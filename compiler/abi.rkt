@@ -1,44 +1,46 @@
 #lang racket/base
-;; Compatible worker ABI (G1-DESIGN §8.2, §9.1). Trusted, app-neutral: every
-;; name it prints comes from the signature (kir-sig.rkt).
+;; Flat-word worker ABI (G1-DESIGN §9.2, G1-14). Trusted, app-neutral: every
+;; name it prints comes from the signature (kir-sig.rkt), and every number from
+;; the signature's word layout (kir-sig sig-in-words / sig-out-words): state
+;; fields flattened in signature order, then the selector and the inputs; out:
+;; the state words at the same offsets, then the tag.
 ;;
-;; The hand-written frames in worker/platform.h keep their field names and word
-;; order, and the signature's `wire` names are those field names (a compatibility
-;; shim that G1-14 removes):
-;;   state word (wire, i)  <->  frame->wire[i]
-;;   scalar word (wire)    <->  frame->wire
-;; The word order is the signature's (kir-sig sig-in-words / sig-out-words):
-;; state fields flattened in signature order, then the selector and the inputs;
-;; out: state, then the tag. abi-adapter-c emits three static functions that pack
-;; an InputFrame into input words and call the lowered residuals:
-;;   static void abi_pack(const InputFrame *i, int64_t *w);
-;;   static int abi_valid(const InputFrame *i);                 calls <valid>(w)
-;;   static void abi_step(const InputFrame *i, OutputFrame *o); calls <step>(w, r), unpacks r
-;; abi-capacity-h emits one `#define <MACRO> <len>` per signature c_aliases entry
-;; (the header worker/platform.h includes), so the frame capacity is spec data.
-(require racket/list racket/match racket/string "kir-sig.rkt" "residual.rkt")
-(provide abi-adapter-c abi-capacity-h)
+;; abi-header-h emits the generated header (written as account_capacity.h,
+;; which worker/platform.h includes):
+;;   ABI_IN_WORDS, ABI_OUT_WORDS, ABI_STATE_WORDS
+;;   ABI_<field>_OFF / _LEN / _MIN / _MAX   per state field
+;;   ABI_<name>_OFF                         for the selector and every input
+;;   ABI_TAG_OFF, ABI_TAG_REJECT            the output tag's word and reject value
+;;   ABI_STATE(X)                           X(<field>) per state field, in order
+;;   typedef struct { int64_t w[ABI_IN_WORDS]; } InputFrame;
+;;   typedef struct { int64_t w[ABI_OUT_WORDS]; } OutputFrame;
+;; <field> and <name> are the signature names verbatim ([a-z][a-z0-9_]*), so a
+;; generated name can never equal one of the fixed upper-case names; a duplicate
+;; macro name fails closed anyway. The platforms move frames as ABI_IN_WORDS /
+;; ABI_OUT_WORDS words and know nothing else of the spec. The header's only
+;; comment has no lower-case word, so no signature name ([a-z]...) can occur in
+;; it (the g1-mutants alpha-rename control renames every such token).
+;;
+;; abi-adapter-c emits the two static functions worker_app.c calls, over the
+;; lowered residuals (no packing: a frame is its word array):
+;;   static int abi_valid(const InputFrame *i);                 <valid>(i->w)
+;;   static void abi_step(const InputFrame *i, OutputFrame *o); <step>(i->w, o->w)
+(require racket/list racket/string "kir-sig.rkt" "residual.rkt")
+(provide abi-adapter-c abi-header-h)
 
 (define (c-ident who x)
   (unless (and (string? x) (regexp-match? #px"^[a-z][a-z0-9_]*$" x))
     (error 'abi "bad C name for ~a: ~s" who x))
   x)
 
-;; A word (list wire index) as an lvalue/rvalue on the frame pointer f.
-(define (frame-word f w)
-  (match w
-    [(list wire #f) (format "~a->~a" f wire)]
-    [(list wire (? exact-nonnegative-integer? i)) (format "~a->~a[~a]" f wire i)]
-    [_ (error 'abi "bad word ~s" w)]))
+(define (lines . ls) (string-append (string-join (flatten ls) "\n") "\n"))
 
 ;; s: parsed signature. step, valid: the residual progs. step-name, valid-name:
 ;; the C names lower-c gave them. Fails closed if the residuals do not have the
 ;; signature's word counts.
 (define (abi-adapter-c s step valid step-name valid-name)
-  (define in-words (sig-in-words s))
-  (define out-words (sig-out-words s))
-  (define n-in (length in-words))
-  (define n-out (length out-words))
+  (define n-in (length (sig-in-words s)))
+  (define n-out (length (sig-out-words s)))
   (for ([p (list step valid)])
     (residual-wf p)
     (unless (= (length (prog-params p)) n-in)
@@ -51,29 +53,65 @@
     (error 'abi "~a must return one result" (prog-name valid)))
   (c-ident "step" step-name)
   (c-ident "valid" valid-name)
-  (for ([w (append in-words out-words)]) (c-ident "wire" (first w)))
-  (define (lines . ls) (string-append (string-join (flatten ls) "\n") "\n"))
   (lines
-   "static void abi_pack(const InputFrame *i, int64_t *w) {"
-   (for/list ([w in-words] [k (in-naturals)]) (format "  w[~a] = ~a;" k (frame-word "i" w)))
-   "}"
    "static int abi_valid(const InputFrame *i) {"
-   (format "  int64_t w[~a];" n-in)
-   "  abi_pack(i, w);"
-   (format "  return ~a(w);" valid-name)
+   (format "  return ~a(i->w);" valid-name)
    "}"
    "static void abi_step(const InputFrame *i, OutputFrame *o) {"
-   (format "  int64_t w[~a];" n-in)
-   (format "  int64_t r[~a];" n-out)
-   "  abi_pack(i, w);"
-   (format "  ~a(w, r);" step-name)
-   (for/list ([w out-words] [k (in-naturals)]) (format "  ~a = r[~a];" (frame-word "o" w) k))
+   (format "  ~a(i->w, o->w);" step-name)
    "}"))
 
-(define (abi-capacity-h s)
-  (apply string-append
-         (for/list ([a (sig-aliases s)])
-           (format "#define ~a ~a\n" (car a) (sig-field-len (sig-field-ref s (cdr a)))))))
+;; An int64 as a C constant expression of type int64_t (INT64_MIN has no literal).
+(define (c-int64 v)
+  (if (= v int64-min)
+      (format "(-INT64_C(~a) - 1)" int64-max)
+      (format "INT64_C(~a)" v)))
+
+;; Offset of the first word named `name` in `words`.
+(define (offset-of words name)
+  (or (for/first ([w words] [k (in-naturals)] #:when (equal? (first w) name)) k)
+      (error 'abi "no word named ~s" name)))
+
+(define (abi-header-h s)
+  (define in-words (sig-in-words s))
+  (define out-words (sig-out-words s))
+  (define n-state (for/sum ([f (sig-fields s)]) (sig-field-len f)))
+  (define tag-off (offset-of out-words #f))
+  ;; The state words are the first n-state words of both frames, in the same order.
+  (unless (and (equal? (take in-words n-state) (take out-words n-state)) (= tag-off n-state))
+    (error 'abi "state words are not a common prefix of the input and output frames"))
+  (for ([f (sig-fields s)]) (c-ident "state field" (sig-field-name f)))
+  (for ([p (cons (sig-selector s) (sig-inputs s))]) (c-ident "scalar" (sig-port-name p)))
+  (define defs
+    (append
+     (list (cons "ABI_IN_WORDS" (number->string (length in-words)))
+           (cons "ABI_OUT_WORDS" (number->string (length out-words)))
+           (cons "ABI_STATE_WORDS" (number->string n-state))
+           (cons "ABI_TAG_OFF" (number->string tag-off))
+           (cons "ABI_TAG_REJECT" (c-int64 (sig-reject s))))
+     (append*
+      (for/list ([f (sig-fields s)])
+        (define n (sig-field-name f))
+        (list (cons (format "ABI_~a_OFF" n) (number->string (offset-of in-words n)))
+              (cons (format "ABI_~a_LEN" n) (number->string (sig-field-len f)))
+              (cons (format "ABI_~a_MIN" n) (c-int64 (sig-field-min f)))
+              (cons (format "ABI_~a_MAX" n) (c-int64 (sig-field-max f))))))
+     (for/list ([p (cons (sig-selector s) (sig-inputs s))])
+       (cons (format "ABI_~a_OFF" (sig-port-name p)) (number->string (offset-of in-words (sig-port-name p)))))
+     (list (cons "ABI_STATE(X)"
+                 (string-join (for/list ([f (sig-fields s)]) (format "X(~a)" (sig-field-name f))) " ")))))
+  (define macro-names (for/list ([d defs]) (car (regexp-match #px"^[A-Za-z0-9_]+" (car d)))))
+  (unless (= (length macro-names) (length (remove-duplicates macro-names)))
+    (error 'abi "duplicate generated macro name in ~s" macro-names))
+  (lines
+   "/* Generated K-IR ABI. DO NOT EDIT. */"
+   "#ifndef KIR_ABI_H"
+   "#define KIR_ABI_H"
+   "#include <stdint.h>"
+   (for/list ([d defs]) (format "#define ~a ~a" (car d) (cdr d)))
+   "typedef struct { int64_t w[ABI_IN_WORDS]; } InputFrame;"
+   "typedef struct { int64_t w[ABI_OUT_WORDS]; } OutputFrame;"
+   "#endif"))
 
 (module+ test
   (require rackunit)
@@ -81,13 +119,12 @@
     (parse-signature
      (hasheq 'accounts 2
              'signature
-             (hasheq 'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 9 'diag "x" 'wire "p")
-                                  (hasheq 'name "ys" 'len 2 'min 0 'max 1 'diag "y" 'wire "q"))
-                     'selector (hasheq 'name "op" 'wire "k")
-                     'input (list (hasheq 'name "src" 'wire "s"))
-                     'output (hasheq 'tag (hasheq 'wire "t" 'reject -1))
-                     'contracts (hasheq 'keep 0)
-                     'c_aliases (hasheq 'CELLS "ys.len" 'MORE_CELLS "xs.len"))
+             (hasheq 'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 9 'diag "x")
+                                  (hasheq 'name "ys" 'len 2 'min -3 'max 1 'diag "y"))
+                     'selector (hasheq 'name "op")
+                     'input (list (hasheq 'name "src"))
+                     'output (hasheq 'tag (hasheq 'reject -1))
+                     'contracts (hasheq 'keep 0))
              'transitions '())))
   (define (ty x) (param x 'i64))
   (define ws '(w0 w1 w2 w3 w4 w5))
@@ -97,15 +134,42 @@
   (check-equal?
    (abi-adapter-c s step valid "kir_step" "kir_valid")
    (string-append
-    "static void abi_pack(const InputFrame *i, int64_t *w) {\n"
-    "  w[0] = i->p[0];\n  w[1] = i->p[1];\n  w[2] = i->q[0];\n  w[3] = i->q[1];\n"
-    "  w[4] = i->k;\n  w[5] = i->s;\n}\n"
-    "static int abi_valid(const InputFrame *i) {\n  int64_t w[6];\n  abi_pack(i, w);\n  return kir_valid(w);\n}\n"
-    "static void abi_step(const InputFrame *i, OutputFrame *o) {\n  int64_t w[6];\n  int64_t r[5];\n"
-    "  abi_pack(i, w);\n  kir_step(w, r);\n"
-    "  o->p[0] = r[0];\n  o->p[1] = r[1];\n  o->q[0] = r[2];\n  o->q[1] = r[3];\n  o->t = r[4];\n}\n"))
-  ;; Aliases in sorted macro order, each the length of its field.
-  (check-equal? (abi-capacity-h s) "#define CELLS 2\n#define MORE_CELLS 2\n")
+    "static int abi_valid(const InputFrame *i) {\n  return kir_valid(i->w);\n}\n"
+    "static void abi_step(const InputFrame *i, OutputFrame *o) {\n  kir_step(i->w, o->w);\n}\n"))
+  ;; The header: counts, per-name offsets in signature word order, bounds, the
+  ;; tag, the state X-macro and the flat frames.
+  (check-equal?
+   (abi-header-h s)
+   (string-append
+    "/* Generated K-IR ABI. DO NOT EDIT. */\n"
+    "#ifndef KIR_ABI_H\n#define KIR_ABI_H\n#include <stdint.h>\n"
+    "#define ABI_IN_WORDS 6\n#define ABI_OUT_WORDS 5\n#define ABI_STATE_WORDS 4\n"
+    "#define ABI_TAG_OFF 4\n#define ABI_TAG_REJECT INT64_C(-1)\n"
+    "#define ABI_xs_OFF 0\n#define ABI_xs_LEN 2\n#define ABI_xs_MIN INT64_C(0)\n#define ABI_xs_MAX INT64_C(9)\n"
+    "#define ABI_ys_OFF 2\n#define ABI_ys_LEN 2\n#define ABI_ys_MIN INT64_C(-3)\n#define ABI_ys_MAX INT64_C(1)\n"
+    "#define ABI_op_OFF 4\n#define ABI_src_OFF 5\n"
+    "#define ABI_STATE(X) X(xs) X(ys)\n"
+    "typedef struct { int64_t w[ABI_IN_WORDS]; } InputFrame;\n"
+    "typedef struct { int64_t w[ABI_OUT_WORDS]; } OutputFrame;\n"
+    "#endif\n"))
+  ;; Default int64 bounds print as constant expressions (INT64_MIN has no literal).
+  (define s-wide
+    (parse-signature
+     (hasheq 'accounts 1
+             'signature
+             (hasheq 'state (list (hasheq 'name "v" 'len 1 'min int64-min 'max int64-max 'diag "v"))
+                     'selector (hasheq 'name "k")
+                     'input '()
+                     'output (hasheq 'tag (hasheq 'reject -9))
+                     'contracts (hasheq 'keep 0))
+             'transitions '())))
+  (define wide (abi-header-h s-wide))
+  (check-not-false (regexp-match? #rx"#define ABI_v_MIN \\(-INT64_C\\(9223372036854775807\\) - 1\\)\n" wide))
+  (check-not-false (regexp-match? #rx"#define ABI_v_MAX INT64_C\\(9223372036854775807\\)\n" wide))
+  (check-not-false (regexp-match? #rx"#define ABI_IN_WORDS 2\n#define ABI_OUT_WORDS 2\n" wide))
+  (check-not-false (regexp-match? #rx"#define ABI_TAG_REJECT INT64_C\\(-9\\)\n" wide))
+  ;; The header is a function of the signature only (deterministic).
+  (check-equal? (abi-header-h s) (abi-header-h s))
   ;; Fail closed on word-count mismatches and bad C names.
   (define short (prog 'step (map ty (cdr ws)) (tuple (cdr ws)) (tuple '(o0)) (block '() '(w1))))
   (check-exn #rx"takes 5 words; the signature has 6"

@@ -26,7 +26,8 @@
 #   noop      a comment-only patch run with M1's catchers must be NOT KILLED with
 #             no catcher fired (control of the controls);
 #   controls  alpha-rename, shape variants (1 and 3 state fields), determinism
-#             (+ its hook control), purity (+ P1), lint (+ L1) must pass.
+#             (+ its hook control), purity (+ P1), lint (+ L1), width (G1-14:
+#             a 5-cell spec through the unedited platforms, + W1) must pass.
 #
 # The catchers reproduce the production checks' steps (no nested nix): the same
 # checks/check-golden.sh and goldens, the same cc flags as check-ledger.sh and
@@ -378,14 +379,16 @@ one() {
   determinism) control_determinism;;
   purity) control_static P1 check-emitter-purity.rkt "compiler" 'denied token "AccountArray"';;
   lint) control_static L1 check-kir-lint.rkt "compiler/kir-interp.rkt" 'kir-lint: compiler/kir-interp.rkt:';;
+  width) control_width;;
   *) echo "harness: unknown id $id"; exit 2;;
   esac
 }
 
 # ---- controls --------------------------------------------------------------------
-# Alpha-rename (Critic S1): every signature, wire, row and module name renamed;
-# all artifacts equal modulo the renaming, the renaming reaches kernel.c, and the
-# compare is not vacuous (v2's output does not pass as v1's).
+# Alpha-rename (Critic S1): every signature, row and module name renamed; all
+# artifacts equal modulo the renaming, kernel.c is name-free and the renaming
+# reaches the ABI header (G1-14), and the compare is not vacuous (v2's output
+# does not pass as v1's).
 control_alpha() {
   C="$W/c-alpha"; rm -rf "$C"; mkdir -p "$C/out" "$C/v1" "$C/v2"
   cd "$W/base" || exit 2
@@ -400,8 +403,13 @@ control_alpha() {
   fail=0
   racket checks/mutant-build.rkt alpha-compare "$C/v1" "$C/out" "$C/map" || fail=1
   ren=$(awk '$1=="ledger_ref"{print $2}' "$C/map")
-  if cmp -s "$C/v1/kernel.c" "$C/out/kernel.c"; then echo "FAIL alpha: kernel.c did not change under renaming"; fail=1
-  else echo "  kernel.c differs from the original only by renamed tokens ($(grep -c . "$C/map") names renamed)"; fi
+  # Since G1-14 kernel.c is name-free (flat word arrays: w<k>/v<n> and the ABI
+  # functions), so it must be byte-identical; the signature names reach the C
+  # side only through account_capacity.h, which must change.
+  if cmp -s "$C/v1/kernel.c" "$C/out/kernel.c"; then echo "  kernel.c byte-identical under renaming (name-free)"
+  else echo "FAIL alpha: kernel.c changed under renaming (it must carry no signature name)"; fail=1; fi
+  if cmp -s "$C/v1/account_capacity.h" "$C/out/account_capacity.h"; then echo "FAIL alpha: account_capacity.h did not change under renaming"; fail=1
+  else echo "  account_capacity.h differs from the original only by renamed tokens ($(grep -c . "$C/map") names renamed)"; fi
   [ -f "$C/out/$ren.erl" ] || { echo "FAIL alpha: no $ren.erl"; fail=1; }
   if racket checks/mutant-build.rkt alpha-compare "$C/v2" "$C/out" "$C/map" > "$C/neg.log" 2>&1; then
     echo "FAIL alpha: the compare accepted v2's artifacts as v1's (vacuous)"; fail=1
@@ -487,6 +495,36 @@ control_static() { # $1 patch id, $2 checks/ script, $3 its argument, $4 expecte
   echo "FAIL $1"; return 1
 }
 
+# Width (G1-14, Reuben 7.3): checks/check-abi-width.sh compiles a scratch 5-cell
+# spec and runs the POSIX worker (oracle corpus), the Erlang module, the Solo5
+# guest (solo5-mock.c) and DST from the unedited sources. Control of the control:
+# W1.patch (a literal 4-cell frame width in platform_posix.c, applied to a copy
+# of worker/ only) must make the POSIX worker fail the same 5-cell corpus.
+control_width() {
+  C="$W/c-width"; rm -rf "$C"; mkdir -p "$C"
+  cd "$W/base" || exit 2
+  fail=0
+  sh checks/check-abi-width.sh "$C/run" || fail=1
+  P="$C/w1"; mkdir -p "$P"; cp -R worker "$P/worker"
+  target=$(sed -n 's|^+++ b/||p' "$SRC/checks/mutants/W1.patch")
+  [ "$target" = worker/platform_posix.c ] || { echo "harness: W1.patch must patch worker/platform_posix.c only"; exit 2; }
+  (cd "$P" && patch -p1 -s -F0 -N < "$SRC/checks/mutants/W1.patch") > "$C/w1.patch.log" 2>&1 \
+    || { echo "harness: W1.patch does not apply exactly: $(cat "$C/w1.patch.log")"; exit 2; }
+  changed=$(diff -rq worker "$P/worker")
+  [ "$changed" = "Files worker/platform_posix.c and $P/worker/platform_posix.c differ" ] \
+    || { echo "harness: W1.patch changed more than worker/platform_posix.c: $changed"; exit 2; }
+  if [ -f "$C/run/o/oracle-input" ] && [ -f "$C/run/v1/account_capacity.h" ] \
+     && cc $(cflags_ubsan) -I"$C/run/v1" -I"$P/worker" "$P/worker/worker_app.c" "$P/worker/platform_posix.c" \
+          -o "$C/w1-posix" > "$C/w1-cc.log" 2>&1; then
+    rc=0; "$C/w1-posix" < "$C/run/o/oracle-input" > "$C/w1-results" 2> /dev/null || rc=$?
+    if [ $rc -eq 0 ] && cmp -s "$C/run/o/oracle-expected" "$C/w1-results"; then
+      echo "FAIL W1: the 5-cell corpus passed with a literal 4-cell width (the width control is vacuous)"; fail=1
+    else echo "  W1: a literal 4-cell width in platform_posix.c fails the 5-cell corpus (rc=$rc; $(cmp "$C/run/o/oracle-expected" "$C/w1-results" 2>&1 | head -1))"; fi
+  else echo "FAIL W1: no 5-cell artifacts or the patched worker does not build: $(head -3 "$C/w1-cc.log" 2>/dev/null)"; fail=1; fi
+  [ $fail = 0 ] && echo "PASS width" && return 0
+  echo "FAIL width"; return 1
+}
+
 # ---- entry -------------------------------------------------------------------------
 if [ "${1:-}" = --one ]; then
   [ -n "${W:-}" ] && [ -d "$W/base" ] || { echo "harness: --one runs only under the suite"; exit 2; }
@@ -512,7 +550,7 @@ chmod -R u+w "$W/base"
 
 overall=0
 summary=""
-for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 noop alpha shape determinism purity lint; do
+for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 noop alpha shape determinism purity lint width; do
   echo "== $id"
   t0=$(date +%s)
   rc=0

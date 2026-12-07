@@ -11,14 +11,13 @@
 ;; return the explicit block in specs/ledger.json for the same `accounts`.
 (define (legacy-signature n)
   (hasheq 'state (list (hasheq 'name "balances" 'len n 'min 0 'max (sub1 (expt 2 63))
-                               'diag "balance" 'wire "b" 'conserved (hasheq 'delta "amount"))
-                       (hasheq 'name "frozen" 'len n 'min 0 'max 1 'diag "frozen" 'wire "f"))
-          'selector (hasheq 'name "event" 'wire "e")
-          'input (list (hasheq 'name "from" 'wire "from") (hasheq 'name "to" 'wire "to")
-                       (hasheq 'name "amount" 'wire "a"))
-          'output (hasheq 'tag (hasheq 'wire "tag" 'reject -1))
-          'contracts (hasheq 'preserve 0 'credit 1 'debit -1)
-          'c_aliases (hasheq 'NUM_ACCOUNTS "balances.len")))
+                               'diag "balance" 'conserved (hasheq 'delta "amount"))
+                       (hasheq 'name "frozen" 'len n 'min 0 'max 1 'diag "frozen"))
+          'selector (hasheq 'name "event")
+          'input (list (hasheq 'name "from") (hasheq 'name "to")
+                       (hasheq 'name "amount"))
+          'output (hasheq 'tag (hasheq 'reject -1))
+          'contracts (hasheq 'preserve 0 'credit 1 'debit -1)))
 
 ;; Adds the legacy signature to a spec that has none; an explicit one is kept.
 (define (with-legacy-signature spec)
@@ -59,12 +58,14 @@
                   (list (list 0 int64-max) (list 0 1)))
     (check-equal? (sig-input-bounds s)
                   (for/list ([x '("from" "to" "amount")]) (list x int64-min int64-max)))
-    ;; Word layout equals the frame (platform.h:7-8, oracle.rkt frame order):
-    ;; b[N] f[N] e from to a in; b[N] f[N] tag out.
+    ;; Word layout equals the frame's word order (the 4fa3461 platform.h:7-8
+    ;; fields b[N] f[N] e from to a in, b[N] f[N] tag out; oracle.rkt frame
+    ;; order), so the wire bytes are unchanged by the flat-word ABI (G1-14).
     (define cells (lambda (w) (for/list ([i (in-range n)]) (list w i))))
     (check-equal? (sig-in-words s)
-                  (append (cells "b") (cells "f") '(("e" #f) ("from" #f) ("to" #f) ("a" #f))))
-    (check-equal? (sig-out-words s) (append (cells "b") (cells "f") '(("tag" #f))))
+                  (append (cells "balances") (cells "frozen")
+                          '(("event" #f) ("from" #f) ("to" #f) ("amount" #f))))
+    (check-equal? (sig-out-words s) (append (cells "balances") (cells "frozen") '((#f #f))))
     ;; Named state columns pick today's row[2]/row[3] (compiler.rkt:50).
     (for ([row (hash-ref spec 'transitions)])
       (check-equal? (sig-row-columns s row)
@@ -74,7 +75,6 @@
     ;; The contract table reproduces today's preserve/credit/debit (compiler.rkt:60-63).
     (check-equal? (sig-contracts s) '(("credit" . 1) ("debit" . -1) ("preserve" . 0)))
     (check-equal? (sig-field-delta (sig-conserved s)) "amount")
-    (check-equal? (sig-aliases s) '(("NUM_ACCOUNTS" . "balances")))
     ;; len != accounts is rejected (control: len 5, accounts 4).
     (define bad (hash-set spec 'signature
                           (hash-set (legacy-signature 4) 'state

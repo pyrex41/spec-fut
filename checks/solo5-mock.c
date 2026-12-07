@@ -20,17 +20,21 @@ solo5_result_t solo5_net_read(solo5_handle_t h,uint8_t *p,size_t n,size_t *read)
     memcpy(p,mac,6);memcpy(p+6,peer,6);p[12]=0x88;p[13]=0xb5;
     if(requests==3) {p[14]=LEDGER_STOP;*read=15;return SOLO5_R_OK;}
     assert(requests==2);
-    p[14]=LEDGER_REQUEST;*read=15+8*(2*NUM_ACCOUNTS+4);
-    encode(p+15+8*(2*NUM_ACCOUNTS+2),1);
-    encode(p+15+8*(2*NUM_ACCOUNTS+3),7);
+    /* Deposit 7 into cell 1: every word 0 but `to` = 1 and `amount` = 7
+       (offsets from the generated ABI header). */
+    p[14]=LEDGER_REQUEST;*read=15+8*ABI_IN_WORDS;
+    encode(p+15+8*ABI_to_OFF,1);
+    encode(p+15+8*ABI_amount_OFF,7);
     return SOLO5_R_OK;
 }
 solo5_result_t solo5_net_write(solo5_handle_t h,const uint8_t *p,size_t n) {
-    assert(h==1 && n==15+8*(2*NUM_ACCOUNTS+1) && p[14]==LEDGER_RESPONSE);
+    assert(h==1 && n==15+8*ABI_OUT_WORDS && p[14]==LEDGER_RESPONSE);
     assert(!memcmp(p,peer,6)&&!memcmp(p+6,mac,6));
+    /* Reply: balance of cell 1 is 7, every other word (and the tag) 0. */
+    size_t at=15+8*(ABI_balances_OFF+1);
     uint8_t expected[8]={0,0,0,0,0,0,0,7};
-    assert(!memcmp(p+23,expected,8));
-    for(size_t i=15;i<n;i++) if(i<23||i>=31) assert(p[i]==0);
+    assert(!memcmp(p+at,expected,8));
+    for(size_t i=15;i<n;i++) if(i<at||i>=at+8) assert(p[i]==0);
     replies++;return SOLO5_R_OK;
 }
 solo5_time_t solo5_clock_monotonic(void) {return ++clock_ns;}

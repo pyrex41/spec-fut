@@ -8,7 +8,6 @@
         "min": 0,
         "max": 9223372036854775807,
         "diag": "balance",
-        "wire": "b",
         "conserved": {
           "delta": "amount"
         }
@@ -18,31 +17,25 @@
         "len": 4,
         "min": 0,
         "max": 1,
-        "diag": "frozen",
-        "wire": "f"
+        "diag": "frozen"
       }
     ],
     "selector": {
-      "name": "event",
-      "wire": "e"
+      "name": "event"
     },
     "input": [
       {
-        "name": "from",
-        "wire": "from"
+        "name": "from"
       },
       {
-        "name": "to",
-        "wire": "to"
+        "name": "to"
       },
       {
-        "name": "amount",
-        "wire": "a"
+        "name": "amount"
       }
     ],
     "output": {
       "tag": {
-        "wire": "tag",
         "reject": -1
       }
     },
@@ -50,9 +43,6 @@
       "preserve": 0,
       "credit": 1,
       "debit": -1
-    },
-    "c_aliases": {
-      "NUM_ACCOUNTS": "balances.len"
     }
   },
   "transitions": [

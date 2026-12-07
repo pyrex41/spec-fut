@@ -7,11 +7,13 @@
 ;;      exactly kernel.c, account_capacity.h, <module>.erl, <module>.rir,
 ;;      evidence/obligations.json and evidence/tv-time.json at the top level of
 ;;      <out> (no pe/ directory);
-;;  (2) account_capacity.h is "#define NUM_ACCOUNTS <accounts>\n", the bytes the
-;;      old pipeline wrote (the retired emit-old pin), so platform.h sees the
-;;      same frame;
-;;  (3) kernel.c defines only static functions, kir_step, kir_valid, abi_pack,
-;;      abi_valid and abi_step, and none of the old template's C type names;
+;;  (2) account_capacity.h is the flat-word ABI header (G1-14), pinned byte for
+;;      byte: ABI_IN_WORDS 2N+4, ABI_OUT_WORDS 2N+1, the per-name word offsets
+;;      in the 4fa3461 frame order (b[N] f[N] e from to a; b[N] f[N] tag), so the
+;;      wire bytes are unchanged, the field bounds, the tag, and the two word-array
+;;      frames; there is no NUM_ACCOUNTS (the c_aliases shim is gone);
+;;  (3) kernel.c defines only static functions, kir_step, kir_valid, abi_valid
+;;      and abi_step, and none of the old template's C type names;
 ;;  (4) worker/worker_app.c builds against <out> with
 ;;      -std=c99 -Wall -Wextra -Werror at -O0 and -O2 with UBSan
 ;;      (-fno-sanitize-recover=all), and its object exports exactly one global
@@ -103,8 +105,23 @@
 
     ;; (2)
     (check-equal? (file->string (build-path out "account_capacity.h"))
-                  (format "#define NUM_ACCOUNTS ~a\n" n)
-                  (format "~a: account_capacity.h = the old pipeline's bytes" label))
+                  (string-append
+                   "/* Generated K-IR ABI. DO NOT EDIT. */\n"
+                   "#ifndef KIR_ABI_H\n#define KIR_ABI_H\n#include <stdint.h>\n"
+                   (format "#define ABI_IN_WORDS ~a\n#define ABI_OUT_WORDS ~a\n#define ABI_STATE_WORDS ~a\n"
+                           (+ (* 2 n) 4) (+ (* 2 n) 1) (* 2 n))
+                   (format "#define ABI_TAG_OFF ~a\n#define ABI_TAG_REJECT INT64_C(-1)\n" (* 2 n))
+                   (format "#define ABI_balances_OFF 0\n#define ABI_balances_LEN ~a\n" n)
+                   "#define ABI_balances_MIN INT64_C(0)\n#define ABI_balances_MAX INT64_C(9223372036854775807)\n"
+                   (format "#define ABI_frozen_OFF ~a\n#define ABI_frozen_LEN ~a\n" n n)
+                   "#define ABI_frozen_MIN INT64_C(0)\n#define ABI_frozen_MAX INT64_C(1)\n"
+                   (format "#define ABI_event_OFF ~a\n#define ABI_from_OFF ~a\n#define ABI_to_OFF ~a\n#define ABI_amount_OFF ~a\n"
+                           (* 2 n) (+ (* 2 n) 1) (+ (* 2 n) 2) (+ (* 2 n) 3))
+                   "#define ABI_STATE(X) X(balances) X(frozen)\n"
+                   "typedef struct { int64_t w[ABI_IN_WORDS]; } InputFrame;\n"
+                   "typedef struct { int64_t w[ABI_OUT_WORDS]; } OutputFrame;\n"
+                   "#endif\n")
+                  (format "~a: account_capacity.h = the flat-word ABI of the signature" label))
 
     ;; (3)
     (define kernel (file->string (build-path out "kernel.c")))
@@ -112,7 +129,7 @@
     (check-true (andmap (lambda (l) (string-prefix? l "static ")) top-level)
                 (format "~a: every top-level definition is static" label))
     (check-equal? (for/list ([l top-level]) (cadr (regexp-match #px"([a-z_]+)\\(" l)))
-                  '("kir_step" "kir_valid" "abi_pack" "abi_valid" "abi_step"))
+                  '("kir_step" "kir_valid" "abi_valid" "abi_step"))
     (for ([type '("AccountArray" "LedgerState" "set_cell")])
       (check-false (string-contains? kernel type) (format "~a: no ~a in kernel.c" label type)))
 

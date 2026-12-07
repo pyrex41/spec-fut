@@ -2,9 +2,10 @@
 #include "kernel.c"
 
 /* kernel.c (compiler.rkt) is the C lowering of the translation-validated
-   residuals plus the compatible ABI adapter: abi_valid checks the frame's state
-   against the signature bounds, abi_step runs the transition. Every symbol in it
-   is static, so worker_app is this translation unit's only global. */
+   residuals plus the flat-word ABI adapter: abi_valid checks the frame's state
+   words against the signature bounds, abi_step runs the transition on the word
+   arrays. Every symbol in it is static, so worker_app is this translation unit's
+   only global. */
 int worker_app(PlatCtx *ctx) {
     InputFrame i;
     int status;

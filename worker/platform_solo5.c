@@ -67,22 +67,17 @@ static int send(PlatCtx *ctx, const int64_t *values, size_t count) {
     for (size_t i = 0; i < count; ++i) write_i64(p+15+8*i,values[i]);
     return solo5_net_write(ctx->net,p,n) == SOLO5_R_OK ? 0 : -1;
 }
+/* A request carries ABI_IN_WORDS big-endian int64 words, a response
+ * ABI_OUT_WORDS (the frames generated from the spec signature). */
 int plat_recv_frame(PlatCtx *ctx, InputFrame *f) {
-    int rc = receive(ctx, 2*NUM_ACCOUNTS+4);
+    int rc = receive(ctx, ABI_IN_WORDS);
     if (rc != 1) return rc;
     const uint8_t *p = ctx->packet+15;
-    for (size_t i=0;i<NUM_ACCOUNTS;++i) { f->b[i]=read_i64(p); p+=8; }
-    for (size_t i=0;i<NUM_ACCOUNTS;++i) { f->f[i]=read_i64(p); p+=8; }
-    f->e=read_i64(p); f->from=read_i64(p+8); f->to=read_i64(p+16); f->a=read_i64(p+24);
+    for (size_t i=0;i<ABI_IN_WORDS;++i) { f->w[i]=read_i64(p); p+=8; }
     return 1;
 }
 int plat_send_frame(PlatCtx *ctx, const OutputFrame *f) {
-    int64_t values[2*NUM_ACCOUNTS+1];
-    for (size_t i=0;i<NUM_ACCOUNTS;++i) {
-        values[i]=f->b[i]; values[NUM_ACCOUNTS+i]=f->f[i];
-    }
-    values[2*NUM_ACCOUNTS]=f->tag;
-    return send(ctx,values,2*NUM_ACCOUNTS+1);
+    return send(ctx,f->w,ABI_OUT_WORDS);
 }
 uint64_t plat_clock_monotonic_ns(PlatCtx *ctx) {
     (void)ctx; return solo5_clock_monotonic();
@@ -134,7 +129,7 @@ int solo5_app_main(const struct solo5_start_info *info) {
     PlatCtx ctx = {0};
     if (solo5_net_acquire("service",&ctx.net,&ctx.info)!=SOLO5_R_OK ||
         ctx.info.mtu > LEDGER_PACKET_MAX-SOLO5_NET_HLEN) return 2;
-    if (ctx.info.mtu < 1+8*(2*NUM_ACCOUNTS+4)) return 2;
+    if (ctx.info.mtu < 1+8*(ABI_IN_WORDS > ABI_OUT_WORDS ? ABI_IN_WORDS : ABI_OUT_WORDS)) return 2;
 #ifdef LEDGER_SOLO5_BLOCK
     if (solo5_block_acquire("journal",&ctx.block,&ctx.block_info)!=SOLO5_R_OK) return 2;
 #endif

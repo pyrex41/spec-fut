@@ -96,9 +96,12 @@ for spec in ledger ledger-v2; do
 done
 rm -rf "$out"/det-*
 
+# The cell count comes from the generated module's abi/0 (G1-14), not a literal:
+# the first input entry is the first state field's word count.
 OUT="$out" erl -noshell -pa "$out" -eval '
 D=os:getenv("OUT"),
-{ok,Sup}=ledger_sup:start_link(filename:join(D,"worker0"),filename:join(D,"ledger.log"),4),
+#{in:=[Cells|_]}=ledger_ref:abi(),
+{ok,Sup}=ledger_sup:start_link(filename:join(D,"worker0"),filename:join(D,"ledger.log"),Cells),
 [{ledger,P,worker,_}]=supervisor:which_children(Sup),
 Runtime=fun(Pid)->{P0,S,Policy,B,F}=element(1,sys:get_state(Pid)),{P0,S,element(3,Policy),B,F} end,
 Call=fun(E,From,To,A)->gen_server:call(P,{event,E,From,To,A}) end,
@@ -162,13 +165,15 @@ halt().'
 # copy implicitly: a short trailing fragment alone cannot prove what was lost.
 export JOURNAL="$out/unclean"
 erl -noshell -pa "$out" -eval '
-{J,{0,0,0,0},{0,0,0,0},_,none}=ledger_journal:open({os:getenv("JOURNAL"),4}),
+#{in:=[Cells|_]}=ledger_ref:abi(),
+{J,{0,0,0,0},{0,0,0,0},_,none}=ledger_journal:open({os:getenv("JOURNAL"),Cells}),
 ledger_journal:commit(J,<<"a">>,{0,0,0,1},{{1,0,0,0},{0,0,0,0},0},#{},none),
 erlang:halt(0,[{flush,false}]).'
 printf '\001\002' >> "$JOURNAL"
 cp "$JOURNAL" "$out/before"
 erl -noshell -pa "$out" -eval '
-try ledger_journal:open({os:getenv("JOURNAL"),4}) of _ -> halt(1)
+#{in:=[Cells|_]}=ledger_ref:abi(),
+try ledger_journal:open({os:getenv("JOURNAL"),Cells}) of _ -> halt(1)
 catch error:{journal_open,{error,{need_repair,_}}} -> halt(0) end.'
 cmp "$out/before" "$JOURNAL"
 

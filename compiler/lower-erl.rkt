@@ -176,6 +176,7 @@
     (fail "invalid module name ~s" module-name))
   (match-define (prog fname params shape-in shape-out body) p)
   (when (memq fname erlang-reserved) (fail "function name ~a is an Erlang reserved word" fname))
+  (when (eq? fname 'abi) (fail "function name abi is taken by abi/0"))
   (define param-names (map param-name params))
   (define tops (if (tuple? shape-in) (tuple-items shape-in) (list shape-in)))
   (define scalar-tops (filter symbol? tops))
@@ -244,9 +245,31 @@
       (clause head (string-join (append unpack (list (string-append (ind 4) result))) ",\n"))))
 
   (string-append
-   (format "-module(~a).\n-export([~a/~a]).\n\n" module-name fname (length tops))
+   (format "-module(~a).\n-export([~a/~a, abi/0]).\n\n" module-name fname (length tops))
    (string-join (append arm-clauses (list catch-all)) ";\n")
-   ".\n"))
+   ".\n\n"
+   (abi-function shape-in shape-out)))
+
+;; abi/0 (G1-14): the module also exports abi() -> #{in_words, out_words, in, out},
+;; the frame layout read off the residual's shapes, so Erlang consumers (the
+;; native check script) need not hard-code the cell count. `in` / `out` list one
+;; entry per top-level parameter / result: a flat tuple of k words is k, a scalar
+;; is the atom scalar, a nested tuple is the list of its entries' descriptions.
+;; Purely numeric: no name reaches it. (Kept below the operator table so the
+;; g1-mutants M8 patch applies at its recorded line numbers.)
+(define (shape-desc s)
+  (match s
+    [(tuple items)
+     (if (andmap symbol? items)
+         (number->string (length items))
+         (format "[~a]" (string-join (map shape-desc items) ",")))]
+    [(? symbol?) "scalar"]))
+(define (abi-function shape-in shape-out)
+  (define (entries s) (if (tuple? s) (tuple-items s) (list s)))
+  (format "abi() ->\n    #{in_words => ~a, out_words => ~a,\n      in => [~a],\n      out => [~a]}.\n"
+          (length (shape-leaves shape-in)) (length (shape-leaves shape-out))
+          (string-join (map shape-desc (entries shape-in)) ",")
+          (string-join (map shape-desc (entries shape-out)) ",")))
 
 (define (outputs->erl-sub s table leaf)
   (match s
@@ -294,7 +317,7 @@
   (check-equal?
    (lower-erl p "neutral_mod")
    (string-append
-    "-module(neutral_mod).\n-export([step/4]).\n\n"
+    "-module(neutral_mod).\n-export([step/4, abi/0]).\n\n"
     "step({X0,X1},0,Q,_) ->\n"
     "    G = (Q =< X0),\n"
     "    {N0,T0} = case G of\n"
@@ -311,7 +334,11 @@
     "    T1 = case H of true -> 1; false -> -1 end,\n"
     "    {{X0,M},T1};\n"
     "step(Arg0,_,_,_) ->\n"
-    "    {Arg0,-1}.\n"))
+    "    {Arg0,-1}.\n\n"
+    "abi() ->\n"
+    "    #{in_words => 5, out_words => 3,\n"
+    "      in => [2,scalar,scalar,scalar],\n"
+    "      out => [2,scalar]}.\n"))
 
   ;; CRITIC-PATCH 5 positive control: a clause that leaves a parameter unread
   ;; lowers it to `_` (scalar and tuple leaf), and a clause reading nothing of a
@@ -338,12 +365,17 @@
                                     "    N0 = case G of\n        true ->\n            Q;\n"
                                     "        false ->\n            X0\n    end,\n    {{N0,X1},0};\n"))
    dead-text)
+  (define abi-text
+    "abi() ->\n    #{in_words => 5, out_words => 3,\n      in => [2,scalar,scalar,scalar],\n      out => [2,scalar]}.\n")
+  ;; abi/0 describes nested tuples recursively and scalar-only shapes too.
+  (check-equal? (abi-function (tuple (list (tuple (list (tuple '(a b)) 'c)) 'd)) 'z)
+                "abi() ->\n    #{in_words => 4, out_words => 1,\n      in => [[2,scalar],scalar],\n      out => [scalar]}.\n")
   ;; Zero clauses: only the catch-all.
   (check-equal? (lower-erl (prog 'step params shape-in shape-out (block '() (list 'x0 'x1 (i64 -1)))) "m")
-                "-module(m).\n-export([step/4]).\n\nstep(Arg0,_,_,_) ->\n    {Arg0,-1}.\n")
+                (string-append "-module(m).\n-export([step/4, abi/0]).\n\nstep(Arg0,_,_,_) ->\n    {Arg0,-1}.\n\n" abi-text))
   ;; A catch-all that permutes a tuple unpacks it instead of returning it whole.
   (check-equal? (lower-erl (prog 'step params shape-in shape-out (block '() (list 'x1 'x0 'q))) "m")
-                "-module(m).\n-export([step/4]).\n\nstep(Arg0,_,Q,_) ->\n    {X0,X1} = Arg0,\n    {{X1,X0},Q}.\n")
+                (string-append "-module(m).\n-export([step/4, abi/0]).\n\nstep(Arg0,_,Q,_) ->\n    {X0,X1} = Arg0,\n    {{X1,X0},Q}.\n\n" abi-text))
   ;; Literal-first comparison is the same normal form; output is deterministic.
   (define flipped
     (prog 'step params shape-in shape-out
@@ -425,4 +457,5 @@
   ;; not well-formed, bad module name, reserved function name
   (rejects #rx"residual-wf" (chain (block '() (list 'nope 'x1 (i64 0))) arm1))
   (rejects #rx"invalid module name" p "Bad-Name")
-  (rejects #rx"reserved word" (struct-copy prog p [name 'receive])))
+  (rejects #rx"reserved word" (struct-copy prog p [name 'receive]))
+  (rejects #rx"taken by abi/0" (struct-copy prog p [name 'abi])))

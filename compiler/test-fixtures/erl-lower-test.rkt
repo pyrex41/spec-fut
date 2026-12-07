@@ -7,7 +7,8 @@
 ;;  (2) its clause heads are pinned: one clause per transition id with the id
 ;;      literal at the selector position, per-clause `_` for unread parameters
 ;;      (the freeze row reads neither `to` nor `amount`, as the template's
-;;      compiler.rkt per-clause `_` does today), and a whole-tuple catch-all;
+;;      compiler.rkt per-clause `_` does today), and a whole-tuple catch-all,
+;;      followed by abi/0 (G1-14), whose text is pinned;
 ;;  (3) there is one Erlang module: no side-by-side <out>/pe/ directory is
 ;;      written any more (G1-12 retired the template backend).
 ;;
@@ -38,6 +39,13 @@
       "step({W0,W1,W2,W3},{W4,W5,W6,W7},3,W9,_,_) ->"
       "step(Arg0,Arg1,_,_,_,_) ->"))
 
+;; abi/0 (G1-14): the frame layout, read by check-ledger.sh instead of a literal
+  ;; cell count: two 4-word state tuples, the selector and three inputs in; the
+  ;; two state tuples and the tag out (12 and 9 words).
+  (define abi-text
+    (string-append "abi() ->\n    #{in_words => 12, out_words => 9,\n"
+                   "      in => [4,4,scalar,scalar,scalar,scalar],\n      out => [4,4,scalar]}.\n"))
+
   (for ([spec-path (list v1-path v2-path)] [dir (list tmp (build-path tmp "v2"))])
     (define spec (load spec-path))
     (define label (path->string spec-path))
@@ -52,11 +60,11 @@
         (sexp->prog (call-with-input-file (build-path dir (string-append module-name ".rir")) read))))
     (check-equal? (prog-name step) 'step)
     (check-equal? (lower-erl step module-name) text (format "~a: module = lower-erl(.rir step)" label))
-    (check-true (string-prefix? text (format "-module(~a).\n-export([step/6]).\n\n" module-name)))
+    (check-true (string-prefix? text (format "-module(~a).\n-export([step/6, abi/0]).\n\n" module-name)))
     ;; (2)
     (check-equal? (filter (lambda (l) (string-prefix? l "step(")) (string-split text "\n")) expected-heads
                   (format "~a: clause heads" label))
-    (check-true (string-suffix? text "step(Arg0,Arg1,_,_,_,_) ->\n    {Arg0,Arg1,-1}.\n")
+    (check-true (string-suffix? text (string-append "step(Arg0,Arg1,_,_,_,_) ->\n    {Arg0,Arg1,-1}.\n\n" abi-text))
                 (format "~a: whole-tuple catch-all returns the state and the reject tag" label))
     ;; (3)
     (check-false (directory-exists? (build-path dir "pe")) (format "~a: no pe/ directory" label))

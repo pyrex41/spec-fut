@@ -85,19 +85,27 @@ static void digest_i64(int64_t v) {
         digest *= UINT64_C(0x100000001b3);
     }
 }
+/* A Reply is the generated OutputFrame: ABI_OUT_WORDS words, the state words
+ * (ABI_STATE_WORDS, at the same offsets as in the InputFrame) then the tag at
+ * ABI_TAG_OFF (account_capacity.h, compiler/abi.rkt). The words are hashed in
+ * frame order, which is the 4fa3461 order b[N], f[N], tag. */
 static void digest_reply(Reply r) {
-    for (size_t i = 0; i < NUM_ACCOUNTS; i++) digest_i64(r.b[i]);
-    for (size_t i = 0; i < NUM_ACCOUNTS; i++) digest_i64(r.f[i]);
-    digest_i64(r.tag);
+    for (size_t i = 0; i < ABI_OUT_WORDS; i++) digest_i64(r.w[i]);
 }
 static int same(Reply a, Reply b) {
-    for (size_t i = 0; i < NUM_ACCOUNTS; i++)
-        if (a.b[i] != b.b[i] || a.f[i] != b.f[i]) return 0;
-    return a.tag == b.tag;
+    for (size_t i = 0; i < ABI_OUT_WORDS; i++)
+        if (a.w[i] != b.w[i]) return 0;
+    return 1;
 }
+/* Every state word lies within its field's signature bounds. (A function, so
+ * a bound equal to a type limit is not a constant comparison for -Wtype-limits.) */
+static int in_bounds(int64_t v, int64_t lo, int64_t hi) { return lo <= v && v <= hi; }
 static int valid(Reply a) {
-    for (size_t i = 0; i < NUM_ACCOUNTS; i++)
-        if (a.b[i] < 0 || a.f[i] < 0 || a.f[i] > 1) return 0;
+#define ABI_FIELD_IN_BOUNDS(field)                                                     \
+    for (size_t i = ABI_##field##_OFF; i < ABI_##field##_OFF + ABI_##field##_LEN; i++) \
+        if (!in_bounds(a.w[i], ABI_##field##_MIN, ABI_##field##_MAX)) return 0;
+    ABI_STATE(ABI_FIELD_IN_BOUNDS)
+#undef ABI_FIELD_IN_BOUNDS
     return 1;
 }
 static int same_event(Event a, Event b) {
@@ -133,14 +141,13 @@ static int recover(PlatCtx *c, Reply *state, Rollout *policy) {
 int worker_app_v2(PlatCtx *);
 static Reply compute(PlatCtx *c, Reply state, Event event, int version) {
     uint64_t start = plat_clock_monotonic_ns(c);
-    for (size_t i = 0; i < NUM_ACCOUNTS; i++) {
-        c->frame.b[i] = state.b[i];
-        c->frame.f[i] = state.f[i];
-    }
-    c->frame.e = event.e;
-    c->frame.a = event.a;
-    c->frame.from = event.from;
-    c->frame.to = event.to;
+    for (size_t i = 0; i < ABI_STATE_WORDS; i++) c->frame.w[i] = state.w[i];
+    /* The harness's ledger knowledge (G1-DESIGN 9.3): the event's words by
+       their signature names. */
+    c->frame.w[ABI_event_OFF] = event.e;
+    c->frame.w[ABI_amount_OFF] = event.a;
+    c->frame.w[ABI_from_OFF] = event.from;
+    c->frame.w[ABI_to_OFF] = event.to;
     c->ready = 1;
     int status = version == V2 ? worker_app_v2(c) : worker_app(c);
     require(c, status == 0 && plat_clock_monotonic_ns(c) > start, "worker_frame");
@@ -166,8 +173,8 @@ static void simulate(uint64_t seed, int broken) {
         Event event = {
             .e = (int64_t)(plat_rand_u64(c) % 4),
             .a = (int64_t)(plat_rand_u64(c) % 1000) - 10,
-            .from = (int64_t)(plat_rand_u64(c) % NUM_ACCOUNTS),
-            .to = (int64_t)(plat_rand_u64(c) % NUM_ACCOUNTS)
+            .from = (int64_t)(plat_rand_u64(c) % ABI_balances_LEN),
+            .to = (int64_t)(plat_rand_u64(c) % ABI_balances_LEN)
         };
         Reply result = compute(c, state, event, policy.version);
         Rollout next = policy;
@@ -177,7 +184,7 @@ static void simulate(uint64_t seed, int broken) {
             Reply expected = result;
             if (policy.mode == MIGRATE && event.e == 2 && event.a > 100) {
                 expected = state;
-                expected.tag = -1;
+                expected.w[ABI_TAG_OFF] = ABI_TAG_REJECT;
             }
             digest_reply(candidate_result);
             if (!same(expected, candidate_result))
@@ -196,7 +203,7 @@ static void simulate(uint64_t seed, int broken) {
                 sig = shadow_mismatch;
             if (fault == 3) {
                 c->fault = "divergence";
-                candidate_result.tag = -7;
+                candidate_result.w[ABI_TAG_OFF] = -7;
             }
             if (!same(expected, candidate_result))
                 sig = shadow_mismatch;

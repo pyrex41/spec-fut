@@ -65,11 +65,11 @@
     (parse-signature
      (hasheq 'accounts 2
              'signature
-             (hasheq 'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 100 'diag "x" 'wire "w")
-                                  (hasheq 'name "ys" 'len 2 'min 0 'max 1 'diag "y" 'wire "v"))
-                     'selector (hasheq 'name "op" 'wire "o")
-                     'input (list (hasheq 'name "src" 'wire "s") (hasheq 'name "qty" 'wire "q"))
-                     'output (hasheq 'tag (hasheq 'wire "r" 'reject -1))
+             (hasheq 'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 100 'diag "x")
+                                  (hasheq 'name "ys" 'len 2 'min 0 'max 1 'diag "y"))
+                     'selector (hasheq 'name "op")
+                     'input (list (hasheq 'name "src") (hasheq 'name "qty"))
+                     'output (hasheq 'tag (hasheq 'reject -1))
                      'contracts (hasheq 'keep 0))
              'transitions '())))
   (define-symbolic x0 x1 y0 y1 op src qty integer?)
@@ -145,12 +145,12 @@
       (parse-signature
        (hasheq 'accounts 2
                'signature
-               (hasheq 'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 100 'diag "x" 'wire "w"
+               (hasheq 'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 100 'diag "x"
                                             'conserved (hasheq 'delta "qty"))
-                                    (hasheq 'name "ys" 'len 2 'min 0 'max 1 'diag "y" 'wire "v"))
-                       'selector (hasheq 'name "op" 'wire "o")
-                       'input (list (hasheq 'name "src" 'wire "s") (hasheq 'name "qty" 'wire "q"))
-                       'output (hasheq 'tag (hasheq 'wire "r" 'reject -1))
+                                    (hasheq 'name "ys" 'len 2 'min 0 'max 1 'diag "y"))
+                       'selector (hasheq 'name "op")
+                       'input (list (hasheq 'name "src") (hasheq 'name "qty"))
+                       'output (hasheq 'tag (hasheq 'reject -1))
                        'contracts (hasheq 'keep 0 'grow 1))
                'transitions '())))
     (define (env xs ys op src qty) (k-env s (list xs ys) op (list src qty)))

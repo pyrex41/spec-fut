@@ -128,6 +128,8 @@
         # G1-12 (cutover): the residual is the only backend; no new modules.
         # G1-13: the purity check (now also module->imports and the emitters'
         # import closure) and the binding-time lint also run through their CLIs.
+        # G1-14 (flat-word ABI): no new modules; abi.rkt, lower-erl.rkt, kir-sig.rkt
+        # and the fixtures above carry the new pins.
         kir = check "kir-check" (core ++ posix ++ [
           ./checks/check-kir-lint.rkt
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -141,8 +143,10 @@
         # in checks/mutants/ is killed by every listed catcher, the noop patch is
         # not, and the alpha-rename, shape-variant, determinism, purity and lint
         # controls pass. See checks/check-interp-mutants.sh.
-        g1-mutants = check "g1-mutants-check" (core ++ rollout ++ posix ++ runtime ++ [
-          ./worker/platform_dst.c
+        # G1-14: the width control (checks/check-abi-width.sh: a 5-cell spec through
+        # the unedited POSIX, Solo5-mock and DST platforms) and its W1 control.
+        g1-mutants = check "g1-mutants-check" (core ++ rollout ++ posix ++ solo5 ++ runtime ++ [
+          ./worker/platform_dst.c ./checks/solo5-mock.c ./checks/check-abi-width.sh ./checks/mutants/W1.patch
           ./checks/check-interp-mutants.sh ./checks/mutant-build.rkt ./checks/oracle.rkt
           ./checks/check-ledger.sh ./checks/check-golden.sh ./checks/golden/SEMANTICS_VERSION
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256 ./checks/golden/dst.digest

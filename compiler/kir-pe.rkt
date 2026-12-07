@@ -295,12 +295,12 @@
     (parse-signature
      (hasheq 'accounts len
              'signature
-             (hasheq 'state (list (hasheq 'name "xs" 'len len 'min 0 'max 100 'diag "x" 'wire "w"
+             (hasheq 'state (list (hasheq 'name "xs" 'len len 'min 0 'max 100 'diag "x"
                                           'conserved (hasheq 'delta "qty"))
-                                  (hasheq 'name "ys" 'len len 'min 0 'max 1 'diag "y" 'wire "v"))
-                     'selector (hasheq 'name "op" 'wire "o")
-                     'input (list (hasheq 'name "src" 'wire "s") (hasheq 'name "qty" 'wire "q"))
-                     'output (hasheq 'tag (hasheq 'wire "r" 'reject -1))
+                                  (hasheq 'name "ys" 'len len 'min 0 'max 1 'diag "y"))
+                     'selector (hasheq 'name "op")
+                     'input (list (hasheq 'name "src") (hasheq 'name "qty"))
+                     'output (hasheq 'tag (hasheq 'reject -1))
                      'contracts (hasheq 'keep 0 'grow 1))
              'transitions '())))
   (define s (sig-of))

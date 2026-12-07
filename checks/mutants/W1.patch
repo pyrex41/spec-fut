@@ -1,0 +1,17 @@
+W1 (G1-14 width control-of-the-control): platform_posix.c reads a literal 12-word
+frame (the 4-cell width, 2*4+4) instead of ABI_IN_WORDS. Built against the 5-cell
+header of checks/check-abi-width.sh, the POSIX worker must no longer answer the
+5-cell oracle corpus, so the width control is not vacuous. Applied by g1-mutants.
+
+diff --git a/worker/platform_posix.c b/worker/platform_posix.c
+--- a/worker/platform_posix.c
++++ b/worker/platform_posix.c
+@@ -37,7 +37,7 @@
+ int plat_recv_frame(PlatCtx *ctx, InputFrame *frame) {
+     int n = read_int(ctx->in, &frame->w[0]);
+     if (n != 1) return n;
+-    for (size_t j = 1; j < ABI_IN_WORDS; j++)
++    for (size_t j = 1; j < 12; j++)
+         if (read_int(ctx->in, &frame->w[j]) != 1) return -1;
+     return 1;
+ }
