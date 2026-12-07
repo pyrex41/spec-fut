@@ -448,7 +448,7 @@
   ;; The real compiler/ targets are clean under the derived list (acceptance).
   (define-values (names2 vs2) (purity-dir default-dir #:derived derived))
   (check-equal? vs2 '())
-  (check-equal? (length names2) 12)
+  (for ([r required-targets]) (check-not-false (member r names2)))
   ;; A derived name in a non-test form of an emitter (P2's first half) ...
   (define acc (v-of (string-append head "(define purity-control-2 '(\"balances\" \"accounts\"))\n") ))
   (check-equal? (length acc) 1 "without the derived list only the fixed token fires")

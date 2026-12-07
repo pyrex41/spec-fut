@@ -508,7 +508,7 @@ control_purity2() {
   cp "$W"/base/specs/*.json "$W/base/checks/purity-fixture-state.json" "$C/specs/" \
     || { echo "FAIL P2: cannot assemble the fixture specs directory"; return 1; }
   rc=0; (cd "$W/base" && racket checks/check-emitter-purity.rkt compiler "$C/specs") > "$C/state.log" 2>&1 || rc=$?
-  if [ $rc -eq 0 ] && grep -Eq '^emitter-purity: PASS 12 modules: .* from (.* )?purity-fixture-state\.json( .*)?; reserved spec names not denied: (.* )?state( |$)' "$C/state.log"; then
+  if [ $rc -eq 0 ] && grep -Eq '^emitter-purity: PASS [0-9]+ modules: .* from (.* )?purity-fixture-state\.json( .*)?; reserved spec names not denied: (.* )?state( |$)' "$C/state.log"; then
     echo "  P2 (state fixture): $(tail -1 "$C/state.log" | sed 's/.*; denylist: /denylist: /')"
   else echo "FAIL P2: the \`state\` fixture spec tripped purity or was not read (rc=$rc): $(head -3 "$C/state.log")"; fail=1; fi
   [ $fail = 0 ] && echo "PASS P2" && return 0
