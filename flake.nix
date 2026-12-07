@@ -1,8 +1,11 @@
 {
   description = "Ledger projection compiler, Q-IR query verifier, and offline qualification";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # FG prod is Aurora MySQL 3.08.0 (MySQL 8.0.39-compatible); mysql80 left nixpkgs-unstable at EOL,
+  # so it comes from the last stable release that ships it (8.0.42, closest cached 8.0.x).
+  inputs.nixpkgs-mysql80.url = "github:NixOS/nixpkgs/nixos-24.11";
   inputs.rosette = { url = "github:emina/rosette/373c8c35e4a7667f38fce10cf0b74ae17de07f1d"; flake = false; };
-  outputs = { self, nixpkgs, rosette }:
+  outputs = { self, nixpkgs, nixpkgs-mysql80, rosette }:
     let
       each = nixpkgs.lib.genAttrs [ "aarch64-darwin" "x86_64-linux" "aarch64-linux" ];
       source = files: nixpkgs.lib.fileset.toSource {
@@ -44,7 +47,7 @@
         ++ nixpkgs.lib.optional (p.postgresql ? lib) p.postgresql.lib
         ++ nixpkgs.lib.optional (p.postgresql ? pg_config) p.postgresql.pg_config;
       # MySQL 8: mysql80 is EOL and gone from nixpkgs; 8.4 LTS is the closest supported 8.x.
-      mysqlDeps = p: [ p.mysql84 ];
+      mysqlDeps = p: [ nixpkgs-mysql80.legacyPackages.${p.stdenv.hostPlatform.system}.mysql80 ];
       dbSandbox = [ ./nix/db-sandbox.sh ];
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {

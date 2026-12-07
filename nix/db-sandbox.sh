@@ -60,7 +60,8 @@ innodb_buffer_pool_size = 128M
 innodb_log_file_size = 48M
 innodb_redo_log_capacity = 64M
 # 8.4 refuses FKs onto non-unique keys (ER 6125); FG's schema has them and Aurora 8.0 accepts them.
-restrict_fk_on_non_standard_key = OFF
+# loose- so 8.0 (which lacks the variable) ignores it.
+loose-restrict_fk_on_non_standard_key = OFF
 character-set-server = utf8mb4
 collation-server = utf8mb4_0900_ai_ci
 CONF
