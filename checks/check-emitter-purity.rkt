@@ -3,7 +3,8 @@
 ;; introduced at G1-11a, extended at G1-13).
 ;;
 ;; Targets: every compiler/ module named lower*.rkt, abi.rkt, residual.rkt,
-;; prims.rkt or kir-*.rkt (the K-IR semantics, specializer and emitters).
+;; residual-eval.rkt, prims.rkt or kir-*.rkt (the K-IR semantics, the residual
+;; semantics, the specializer and the emitters).
 ;;
 ;;  1. Denylist. No target may contain a distinctive application token:
 ;;       NUM_ACCOUNTS AccountArray LedgerState deposit withdraw transfer freeze
@@ -47,12 +48,15 @@
 ;;     closure-allowed (the emitters, their three allowed modules, and what
 ;;     residual.rkt and kir-sig.rkt themselves need), so no emitter reaches the
 ;;     interpreter, the specializer, the verifier or the domains by any path.
+;;     Since G2-03 that is diagnostics.rkt only: sequent.rkt, vc-scope.rkt and
+;;     the residual semantics (residual-eval.rkt, prims.rkt) are outside it.
 ;;
-;; Fails closed: each of lower.rkt, lower-c.rkt, abi.rkt, residual.rkt and
-;; prims.rkt must exist (a fileset omission must not make the check vacuous), and
-;; an unreadable or empty target is an error. Likewise each of required-specs
-;; must exist in the specs directory, the reserved vocabulary must exist and be
-;; non-empty, and an unreadable or unrecognized spec is an error.
+;; Fails closed: each of lower.rkt, lower-c.rkt, abi.rkt, residual.rkt,
+;; residual-eval.rkt and prims.rkt must exist (a fileset omission must not make
+;; the check vacuous), and an unreadable or empty target is an error. Likewise
+;; each of required-specs must exist in the specs directory, the reserved
+;; vocabulary must exist and be non-empty, and an unreadable or unrecognized
+;; spec is an error.
 ;;
 ;; Usage: racket checks/check-emitter-purity.rkt [compiler-dir [specs-dir]]
 ;; (specs-dir defaults to the specs/ directory next to this script's checks/).
@@ -67,15 +71,15 @@
 (define denied-tokens
   '("NUM_ACCOUNTS" "AccountArray" "LedgerState" "deposit" "withdraw" "transfer" "freeze"
     "balances" "frozen" "ledger_ref"))
-(define required-targets '("lower.rkt" "lower-c.rkt" "abi.rkt" "residual.rkt" "prims.rkt"))
+(define required-targets '("lower.rkt" "lower-c.rkt" "abi.rkt" "residual.rkt" "residual-eval.rkt" "prims.rkt"))
 (define required-specs '("ledger.json" "ledger-v2.json" "q-schema.json" "queries.json"))
 (define short-name-length 4) ; derived names shorter than this apply to emitters only
 (define allowed-emitter-imports '("residual.rkt" "kir-sig.rkt" "lower.rkt"))
 (define closure-allowed
   '("lower.rkt" "lower-c.rkt" "lower-erl.rkt" "abi.rkt" "residual.rkt" "kir-sig.rkt"
-    "sequent.rkt" "diagnostics.rkt" "vc-scope.rkt"))
+    "diagnostics.rkt"))
 
-(define (target? name) (regexp-match? #px"^(lower.*|abi|residual|prims|kir-.*)\\.rkt$" name))
+(define (target? name) (regexp-match? #px"^(lower.*|abi|residual(-eval)?|prims|kir-.*)\\.rkt$" name))
 (define (emitter? name) (regexp-match? #px"^(lower.*|abi)\\.rkt$" name))
 
 ;; Reads every top-level form as syntax with line numbers; a leading #lang line
@@ -369,6 +373,10 @@
   (check-equal? vs '())
   (for ([r required-targets]) (check-not-false (member r names)))
   (check-not-false (member "kir-interp.rkt" names))
+  (check-not-false (member "residual-eval.rkt" names))
+  (check-true (target? "residual-eval.rkt"))
+  (check-false (emitter? "residual-eval.rkt") "the residual semantics is not an emitter")
+  (check-false (target? "not-residual-eval.rkt"))
   (check-false (member "compiler.rkt" names) "the template compiler is not a target until G1-12")
 
   (define (v-of text [name "lower-c.rkt"]) (purity-string text name))
@@ -389,6 +397,7 @@
   (check-equal? (v-of (string-append head "(define transferable 1) (define freezer 2) (define ledger_refs 3)\n")) '())
   ;; The denylist applies to non-emitter targets too; imports only to emitters.
   (check-equal? (length (v-of "#lang rosette\n(require \"kir-pe.rkt\")\n(define x \"withdraw\")\n" "kir-tv.rkt")) 1)
+  (check-equal? (length (v-of "#lang rosette\n(require \"prims.rkt\")\n(define (deposit x) x)\n" "residual-eval.rkt")) 1)
   ;; Imports: a disallowed sibling, a file path, a submod path, dynamic-require.
   (check-equal? (length (v-of "#lang racket/base\n(require \"kir-pe.rkt\")\n")) 1)
   (check-equal? (length (v-of "#lang racket/base\n(require (only-in \"../checks/x.rkt\" y))\n")) 1)
@@ -406,7 +415,8 @@
   (check-equal? cvs '())
   (for ([m '("lower-c.rkt" "lower-erl.rkt" "abi.rkt" "residual.rkt" "kir-sig.rkt")])
     (check-not-false (member m closure)))
-  (for ([m '("kir-interp.rkt" "kir-pe.rkt" "kir-dom.rkt" "kir-verify.rkt" "kir-tv.rkt" "prims.rkt")])
+  (for ([m '("kir-interp.rkt" "kir-pe.rkt" "kir-dom.rkt" "kir-verify.rkt" "kir-tv.rkt" "prims.rkt"
+             "residual-eval.rkt" "sequent.rkt" "vc-scope.rkt")])
     (check-false (member m closure)))
   ;; ... and a loaded-import leak is caught even when hidden from the reader
   ;; (an allowed module that itself requires the specializer), as is a direct
@@ -458,6 +468,11 @@
   (check-not-false (findf (lambda (v) (regexp-match? #rx"denied token \"accounts\" \\(a spec-declared name\\)" (violation-message v))) acc2))
   (check-equal? (length (vd (string-append head "(define (get-tenant_id x) x)\n") "abi.rkt")) 1)
   (check-equal? (length (vd "#lang racket/base\n(define amount 1)\n" "kir-interp.rkt")) 1)
+  ;; G2-03: the residual semantics is a non-emitter target under the derived
+  ;; list too (long names denied, short ones not), and is clean as shipped.
+  (check-not-false (member "residual-eval.rkt" names2))
+  (check-equal? (length (vd "#lang rosette\n(define (eval-res amount) amount)\n" "residual-eval.rkt")) 2)
+  (check-equal? (vd "#lang rosette\n(define (f) (list 'to 'from))\n" "residual-eval.rkt") '())
   ;; ... but not in a test submodule (fixed tokens still are), and short names
   ;; apply to emitters only.
   (check-equal? (vd (string-append head "(module+ test (define x '(accounts 2)))\n")) '())

@@ -22,8 +22,9 @@
 ;;         optional parameter whose default is tainted;
 ;;     Names are tracked by spelling, ignoring scope, so the lint over-approximates.
 ;;     Submodules (module+ / module / module*) are not linted.
-;;  2. the module refers to residual.rkt or kir-pe.rkt anywhere (the definition
-;;     must not depend on the residual IR or on the specializer).
+;;  2. the module refers to residual.rkt, residual-eval.rkt or kir-pe.rkt anywhere
+;;     (the definition must not depend on the residual IR, on its semantics, which
+;;     TV1 compares against this interpreter, or on the specializer).
 ;;
 ;; It fails closed: a missing or empty file, an unreadable file, or a file with no
 ;; (define (k-eval ...) ...) is an error.
@@ -35,7 +36,7 @@
 (struct violation (line message) #:transparent)
 
 (define seed-names '(k-eval k-transition k-step k-valid-state term-value env path))
-(define forbidden-modules '("residual.rkt" "kir-pe.rkt"))
+(define forbidden-modules '("residual.rkt" "residual-eval.rkt" "kir-pe.rkt"))
 (define submodule-heads '(module+ module module*))
 (define let-heads '(let let* letrec letrec* let-values let*-values letrec-values))
 
@@ -314,6 +315,9 @@
   (check-true (flags? "(require \"residual.rkt\")\n"))
   (check-true (flags? "(require (only-in \"../compiler/kir-pe.rkt\" specialize))\n"))
   (check-true (flags? "(require (prefix-in r: \"residual.rkt\"))\n"))
+  (check-true (flags? "(require \"residual-eval.rkt\")\n"))
+  (check-true (flags? "(require (prefix-in r: \"residual-eval.rkt\"))\n"))
+  (check-true (flags? "(require (only-in \"../compiler/residual-eval.rkt\" eval-res))\n"))
   (check-equal? (lint "(require \"not-residual.rkt\")\n") '())
   ;; Submodules are not linted for host tests.
   (check-equal? (lint "(module+ test (when (k-eval 1 2 3 4 5) 1))\n") '())

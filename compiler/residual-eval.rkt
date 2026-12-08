@@ -40,12 +40,47 @@
   (for/list ([a (block-results b)]) (eval-atom a inner)))
 
 (module+ test
-  (require rackunit (only-in "prims.rkt" prim-names) (submod "residual.rkt" test))
+  (require rackunit (only-in "prims.rkt" prim-names prim-table prim-entry-name prim-entry-args
+                             prim-entry-result)
+           (submod "residual.rkt" test))
   (current-bitwidth #f)
 
   ;; residual.rkt keeps its own op table (it may not require prims.rkt); the two
   ;; name the same ops in the same order.
   (check-equal? residual-ops prim-names)
+
+  ;; ... and residual-wf types every op with prims.rkt's signature (G2-03: the
+  ;; op-sort half of F8 stays a local table in residual.rkt for emitter purity,
+  ;; so it is pinned here). Prim sorts map int -> i64, bool -> bool; an `any`
+  ;; arg/result is instantiated at both i64 and bool. For each instance a
+  ;; one-bind program with params of the declared arg sorts is accepted with the
+  ;; declared result sort, rejected (bind-sort) with the other result sort, and
+  ;; rejected (ill-sorted) when any one arg sort is flipped or an arg is dropped.
+  (define (flip t) (if (eq? t 'i64) 'bool 'i64))
+  (define (one-bind op arg-sorts res-sort)
+    (define xs (for/list ([i (in-range (length arg-sorts))]) (string->symbol (format "a~a" i))))
+    (prog 'pin (for/list ([x xs] [t arg-sorts]) (param x t)) (tuple xs) 'o
+          (block (list (bind (list (param 'r res-sort)) (prim-rhs op xs))) '(r))))
+  (define instances
+    (for*/list ([e prim-table]
+                [s '(i64 bool)]
+                #:when (or (eq? s 'i64)
+                           (memq 'any (cons (prim-entry-result e) (prim-entry-args e)))))
+      (define (inst t) (case t [(int) 'i64] [(bool) 'bool] [(any) s]))
+      (list (prim-entry-name e) (map inst (prim-entry-args e)) (inst (prim-entry-result e)))))
+  (check-equal? (length instances) (add1 (length prim-names)) "select has two instances")
+  (for ([in instances])
+    (define op (car in))
+    (define args (cadr in))
+    (define res (caddr in))
+    (define p (one-bind op args res))
+    (check-equal? (residual-wf p) p (format "~a ~s -> ~a" op args res))
+    (check-exn #rx"bind-sort" (lambda () (residual-wf (one-bind op args (flip res)))))
+    (for ([i (in-range (length args))])
+      (define bad (for/list ([t args] [j (in-naturals)]) (if (= i j) (flip t) t)))
+      (check-exn #rx"ill-sorted" (lambda () (residual-wf (one-bind op bad res)))
+                 (format "~a ~s" op bad)))
+    (check-exn #rx"ill-sorted" (lambda () (residual-wf (one-bind op (cdr args) res)))))
 
   ;; eval-res on concrete inputs.
   (check-equal? (eval-res step '(10 20 #f 0 3)) '(7 23 #f 0))
