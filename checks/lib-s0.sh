@@ -67,10 +67,10 @@ s0_assert() {
   fi
   printf '%s\n' "$_s0_out"
   _s0_bad=0
-  if _s0_v=$(_s0_get version) && printf '%s\n' "$_s0_v" | grep -q '^8\.0\.'; then
+  if _s0_v=$(_s0_get version) && printf '%s\n' "$_s0_v" | grep -qx '8\.0\.46'; then
     echo "S0 ok version=$_s0_v"
   else
-    echo "S0 MISMATCH version: expected 8.0.*, got ${_s0_v:-<missing>}"; _s0_bad=1
+    echo "S0 MISMATCH version: expected 8.0.46, got ${_s0_v:-<missing>}"; _s0_bad=1
   fi
   _s0_n=0
   while read -r _s0_name _s0_want; do

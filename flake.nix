@@ -1,9 +1,9 @@
 {
   description = "Ledger projection compiler, Q-IR query verifier, and offline qualification";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  # FG prod is Aurora MySQL 3.08.0 (MySQL 8.0.39-compatible); mysql80 left nixpkgs-unstable at EOL,
-  # so it comes from the last stable release that ships it (8.0.42, closest cached 8.0.x).
-  inputs.nixpkgs-mysql80.url = "github:NixOS/nixpkgs/nixos-24.11";
+  # FG prod is Aurora MySQL 3.14.0 (MySQL 8.0.46-compatible); mysql80 left nixpkgs-unstable at EOL,
+  # so it comes from nixos-25.11, whose mysql80 is 8.0.46 (the same 8.0.x as prod, binary-cached).
+  inputs.nixpkgs-mysql80.url = "github:NixOS/nixpkgs/nixos-25.11";
   inputs.rosette = { url = "github:emina/rosette/373c8c35e4a7667f38fce10cf0b74ae17de07f1d"; flake = false; };
   outputs = { self, nixpkgs, nixpkgs-mysql80, rosette }:
     let
@@ -52,7 +52,7 @@
         ++ nixpkgs.lib.optional (p.postgresql ? dev) p.postgresql.dev
         ++ nixpkgs.lib.optional (p.postgresql ? lib) p.postgresql.lib
         ++ nixpkgs.lib.optional (p.postgresql ? pg_config) p.postgresql.pg_config;
-      # MySQL 8.0 (FG prod is Aurora 3.08.0 = 8.0.39): mysql80 8.0.42 from the pinned nixos-24.11 input.
+      # MySQL 8.0 (FG prod is Aurora 3.14.0 = 8.0.46): mysql80 8.0.46 from the pinned nixos-25.11 input.
       mysqlDeps = p: [ nixpkgs-mysql80.legacyPackages.${p.stdenv.hostPlatform.system}.mysql80 ];
       dbSandbox = [ ./nix/db-sandbox.sh ];
       # G2-02: pre-initialized data dirs, built once per (server package, nix/db-sandbox.sh) and

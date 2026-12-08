@@ -20,10 +20,11 @@ setup() {
 setup pg
 setup mysql
 psql -X -v ON_ERROR_STOP=1 -tAc "SELECT (NULL = NULL) IS NULL, 'abc' LIKE 'a%'" | grep -qx 't|t'
-# MySQL: three-valued NULL, case-insensitive default collation, LIKE.
+# MySQL: three-valued NULL, case-insensitive default collation, LIKE, and exactly prod's 8.0.46
+# (Aurora 3.14.0; G2-00b). A different pinned mysql80 turns this red.
 out=$(mysql -N -B -e "SELECT (NULL = NULL) IS NULL, 'ABC' = 'abc', 'abc' LIKE 'a%', @@version, @@collation_server, @@skip_networking")
 printf '%s\n' "$out"
-printf '%s\n' "$out" | grep -q '^1	1	1	8\.0\.[0-9]*	utf8mb4_0900_ai_ci	1$'
+printf '%s\n' "$out" | grep -q '^1	1	1	8\.0\.46	utf8mb4_0900_ai_ci	1$'
 # Reference session S0 (G2-01): a fresh mysql_s0 session prints and asserts every S0 value.
 . checks/lib-s0.sh
 s0_assert mysql_s0 || { echo "FAIL db-sandbox: S0 assertion on a mysql_s0 session" >&2; exit 1; }
