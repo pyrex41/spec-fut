@@ -134,7 +134,7 @@
 ;; followed (a newtype erases to its int). Every type gets a known constructor and
 ;; its key set; the single-word constructors are checked in full. The bodies of
 ;; the others are the elaborator's (G2-15): they cannot enter a signature here.
-(define (ctor-of u) (for/first ([k (in-hash-keys u)] #:when (assq k type-ctors)) k))
+(define (ctor-of u) (for/first ([k (sort (hash-keys u) symbol<?)] #:when (assq k type-ctors)) k))
 (define (check-type types where t [seen '()])
   (cond
     [(string? t)
@@ -245,9 +245,9 @@
   (unless (hash-has-key? spec 'signature)
     (fail "missing" "spec has no signature; the signature block is required"))
   (define types (need-obj "types" (hash-ref spec 'types (hasheq))))
-  (for ([(k t) (in-hash types)])
+  (for ([k (sort (hash-keys types) symbol<?)])
     (ident (format "types key ~a" k) (symbol->string k) type-name-rx)
-    (check-type types (format "types.~a" k) t))
+    (check-type types (format "types.~a" k) (hash-ref types k)))
   (define s (need-obj "signature" (hash-ref spec 'signature)))
   (only-keys "signature" s '(state selector input output contracts) '(effects assumes))
   (define state (hash-ref s 'state))
@@ -272,7 +272,7 @@
   (define outputs (for/list ([h (array "signature.output.fields" (hash-ref out 'fields '()))] [i (in-naturals)])
                     (port types (format "signature.output.fields[~a]" i) h 'output)))
   (define reject-values (need-obj "signature.output.reject_values" (hash-ref out 'reject_values (hasheq))))
-  (for ([(k v) (in-hash reject-values)])
+  (for ([k (sort (hash-keys reject-values) symbol<?)] #:when #t [v (in-value (hash-ref reject-values k))])
     (define o (or (findf (lambda (p) (equal? (sig-port-name p) (symbol->string k))) outputs)
                   (fail "shape" "signature.output.reject_values names no output field ~a" k)))
     (unless (and (exact-integer? v) (<= (sig-port-min o) v (sig-port-max o)))
