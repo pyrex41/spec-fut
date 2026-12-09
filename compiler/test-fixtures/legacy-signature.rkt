@@ -26,7 +26,8 @@
 
 (module+ test
   (require rackunit json racket/runtime-path "../kir-sig.rkt" "../diagnostics.rkt"
-           (only-in "../kir-contracts.rkt" check-contracts! sig-conserved sig-contract-coefficient))
+           (only-in "../kir-contracts.rkt" check-contracts! sig-conserved sig-contract-coefficient)
+           (only-in "../spec-compat.rkt" check-spec-compat!))
   (define-runtime-path v1-path "../../specs/ledger.json")
   (define-runtime-path v2-path "../../specs/ledger-v2.json")
   (define (load p) (call-with-input-file p read-json))
@@ -80,14 +81,24 @@
     (check-equal? (for/list ([c '("credit" "debit" "preserve")]) (sig-contract-coefficient s c))
                   '(1 -1 0))
     (check-equal? (sig-field-delta (sig-conserved s)) "amount")
-    ;; len != accounts is rejected (control: len 5, accounts 4).
+    ;; G2-13: a G1 spec's sig has empty G2 slots (no types, outputs, ports or
+    ;; assumes; every field and port untyped), so it is the G1 parse unchanged.
+    (check-equal? (list (sig-types s) (sig-outputs s) (sig-reject-values s) (sig-ports s) (sig-assumes s))
+                  (list (hasheq) '() (hasheq) '() '()))
+    (check-equal? (map sig-field-type (sig-fields s)) '(#f #f))
+    (check-equal? (map sig-port-type (cons (sig-selector s) (sig-inputs s))) '(#f #f #f #f))
+    ;; len != accounts is rejected (control: len 5, accounts 4). Since G2-13
+    ;; per-field lengths may differ, so the signature parses and the rejection
+    ;; is the alias check's (G2-07, spec-compat.rkt; kir-verify calls it).
     (define bad (hash-set spec 'signature
                           (hash-set (legacy-signature 4) 'state
                                     (list-update (hash-ref (legacy-signature 4) 'state) 0
                                                  (lambda (h) (hash-set h 'len 5))))))
+    (define bad-sig (parse-signature bad))
+    (check-equal? (map sig-field-len (sig-fields bad-sig)) '(5 4))
     (check-exn (lambda (e) (and (exn:diagnostic? e)
-                                (equal? (hash-ref (exn:diagnostic-payload e) 'rule) "len")))
-               (lambda () (parse-signature bad))))
+                                (equal? (hash-ref (exn:diagnostic-payload e) 'rule) "accounts")))
+               (lambda () (check-spec-compat! bad bad-sig))))
 
   ;; The single-account fixture used by compiler.rkt's tests validates.
   (check-equal? (sig-diag-keys (parse-signature
