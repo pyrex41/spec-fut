@@ -7,5 +7,9 @@
       { "word": "to", "mod": { "len": "balances" } }
     ],
     "migration_reject": ["and", ["=", "event", 2], [">", "amount", 100]]
+  },
+  "probe": {
+    "in": { "event": 0, "to": 1, "amount": 7 },
+    "out": { "balances": [[1, 7]] }
   }
 }

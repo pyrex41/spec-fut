@@ -32,9 +32,26 @@
 ;;          the migration-reject guard, translated to a residual predicate over
 ;;          the event words and lowered by lower-c.rkt (kind 'predicate).
 ;; It needs platform.h (PlatCtx, plat_rand_u64) included first.
+;;
+;; The Solo5 probe (G2-12; G2-DESIGN F3). The sidecar may also hold
+;; {"probe": {"in": Leaves, "out": Leaves, "tag": <int64>}}: one request frame
+;; and the reply frame expected for it, by leaf name. Every word not named is 0.
+;;   Leaves {<scalar>: <int64>, <state field>: [[<index>, <int64>] ...]}
+;;          "in" may name the scalar words (selector and inputs) and state
+;;          cells; "out" names state cells only (the reply frame is the state
+;;          words, then the tag). An index is 0 .. len-1, so a sparse probe
+;;          serves every width of the same spec. "tag" (default 0) is the
+;;          reply's tag word.
+;; The expected words are data: harness-gen never computes them, so a wrong
+;; expected word makes the mock fail. kir_probe.h defines
+;;   KIR_PROBE_IN_WORDS, KIR_PROBE_OUT_WORDS   (checked against kir_abi.h by
+;;                                              checks/solo5-mock.c)
+;;   static const int64_t PROBE_IN[], PROBE_OUT[]   the two whole frames.
+;; The command line writes kir_dst.h when the sidecar has `dst` and
+;; kir_probe.h when it has `probe`.
 (require racket/list racket/match racket/string racket/file json
          "kir-sig.rkt" "residual.rkt" (only-in "lower-c.rkt" lower-c-function))
-(provide harness-dst-h dst-reject-prog dst-draws)
+(provide harness-dst-h harness-probe-h probe-frames dst-reject-prog dst-draws)
 
 (define (fail fmt . args) (error 'harness-gen (apply format fmt args)))
 
@@ -130,7 +147,7 @@
 ;; spec, harness: jsexprs. -> the text of kir_dst.h.
 (define (harness-dst-h spec harness)
   (define s (parse-signature spec))
-  (only-keys "harness" harness '(dst))
+  (only-keys "harness" harness '(dst) '(probe))
   (define dst (hash-ref harness 'dst))
   (only-keys "harness.dst" dst '(draws migration_reject))
   (define draws (dst-draws s dst))
@@ -158,22 +175,93 @@
    (lower-c-function reject "kir_dst_reject" 'predicate)
    "#endif\n"))
 
+;; ---- Solo5 probe (G2-12) ------------------------------------------------
+
+(define (int64? v) (and (exact-integer? v) (<= int64-min v int64-max)))
+
+;; leaves: the "in" or "out" object. frame: sig-in-words or sig-out-words.
+;; -> hash from word key (list name index-or-#f) to value.
+(define (probe-leaves s where leaves frame)
+  (unless (obj? leaves) (fail "~a must be a JSON object" where))
+  (define scalars (for/list ([w frame] #:when (and (first w) (not (second w)))) (first w)))
+  (for/fold ([acc (hash)]) ([(k v) (in-hash leaves)])
+    (define name (symbol->string k))
+    (define w (format "~a.~a" where name))
+    (define f (findf (lambda (f) (equal? (sig-field-name f) name)) (sig-fields s)))
+    (cond
+      [f
+       (unless (list? v) (fail "~a is a state field: give [[index, value] ...], got ~s" w v))
+       (for/fold ([acc acc]) ([cell v])
+         (match cell
+           [(list (? exact-integer? i) (? int64? x))
+            (unless (< -1 i (sig-field-len f))
+              (fail "~a index ~a is outside 0..~a" w i (sub1 (sig-field-len f))))
+            (when (hash-has-key? acc (list name i)) (fail "~a names cell ~a twice" w i))
+            (hash-set acc (list name i) x)]
+           [_ (fail "~a cells must be [index, int64 value], got ~s" w cell)]))]
+      [(member name scalars)
+       (unless (int64? v) (fail "~a must be an int64, got ~s" w v))
+       (hash-set acc (list name #f) v)]
+      [(member name (append (sig-state-names s) (sig-input-names s)
+                            (list (sig-port-name (sig-selector s)))))
+       (fail "~a is not a word of this frame (the reply frame has only state words and the tag)" w)]
+      [else (fail "~a is not a name of the signature" w)])))
+
+;; -> (values in-words out-words): the whole frames as int64 lists.
+(define (probe-frames s probe)
+  (only-keys "harness.probe" probe '(in out) '(tag))
+  (define tag (hash-ref probe 'tag 0))
+  (unless (int64? tag) (fail "harness.probe.tag must be an int64, got ~s" tag))
+  (define in (probe-leaves s "harness.probe.in" (hash-ref probe 'in) (sig-in-words s)))
+  (define out (probe-leaves s "harness.probe.out" (hash-ref probe 'out) (sig-out-words s)))
+  (values (for/list ([w (sig-in-words s)]) (hash-ref in w 0))
+          (for/list ([w (sig-out-words s)]) (if (first w) (hash-ref out w 0) tag))))
+
+;; spec, harness: jsexprs. -> the text of kir_probe.h.
+(define (harness-probe-h spec harness)
+  (define s (parse-signature spec))
+  (only-keys "harness" harness '(probe) '(dst))
+  (define-values (in out) (probe-frames s (hash-ref harness 'probe)))
+  (define (arr name ws)
+    (format "static const int64_t ~a[~a] = {~a};" name (length ws)
+            (string-join (map c-int64 ws) ", ")))
+  (string-append
+   (string-join
+    (list "/* Generated Solo5 probe (compiler/harness-gen.rkt). DO NOT EDIT. */"
+          "#ifndef KIR_PROBE_H"
+          "#define KIR_PROBE_H"
+          "#include <stdint.h>"
+          (format "#define KIR_PROBE_IN_WORDS ~a" (length in))
+          (format "#define KIR_PROBE_OUT_WORDS ~a" (length out))
+          "/* One request frame and the reply frame expected for it. */"
+          (arr "PROBE_IN" in)
+          (arr "PROBE_OUT" out)
+          "#endif")
+    "\n")
+   "\n"))
+
 (module+ main
   (define args (vector->list (current-command-line-arguments)))
   (match args
     [(list spec-path harness-path out)
      (define spec (call-with-input-file spec-path read-json))
      (define harness (call-with-input-file harness-path read-json))
-     (define text (harness-dst-h spec harness))
+     (unless (and (obj? harness) (or (hash-has-key? harness 'dst) (hash-has-key? harness 'probe)))
+       (fail "harness has neither dst nor probe"))
+     (define dst-text (and (hash-has-key? harness 'dst) (harness-dst-h spec harness)))
+     (define probe-text (and (hash-has-key? harness 'probe) (harness-probe-h spec harness)))
      (make-directory* out)
-     (display-to-file text (build-path out "kir_dst.h") #:exists 'replace)]
+     (when dst-text (display-to-file dst-text (build-path out "kir_dst.h") #:exists 'replace))
+     (when probe-text (display-to-file probe-text (build-path out "kir_probe.h") #:exists 'replace))]
     [_ (eprintf "usage: racket compiler/harness-gen.rkt <spec.json> <harness.json> <out-dir>\n")
        (exit 2)]))
 
 (module+ test
   (require rackunit racket/runtime-path
            (only-in "kir-interp.rkt" k-eval k-env) (only-in "kir-dom.rkt" D-conc)
-           (only-in "sequent.rkt" term-value) (only-in "residual-eval.rkt" eval-res))
+           (only-in "sequent.rkt" term-value) (only-in "residual-eval.rkt" eval-res)
+           (only-in "kir-interp.rkt" k-step) (only-in "compiler.rkt" checked-ledger)
+           (only-in "../specs/ledger-policy.rkt" rules))
   (define-runtime-path ledger-path "../specs/ledger.json")
   (define-runtime-path ledger-v2-path "../specs/ledger-v2.json")
   (define-runtime-path harness-path "../specs/ledger.harness.json")
@@ -271,4 +359,72 @@
   (gen-exn #rx"unsupported migration_reject form" (with-dst 'migration_reject '("<" "amount" 0)))
   (gen-exn #rx"invalid K-IR literal" (with-dst 'migration_reject '(">" "amount" -1)))
   (gen-exn #rx"must be a guard" (with-dst 'migration_reject "amount"))
-  (gen-exn #rx"compares integers" (with-dst 'migration_reject '("=" #t 1))))
+  (gen-exn #rx"compares integers" (with-dst 'migration_reject '("=" #t 1)))
+
+  ;; ---- Solo5 probe (G2-12) ----
+  ;; kir_dst.h does not depend on the probe block (the dst digest is pinned).
+  (check-equal? (harness-dst-h spec harness) (harness-dst-h spec (hash-remove harness 'probe)))
+  ;; The shipped probe: deposit 7 into cell 1 of a zero state. In: event=0,
+  ;; to=1, amount=7, every other word 0 (state 0-7, event 8, from 9, to 10,
+  ;; amount 11). Out: balances[1]=7, every other word and the tag 0.
+  (check-equal?
+   (harness-probe-h spec harness)
+   (string-append
+    "/* Generated Solo5 probe (compiler/harness-gen.rkt). DO NOT EDIT. */\n"
+    "#ifndef KIR_PROBE_H\n#define KIR_PROBE_H\n#include <stdint.h>\n"
+    "#define KIR_PROBE_IN_WORDS 12\n#define KIR_PROBE_OUT_WORDS 9\n"
+    "/* One request frame and the reply frame expected for it. */\n"
+    "static const int64_t PROBE_IN[12] = {INT64_C(0), INT64_C(0), INT64_C(0), INT64_C(0), "
+    "INT64_C(0), INT64_C(0), INT64_C(0), INT64_C(0), INT64_C(0), INT64_C(0), INT64_C(1), INT64_C(7)};\n"
+    "static const int64_t PROBE_OUT[9] = {INT64_C(0), INT64_C(7), INT64_C(0), INT64_C(0), "
+    "INT64_C(0), INT64_C(0), INT64_C(0), INT64_C(0), INT64_C(0)};\n"
+    "#endif\n"))
+  (check-equal? (harness-probe-h (call-with-input-file ledger-v2-path read-json) harness)
+                (harness-probe-h spec harness))
+  (check-equal? (harness-probe-h spec (hash-remove harness 'dst)) (harness-probe-h spec harness))
+  ;; The sparse probe follows the spec's width (5 cells: 14 and 11 words).
+  (define wide-probe (harness-probe-h (widen spec 5) harness))
+  (check-regexp-match #rx"#define KIR_PROBE_IN_WORDS 14\n#define KIR_PROBE_OUT_WORDS 11\n" wide-probe)
+  (check-regexp-match
+   #px"PROBE_IN\\[14\\] = \\{(INT64_C\\(0\\), ){12}INT64_C\\(1\\), INT64_C\\(7\\)\\};" wide-probe)
+  (check-regexp-match
+   #px"PROBE_OUT\\[11\\] = \\{INT64_C\\(0\\), INT64_C\\(7\\)(, INT64_C\\(0\\)){9}\\};" wide-probe)
+  ;; The probe is data, not computed; here it is cross-checked against K-IR's
+  ;; own step (kir-interp under D-conc, over the elaborated ledger clauses).
+  (define probe (hash-ref harness 'probe))
+  (define (probe-agrees? sp pr)
+    (define sg (parse-signature sp))
+    (define-values (in out) (probe-frames sg pr))
+    (define-values (cells scalars) (split-at in (for/sum ([f (sig-fields sg)]) (sig-field-len f))))
+    (define fields (let loop ([fs (sig-fields sg)] [ws cells])
+                     (if (null? fs) '()
+                         (let-values ([(a b) (split-at ws (sig-field-len (car fs)))]) (cons a (loop (cdr fs) b))))))
+    (define r (k-step D-conc sg (checked-ledger sp rules) (k-env sg fields (car scalars) (cdr scalars))))
+    (equal? (append (append* (drop-right r 1)) (list (last r))) out))
+  (check-true (probe-agrees? spec probe))
+  ;; (At 5 cells the same sparse probe runs against the real guest in the
+  ;; width control, checks/check-abi-width.sh, on a width-spec with its own guards.)
+  (check-false (probe-agrees? spec (hash-set probe 'out (hasheq 'balances '((1 8))))) "a wrong word disagrees")
+  ;; Every int64 is a valid word; INT64_MIN has no literal.
+  (define-values (_i o) (probe-frames s (hasheq 'in (hasheq) 'out (hasheq 'frozen (list (list 3 int64-min))) 'tag -1)))
+  (check-equal? o (list 0 0 0 0 0 0 0 int64-min -1))
+  (check-regexp-match #rx"\\(-INT64_C\\(9223372036854775807\\) - 1\\)"
+                      (harness-probe-h spec (hasheq 'probe (hasheq 'in (hasheq 'amount int64-min) 'out (hasheq)))))
+  ;; Fail closed.
+  (define (probe-exn rx pr) (check-exn rx (lambda () (harness-probe-h spec (hash-set harness 'probe pr)))))
+  (probe-exn #rx"harness.probe has no out" (hasheq 'in (hasheq)))
+  (probe-exn #rx"harness.probe has unknown key" (hash-set probe 'expect 1))
+  (probe-exn #rx"probe.in.nope is not a name of the signature" (hash-set probe 'in (hasheq 'nope 1)))
+  (probe-exn #rx"probe.out.amount is not a word of this frame" (hash-set probe 'out (hasheq 'amount 7)))
+  (probe-exn #rx"index 4 is outside 0..3" (hash-set probe 'out (hasheq 'balances '((4 7)))))
+  (probe-exn #rx"index -1 is outside" (hash-set probe 'out (hasheq 'balances '((-1 7)))))
+  (probe-exn #rx"names cell 1 twice" (hash-set probe 'out (hasheq 'balances '((1 7) (1 7)))))
+  (probe-exn #rx"is a state field: give" (hash-set probe 'out (hasheq 'balances 7)))
+  (probe-exn #rx"cells must be \\[index, int64 value\\]" (hash-set probe 'out (hasheq 'balances '((1 #t)))))
+  (probe-exn #rx"cells must be" (hash-set probe 'out (hasheq 'balances (list (list 1 (add1 int64-max))))))
+  (probe-exn #rx"probe.in.to must be an int64" (hash-set probe 'in (hasheq 'to (add1 int64-max))))
+  (probe-exn #rx"probe.in.to must be an int64" (hash-set probe 'in (hasheq 'to "1")))
+  (probe-exn #rx"probe.tag must be an int64" (hash-set probe 'tag 1.5))
+  (probe-exn #rx"harness.probe.in must be a JSON object" (hash-set probe 'in '()))
+  (check-exn #rx"harness has no probe" (lambda () (harness-probe-h spec (hash-remove harness 'probe))))
+  (check-exn #rx"harness has unknown key" (lambda () (harness-probe-h spec (hash-set harness 'extra 1)))))

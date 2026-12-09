@@ -235,7 +235,11 @@
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
           [ p.maude ] [] "sh checks/check-rollout.sh";
         layout = check "layout-check" (layout ++ [ ./checks/check-layout.sh ./checks/check-layout.rkt ]) [] [] "sh checks/check-layout.sh";
-        solo5-abi = check "solo5-abi-check" (core ++ solo5 ++ [ ./checks/check-solo5.sh ./checks/solo5-mock.c ]) [] [] "sh checks/check-solo5.sh";
+        # G2-12: the mock's probe frames come from the harness sidecar's `probe`
+        # block through compiler/harness-gen.rkt (kir_probe.h).
+        solo5-abi = check "solo5-abi-check" (core ++ solo5 ++ [
+          ./checks/check-solo5.sh ./checks/solo5-mock.c ./compiler/harness-gen.rkt ./specs/ledger.harness.json
+        ]) [] [] "sh checks/check-solo5.sh";
         # G2-11: the event draws and the migration predicate come from the harness
         # sidecar through compiler/harness-gen.rkt (kir_dst.h).
         dst = check "dst-check" (core ++ rollout ++ native ++ [

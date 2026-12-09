@@ -24,9 +24,10 @@
 ;;         names and `module`;
 ;;       Q-IR schema (`tables`): table and column names;
 ;;       Q-IR queries (`queries`): query names and parameter names;
-;;       harness sidecars (exactly `dst`, G2-11): each dst.draws[].word, each
-;;         {"len": f} modulus field f, and the scalar names in
-;;         dst.migration_reject (operands, not operators);
+;;       harness sidecars (`dst`, optionally with `probe`; G2-11, G2-12): each
+;;         dst.draws[].word, each {"len": f} modulus field f, the scalar names
+;;         in dst.migration_reject (operands, not operators), and the leaf
+;;         names (keys) of probe.in and probe.out (not their numbers);
 ;;       layout specs (only numbers): none.
 ;;     Any other spec shape, or an unknown top-level key in a K-IR spec, is an
 ;;     error, so a new kind of spec (G2 types/ports) cannot silently add no
@@ -220,8 +221,18 @@
                                  [k (in-naturals)])
                         (unless (pair? p) (spec-error file "~a.params[~a] must be a non-empty array" w k))
                         (nm (format "~a.params[~a] name" w k) (car p))))))]
-    [(equal? keys '(dst)) ; harness sidecar (G2-11)
+    [(or (equal? keys '(dst)) (equal? keys '(dst probe))) ; harness sidecar (G2-11, G2-12)
      (define d (need-hash file "dst" (hash-ref j 'dst)))
+     (define probe-names
+       (if (hash-has-key? j 'probe)
+           (let ([pr (need-hash file "probe" (hash-ref j 'probe))])
+             (for ([k (sort (hash-keys pr) symbol<?)] #:unless (memq k '(in out tag)))
+               (spec-error file "harness sidecar has probe key ~a, which the purity check does not know; extend spec-names-of-file" k))
+             (append* (for/list ([side '(in out)])
+                        (define w (format "probe.~a" side))
+                        (for/list ([k (sort (hash-keys (need-hash file w (need-ref file "probe" pr side))) symbol<?)])
+                          (nm (format "~a key" w) (symbol->string k))))))
+           '()))
      (for ([k (sort (hash-keys d) symbol<?)] #:unless (memq k '(draws migration_reject)))
        (spec-error file "harness sidecar has dst key ~a, which the purity check does not know; extend spec-names-of-file" k))
      (append
@@ -237,7 +248,8 @@
                   [(and (pair? g) (string? (car g)))
                    (append* (for/list ([a (cdr g)] [i (in-naturals 1)]) (walk a (format "~a[~a]" where i))))]
                   [else (spec-error file "~a must be a name, a number or an [operator, operand ...] array" where)]))
-          '()))]
+          '())
+      probe-names)]
     [(and (pair? keys) (for/and ([v (in-hash-values j)]) (number-ish? v))) '()] ; layout: no names
     [else (spec-error file "unrecognized spec shape (top-level keys ~a); extend spec-names-of-file" keys)]))
 
@@ -466,6 +478,13 @@
   (define reserved (read-reserved-vocab))
   (define snames (spec-names (spec-files specs-dir)))
   (define derived (derived-tokens snames reserved))
+  ;; The harness sidecar declares no name of its own (G2-12: its dst and probe
+  ;; names are all ledger.json's), so it leaves the derived list unchanged.
+  (check-equal? (spec-names (filter (lambda (f) (not (regexp-match? #rx"harness[.]json$" (path->string f))))
+                                    (spec-files specs-dir)))
+                snames)
+  (check-not-false (findf (lambda (f) (regexp-match? #rx"ledger[.]harness[.]json$" (path->string f)))
+                          (spec-files specs-dir)))
   ;; The shipped specs' names, including the Q-IR table name `accounts`, are denied.
   (for ([n '("accounts" "amount" "balance" "credit" "debit" "event" "preserve" "to"
              "ledger_ref_v2" "tenant_id" "transfers" "list_unfrozen_accounts")])
@@ -527,6 +546,17 @@
                                  " {\"word\": \"slot\", \"mod\": {\"len\": \"cells\"}, \"add\": -1}],"
                                  " \"migration_reject\": [\"and\", [\"=\", \"kind\", 2], [\">\", \"qty\", 100]]}}"))
     (check-equal? (spec-names-of-file (build-path tmp "h.json")) '("kind" "slot" "cells" "kind" "qty"))
+    (put "h5.json" (string-append "{\"dst\": {\"draws\": [{\"word\": \"kind\", \"mod\": 4}]},"
+                                  " \"probe\": {\"in\": {\"slot\": 1, \"kind\": 0}, \"out\": {\"cells\": [[1, 7]]}, \"tag\": 0}}"))
+    (check-equal? (spec-names-of-file (build-path tmp "h5.json")) '("kind" "kind" "slot" "cells"))
+    (put "h6.json" "{\"dst\": {\"draws\": []}, \"probe\": {\"in\": {}, \"out\": {}, \"expect\": 1}}")
+    (check-exn #rx"probe key expect" (lambda () (spec-names-of-file (build-path tmp "h6.json"))))
+    (put "h7.json" "{\"dst\": {\"draws\": []}, \"probe\": {\"in\": {\"a-b\": 1}, \"out\": {}}}")
+    (check-exn #rx"must be a name" (lambda () (spec-names-of-file (build-path tmp "h7.json"))))
+    (put "h8.json" "{\"dst\": {\"draws\": []}, \"probe\": {\"in\": {}}}")
+    (check-exn #rx"out" (lambda () (spec-names-of-file (build-path tmp "h8.json"))))
+    (put "h9.json" "{\"probe\": {\"in\": {}, \"out\": {}}}")
+    (check-exn #rx"unrecognized spec shape" (lambda () (spec-names-of-file (build-path tmp "h9.json"))))
     (put "h2.json" "{\"dst\": {\"draws\": [], \"probe\": {}}}")
     (check-exn #rx"dst key probe" (lambda () (spec-names-of-file (build-path tmp "h2.json"))))
     (put "h3.json" "{\"dst\": {\"draws\": [{\"word\": \"a-b\", \"mod\": 4}]}}")

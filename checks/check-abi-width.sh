@@ -17,7 +17,8 @@
 #              5-cell oracle corpus (checks/oracle.rkt) exactly, exit 0
 #   erlang     the 5-cell module compiles with erlc -Werror, abi() reports 5-word
 #              state tuples, and ledger_wide:step replays the oracle terms
-#   solo5      worker_app.c + platform_solo5.c (-ffreestanding) + solo5-mock.c
+#   solo5      worker_app.c + platform_solo5.c (-ffreestanding) + solo5-mock.c,
+#              probe frames from the unedited harness sidecar (kir_probe.h)
 #   dst        platform_dst.c with the 5-cell v1 and v2 workers: 2000 schedules
 # The source tree is never written; everything goes under <scratch-dir>.
 set -u
@@ -75,10 +76,13 @@ io:format("RESULT ~w ~w ~w~n",[Cells,length(Cases),Bad]), halt().' 2>&1 | sed -n
   else bad "erlang: (cells cases mismatches) = '$r'"; fi
 else bad "erlc -Werror: $(head -5 "$C/erlc.log")"; fi
 
-# solo5: the guest against the mock, unedited sources.
-if cc -std=c99 -Wall -Wextra -Werror -ffreestanding -I"$C/v1" -Iworker -c worker/worker_app.c -o "$C/s-worker.o" > "$C/solo5-cc.log" 2>&1 \
+# solo5: the guest against the mock, unedited sources; kir_probe.h from the
+# 5-cell spec and the unedited harness sidecar (its probe is sparse, by leaf
+# name, so it gives 14- and 11-word frames here; G2-12).
+if racket compiler/harness-gen.rkt "$C/spec-v1.json" specs/ledger.harness.json "$C/harness" > "$C/solo5-cc.log" 2>&1 \
+   && cc -std=c99 -Wall -Wextra -Werror -ffreestanding -I"$C/v1" -Iworker -c worker/worker_app.c -o "$C/s-worker.o" >> "$C/solo5-cc.log" 2>&1 \
    && cc -std=c99 -Wall -Wextra -Werror -ffreestanding -DLEDGER_SOLO5_BLOCK -I"$C/v1" -Iworker -c worker/platform_solo5.c -o "$C/s-solo5.o" >> "$C/solo5-cc.log" 2>&1 \
-   && cc -std=c99 -Wall -Wextra -Werror -I"$C/v1" -Iworker checks/solo5-mock.c "$C/s-worker.o" "$C/s-solo5.o" -o "$C/mock" >> "$C/solo5-cc.log" 2>&1; then
+   && cc -std=c99 -Wall -Wextra -Werror -I"$C/v1" -I"$C/harness" -Iworker checks/solo5-mock.c "$C/s-worker.o" "$C/s-solo5.o" -o "$C/mock" >> "$C/solo5-cc.log" 2>&1; then
   if r=$("$C/mock" 2>&1); then ok "solo5: $r"; else bad "solo5 mock: $r"; fi
 else bad "solo5 cc: $(head -5 "$C/solo5-cc.log")"; fi
 
