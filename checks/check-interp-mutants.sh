@@ -150,7 +150,9 @@ assert_case() { # $1 T, $2 label, $3 literal, $4 frame in, $5 frame out, $6 erl 
   worker "$1" || return 2
   beam "$1" || return 2
   c=$(printf '%s\n' "$4" | "$1/x-worker" 2>/dev/null | sed 's/ *$//')
-  e=$(erl -noshell -pa "$1/beam" -eval "io:format(\"RESULT ~w~n\",[ledger_ref:step($6)]), halt()." 2>/dev/null | sed -n 's/^RESULT //p')
+  # F6 (G2-10): the arguments are applied to step/N with N read from abi/0.
+  e=$(erl -noshell -pa "$1/beam" -eval "Args=[$6], Arity=length(maps:get(in,ledger_ref:abi())), Arity=length(Args),
+io:format(\"RESULT ~w~n\",[erlang:apply(ledger_ref,step,Args)]), halt()." 2>/dev/null | sed -n 's/^RESULT //p')
   echo "  $2 C '$c' (want '$5')  Erlang $e (want $7)" >> "$1/asserts.txt"
   [ -n "$c" ] && [ -n "$e" ] || return 2
   [ "$c" = "$5" ] && [ "$e" = "$7" ] && return 0
@@ -166,14 +168,17 @@ prop_a66() { assert_case "$1" a66 '{ReceiptB,FinalF,-1}=Call(0,0,0,9223372036854
 prop_a69() { assert_case "$1" a69 '{ReceiptB,FrozenF,-1}=Call(1,0,0,1)' "7 0 0 0 1 0 0 0 1 0 0 1" "7 0 0 0 1 0 0 0 -1" \
   "{7,0,0,0},{1,0,0,0},1,0,0,1" "{{7,0,0,0},{1,0,0,0},-1}"; }
 
-# property: ledger_ref:step replays the v1 oracle.terms (check-ledger.sh's Replay).
+# property: ledger_ref:step replays the v1 oracle.terms (check-ledger.sh's Replay),
+# applied with the arity read from abi/0 (F6).
 prop_replay_v1() {
   T=$1
   [ -f "$T/o/v1/oracle.terms" ] || return 2
   beam "$T" || return 2
   r=$(TERMS="$T/o/v1/oracle.terms" erl -noshell -pa "$T/beam" -eval '
 {ok,Cases}=file:consult(os:getenv("TERMS")),
-Bad=length([x||{B,F,E,From,To,A,Exp}<-Cases,(catch ledger_ref:step(B,F,E,From,To,A))=/=Exp]),
+Arity=length(maps:get(in,ledger_ref:abi())),
+Ok=fun(Row)->{Args,[Exp]}=lists:split(Arity,tuple_to_list(Row)),erlang:apply(ledger_ref,step,Args)=:=Exp end,
+Bad=length([x||Row<-Cases,(catch Ok(Row))=/=true]),
 io:format("RESULT ~w ~w~n",[length(Cases),Bad]), halt().' 2>/dev/null | sed -n 's/^RESULT //p')
   echo "  replay v1: cases mismatches = $r" >> "$T/asserts.txt"
   [ "$r" = "10000 0" ] && return 0

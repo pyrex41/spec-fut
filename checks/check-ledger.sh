@@ -127,8 +127,14 @@ shadowing=gen_server:call(P,{upgrade,Fault,1}),
 shadowing=gen_server:call(P,{upgrade,filename:join(D,"worker2"),100}),
 {ok,Cases}=file:consult(filename:join(D,"oracle.terms")),
 10000=length(Cases),
-Replay=fun(Rows)->lists:foreach(fun({B,F,E,From,To,A,Expected})->
- Expected=ledger_ref:step(B,F,E,From,To,A),Expected=Call(E,From,To,A)
+%% F6 (G2-10): step/N is applied with N read from abi/0, not a literal arity.
+%% An oracle.terms row is the N step arguments followed by the expected result.
+Mod=ledger_ref, Arity=length(maps:get(in,Mod:abi())),
+true=erlang:function_exported(Mod,step,Arity),
+Split=fun(Row)->L=tuple_to_list(Row),{Args,[Exp]}=lists:split(Arity,L),{Args,Exp} end,
+%% The runtime holds the two state fields itself; its event carries the rest.
+Replay=fun(Rows)->lists:foreach(fun(Row)->{Args,Expected}=Split(Row),[_B,_F|Event]=Args,
+ Expected=erlang:apply(Mod,step,Args),Expected=erlang:apply(Call,Event)
  end,Rows) end,
 {BeforePromotion,AtPromotion}=lists:split(99,Cases),
 Replay(BeforePromotion), {Old,{Candidate,_},1,_,_}=Runtime(P),
@@ -186,7 +192,11 @@ OUT="$out" erl -noshell -pa "$out" -eval '
 D=os:getenv("OUT"),
 {ok,Cases}=file:consult(filename:join(D,"v2-oracle/oracle.terms")),
 10000=length(Cases),
-lists:foreach(fun({B,F,E,From,To,A,Expected})->Expected=ledger_ref_v2:step(B,F,E,From,To,A) end,Cases),
+%% F6 (G2-10): arity from abi/0; a row is the step arguments, then the result.
+Mod=ledger_ref_v2, Arity=length(maps:get(in,Mod:abi())),
+true=erlang:function_exported(Mod,step,Arity),
+lists:foreach(fun(Row)->{Args,[Expected]}=lists:split(Arity,tuple_to_list(Row)),
+ Expected=erlang:apply(Mod,step,Args) end,Cases),
 io:format("PASS ledger_ref_v2 replay: 10000 v2 oracle cases~n"),
 halt().'
 
