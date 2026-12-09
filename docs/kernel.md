@@ -9,7 +9,7 @@ A K-IR spec declares its state, inputs and proof domain in a required `signature
 - The signature names the state fields with their length and cell bounds (`balances` in `[0, INT64_MAX]` and `frozen` in `[0, 1]`, each of length 4), the selector (`event`), the inputs (`from`, `to`, `amount`) and the reject tag (`-1`).
 - It also names the conserved field and its delta input (`balances`, `amount`) and the contract table (`preserve: 0`, `credit: 1`, `debit: -1`).
 
-Each transition is a positional JSON tuple `[name, guard, <one update column per state field, in signature order>, contract, protocol-effects]` (`compiler/kir-sig.rkt:16-18`). For `specs/ledger.json` the tuple is `[name, guard, next-balances, next-frozen, contract, effects]`:
+Each transition is a positional JSON tuple `[name, guard, <one update column per state field, in signature order>, contract, protocol-effects]` (`compiler/kir-sig.rkt:21-23`). For `specs/ledger.json` the tuple is `[name, guard, next-balances, next-frozen, contract, effects]`:
 
 ```json
 {
@@ -62,18 +62,18 @@ The compiler computes everything before it writes anything, so a rejected spec w
 
 ## What the verifier proves
 
-For each transition row, in row order, `compiler/kir-verify.rkt` does the following (`compiler/kir-verify.rkt:6-24`):
+For each transition row, in row order, `compiler/kir-verify.rkt` does the following (`compiler/kir-verify.rkt:6-23`):
 
-- It introduces one fresh symbolic integer per state cell, named by the field's `diag` key (`balance0..3`, `frozen0..3`), and one per input (`from`, `to`, `amount`) (`compiler/kir-verify.rkt:54-59`).
-- It assumes the signature domain: every cell lies within its field's `min`/`max`, and every input within its port bounds, which default to int64 (`compiler/kir-verify.rkt:70-74`).
+- It introduces one fresh symbolic integer per state cell, named by the field's `diag` key (`balance0..3`, `frozen0..3`), and one per input (`from`, `to`, `amount`) (`compiler/kir-verify.rkt:61-67`).
+- It assumes the signature domain: every cell lies within its field's `min`/`max`, and every input within its port bounds, which default to int64 (`compiler/kir-verify.rkt:70-76`).
 - It elaborates the guard and each update column through the sequent rules and evaluates them with the K-IR interpreter under the checking symbolic domain. Every obligation goes to Z3 in its own `fresh-vc` (`compiler/vc-scope.rkt`).
 
 Z3 must prove:
 
 1. **`signed-range`.** No `+` or `-` subexpression leaves `[-2^63, 2^63 - 1]` while the guard holds.
 2. **`array-index`.** Every `get` and `set` index satisfies `0 <= idx < len` (`compiler/kir-interp.rkt:53-58`).
-3. **`array-value`.** Every post-state cell stays within its field's signature bounds (`compiler/kir-verify.rkt:97-98`).
-4. **Contracts** over the conserved field (`compiler/kir-verify.rkt:100-118`). Take `k` as the row's coefficient from the signature's contract table and `d` as the field's delta input:
+3. **`array-value`.** Every post-state cell stays within its field's signature bounds (`compiler/kir-verify.rkt:99-100`).
+4. **Contracts** over the conserved field, built by the obligation plugin `contract-obligations` (`compiler/kir-contracts.rkt:79-97`) and discharged by kir-verify (`compiler/kir-verify.rkt:117`); the contract table's rules are `check-contracts!` (`compiler/kir-contracts.rkt:43-73`). Take `k` as the row's coefficient from the signature's contract table and `d` as the field's delta input:
 
 | Obligation | Proven when the guard holds |
 | --- | --- |
@@ -81,7 +81,7 @@ Z3 must prove:
 | `total-supply` (only `k > 0`) | `sum(balances')` lies in `[max(INT64_MIN, len*min), INT64_MAX]` |
 | `inductive-supply` | the same range for `sum(balances')`, assuming the old sum lies in it |
 
-After every row is verified, a row whose guard is unsatisfiable in the domain is dropped as unreachable (`compiler/kir-verify.rkt:119-137`).
+After every row is verified, a row whose guard is unsatisfiable in the domain is dropped as unreachable (`compiler/kir-verify.rkt:102-103, 120-121`).
 
 The meaning of a step is `k-step` (`compiler/kir-interp.rkt:124-133`). It runs the first row whose index equals the selector. If that row's guard holds, the result is the new state with the 0-based row index as tag (`0=deposit`, `1=withdraw`, `2=transfer`, `3=freeze`). Otherwise, or when no row matches, the result is the unchanged state with the signature's reject tag `-1` (`compiler/kir-interp.rkt:105-122`).
 
@@ -106,13 +106,13 @@ The core sequent rules live in `compiler/kir-rules.rkt` (`compiler/kir-rules.rkt
 (define rules (list positive-amount))
 ```
 
-A rule may also carry its own `verify` obligations, which are discharged under the rule's context (`compiler/sequent.rkt:26-40`). Elaboration runs with a sequent derivation fuel of `128` steps (`compiler/kir-verify.rkt:87-88`).
+A rule may also carry its own `verify` obligations, which are discharged under the rule's context (`compiler/sequent.rkt:26-40`). Elaboration runs with a sequent derivation fuel of `128` steps (`compiler/kir-verify.rkt:89-90`).
 
 ## LCF isolation (`compiler/vc-scope.rkt`)
 
 Because policy modules are user-extensible, the compiler enforces an LCF-style trusted boundary:
 
-* **Concrete ASTs only.** kir-verify applies `concrete-tree?` (`compiler/kir-verify.rkt`) to every elaborated AST before evaluating or specializing it, and rejects symbolic terms (`compiler/kir-verify.rkt:93`).
+* **Concrete ASTs only.** kir-verify applies `concrete-tree?` (`compiler/kir-verify.rkt`) to every elaborated AST before evaluating or specializing it, and rejects symbolic terms (`compiler/kir-verify.rkt:91`).
 * **Isolated solver contexts.** Every verification condition runs inside `(fresh-vc ...)`. It installs a clean `vc`, checks that no ambient path condition leaked in, and restores state on exit.
 * **Explicit rejection tests.** `compiler/compiler.rkt` ships unit tests for four hostile rule patterns, and all four are rejected (`compiler/compiler.rkt:154-188`):
   - `unchecked` tries to emit an unchecked expression.
@@ -124,7 +124,7 @@ Because policy modules are user-extensible, the compiler enforces an LCF-style t
 
 ## Linear journal protocol (`compiler/protocol-rules.rkt`)
 
-The last element of each transition specifies its host durability protocol as a sequence of operations on a linear transaction token (`tx`). kir-verify checks every trace with `check-protocol` (`compiler/kir-verify.rkt:126`), a linear state machine, before code generation:
+The last element of each transition specifies its host durability protocol as a sequence of operations on a linear transaction token (`tx`). kir-verify checks every trace with `check-protocol` (`compiler/kir-verify.rkt:109`), a linear state machine, before code generation:
 
 | Operation | Required token state | Next token state |
 | --- | --- | --- |

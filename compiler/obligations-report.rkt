@@ -9,7 +9,8 @@
 ;; (ids are row indices). manifest: kir-verify's discharged (transition-name rule
 ;; source-string). erased: the partial evaluator's (clause-id rule source-string).
 ;; tv: the translation-validation summary translation-validate returns.
-(require racket/list (only-in "kir-sig.rkt" sig-row-name sig-conserved sig-field-name int64-max))
+(require racket/list (only-in "kir-sig.rkt" sig-row-name sig-field-name int64-max)
+         (only-in "kir-contracts.rkt" sig-conserved))
 (provide obligations-report)
 
 (define (obligations-report s rows live manifest erased tv)

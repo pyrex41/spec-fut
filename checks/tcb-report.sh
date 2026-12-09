@@ -76,6 +76,23 @@
 # row. lower-c.rkt and lower.rkt stay trusted (UB-freedom rests on lower-c's
 # faithfulness to the validated residual; MAP-CODE §4).
 #
+# G2-37 (G2-DESIGN §7.2 step 3, Critic C13). The contract obligations
+# (conservation, total-supply, inductive-supply) move verbatim out of
+# kir-verify.rkt, and the signature's contract rules (at most one conserved
+# field, its delta an input, the coefficient table, each row's contract in it)
+# and the accessors sig-conserved / sig-contract-coefficient move verbatim out
+# of kir-sig.rkt, into the obligation plugin compiler/kir-contracts.rkt, class
+# support. kir-verify calls its check-contracts! right after parse-signature
+# (kir-sig cannot: it is in the emitters' import closure and the plugin is
+# not); kir-sig keeps the shape of the `contracts` and `conserved` keys. The
+# lines are still trusted: kir-verify discharges every proposition the plugin
+# builds, and checks/check-mutations.rkt (ledger) fails if the conservation one
+# is dropped. TCB-K and the like-for-like "after" side shrink by
+# reclassification only, not by removed code. The kir-verify lines sat inside
+# checked-ledger, i.e. inside the 178 baseline, so unlike the other support
+# rows this one is NOT outside the baseline on both sides; its 4fa3461
+# whole-file size is 0 (the module did not exist).
+#
 # A trusted like-for-like total above 800 lines prints a FLAG line (G1-DESIGN
 # §12: reviewers push back above about 800). It is a report, not a failure.
 #
@@ -153,6 +170,7 @@ support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
 support compiler/diagnostics.rkt 36
 support compiler/vc-scope.rkt 6
+support compiler/kir-contracts.rkt 0
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt
 untrusted compiler/spec-compat.rkt

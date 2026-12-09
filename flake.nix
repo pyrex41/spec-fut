@@ -19,7 +19,7 @@
         ./compiler/residual.rkt ./compiler/residual-eval.rkt ./compiler/test-fixtures/residual-reader.rkt
         ./compiler/kir-sig.rkt ./compiler/test-fixtures/legacy-signature.rkt ./compiler/spec-compat.rkt
         ./compiler/prims.rkt ./compiler/kir-interp.rkt ./compiler/kir-dom.rkt
-        ./compiler/kir-verify.rkt ./compiler/kir-pe.rkt ./compiler/kir-tv.rkt
+        ./compiler/kir-verify.rkt ./compiler/kir-contracts.rkt ./compiler/kir-pe.rkt ./compiler/kir-tv.rkt
         ./compiler/lower-erl.rkt
         ./compiler/lower.rkt ./compiler/lower-c.rkt ./compiler/abi.rkt
       ];
@@ -180,6 +180,10 @@
         # classification gate's existence test sees them (§0.5). kir runs neither.
         # G2-11: compiler/harness-gen.rkt (untrusted; writes the DST harness header
         # kir_dst.h from specs/ledger.harness.json) and its tests, which read the sidecar.
+        # G2-37: compiler/kir-contracts.rkt (support: the contract obligation
+        # plugin and the signature's contract rules, moved verbatim out of
+        # kir-verify.rkt and kir-sig.rkt; kir-verify calls both) and its unit
+        # tests; in `core` because kir-verify requires it.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
@@ -196,7 +200,7 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
           '';

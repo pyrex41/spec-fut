@@ -5,10 +5,14 @@
 ;; spec and exposes it as data: names and sorts, the per-cell domain, the
 ;; diagnostic model keys, the flat word layout of the frame (G1-14: the worker
 ;; ABI is derived from these names and lengths; the `wire` and `c_aliases`
-;; compatibility shims are gone and are rejected as unknown keys), the conserved field and
-;; the contract table (contract name -> integer coefficient k, meaning
-;; "sum(field') = sum(field) + k * delta"), and named access to the positional
-;; state columns of each transition row.
+;; compatibility shims are gone and are rejected as unknown keys), each field's
+;; optional conserved delta and the raw contract table object, and named access
+;; to the positional state columns of each transition row. The contract rules
+;; (at most one conserved field, its delta an input, coefficients, each row's
+;; contract in the table) and the contract accessors are in the support-class
+;; plugin compiler/kir-contracts.rkt (G2-37), which kir-verify calls right after
+;; parse-signature; this module cannot require it (it is in the emitters' import
+;; closure, checks/check-emitter-purity.rkt).
 ;;
 ;; It contains no application names and no defaults for them: every name comes
 ;; from the spec. Specs without a signature are rejected; old-style test specs
@@ -24,7 +28,6 @@
          sig-state-names sig-input-names sig-names sig-sort sig-field-ref
          sig-diag-keys sig-model-keys sig-cell-bounds sig-input-bounds
          sig-in-words sig-out-words
-         sig-conserved sig-contract-coefficient
          sig-row-arity sig-row-name sig-row-guard sig-row-columns sig-row-column
          sig-row-contract sig-row-effects)
 
@@ -32,8 +35,8 @@
 (define int64-min (- (expt 2 63)))
 
 ;; fields: list of sig-field in state order. selector: sig-port. inputs: list of
-;; sig-port. reject: the output tag's reject value. contracts: alist (name . k)
-;; sorted by name. The cell count is each field's len (G2-07: no top-level key).
+;; sig-port. reject: the output tag's reject value. contracts: the
+;; signature.contracts object (symbol -> coefficient), checked by kir-contracts.rkt. The cell count is each field's len (G2-07: no top-level key).
 (struct sig (fields selector inputs reject contracts) #:transparent)
 ;; delta: #f, or the name of the input that moves the field's sum.
 (struct sig-field (name len min max diag delta) #:transparent)
@@ -154,27 +157,8 @@
   (define names (append (map sig-field-name fields) (list (sig-port-name selector))
                         (map sig-port-name inputs)))
   (unique! "name" "name" names)
-  ;; Conserved field: at most one (a row has a single contract column); its
-  ;; delta is a declared input.
-  (define conserved (filter sig-field-delta fields))
-  (when (> (length conserved) 1)
-    (fail "contract" "at most one state field may be conserved"))
-  (for ([f conserved])
-    (unless (member (sig-field-delta f) (map sig-port-name inputs))
-      (fail "contract" "conserved delta ~s of ~s is not a declared input"
-            (sig-field-delta f) (sig-field-name f))))
-  ;; Contract table: name -> integer coefficient.
-  (define ctab (need-obj "signature.contracts" (hash-ref s 'contracts)))
-  (when (zero? (hash-count ctab)) (fail "contract" "signature.contracts must not be empty"))
-  (define contracts
-    (for/list ([k (in-list (sort (hash-keys ctab) symbol<?))])
-      (define name (symbol->string k))
-      (define coef (hash-ref ctab k))
-      (unless (and (exact-integer? coef) (<= -64 coef 64))
-        (fail "contract" "contract ~s coefficient must be an integer in -64..64, got ~s" name coef))
-      (when (and (null? conserved) (not (zero? coef)))
-        (fail "contract" "contract ~s has coefficient ~a but no state field is conserved" name coef))
-      (cons name coef)))
+  ;; The contract table's entries are checked by kir-contracts.rkt (G2-37).
+  (define contracts (need-obj "signature.contracts" (hash-ref s 'contracts)))
   (define result (sig fields selector inputs reject contracts))
   ;; Diagnostic model keys must be unique (diag stems + index, and input names).
   (unique! "diag" "diagnostic key" (sig-model-keys result))
@@ -189,10 +173,7 @@
       (fail "row" "transition ~a must have ~a columns [name, guard, ~a, contract, effects]"
             i arity (string-join (sig-state-names s) ", ")))
     (unless (string? (sig-row-name s row))
-      (fail "row" "transition ~a name must be a string" i))
-    (unless (assoc (sig-row-contract s row) (sig-contracts s))
-      (fail "contract" "transition ~a contract ~s is not in signature.contracts"
-            i (sig-row-contract s row)))))
+      (fail "row" "transition ~a name must be a string" i))))
 
 ;; ---- Names and sorts -------------------------------------------------------
 (define (sig-state-names s) (map sig-field-name (sig-fields s)))
@@ -234,12 +215,6 @@
   (append (state-words s) (list (list (sig-port-name (sig-selector s)) #f))
           (for/list ([p (sig-inputs s)]) (list (sig-port-name p) #f))))
 (define (sig-out-words s) (append (state-words s) (list (list #f #f))))
-
-;; ---- Contracts -------------------------------------------------------------
-(define (sig-conserved s) (findf sig-field-delta (sig-fields s)))
-(define (sig-contract-coefficient s name)
-  (cond [(assoc name (sig-contracts s)) => cdr]
-        [else (error 'kir-sig "unknown contract ~s" name)]))
 
 ;; ---- Named state columns of a positional row -------------------------------
 (define (sig-row-arity s) (+ 4 (length (sig-fields s))))
@@ -294,10 +269,8 @@
   (check-equal? (sig-input-bounds s) `(("src" ,int64-min ,int64-max) ("qty" ,int64-min ,int64-max)))
   (check-equal? (sig-in-words s) '(("xs" 0) ("xs" 1) ("ys" 0) ("ys" 1) ("op" #f) ("src" #f) ("qty" #f)))
   (check-equal? (sig-out-words s) '(("xs" 0) ("xs" 1) ("ys" 0) ("ys" 1) (#f #f)))
-  (check-equal? (sig-field-name (sig-conserved s)) "xs")
-  (check-equal? (sig-field-delta (sig-conserved s)) "qty")
-  (check-equal? (sig-contracts s) '(("grow" . 1) ("keep" . 0) ("shrink" . -1)))
-  (check-equal? (sig-contract-coefficient s "shrink") -1)
+  (check-equal? (map sig-field-delta (sig-fields s)) '("qty" #f))
+  (check-equal? (sig-contracts s) (hasheq 'keep 0 'grow 1 'shrink -1))
   (check-equal? (sig-reject s) -1)
   (define r (first base-rows))
   (check-equal? (sig-row-columns s r) '(("xs" . ("set" "xs" "src" 1)) ("ys" . "ys")))
@@ -376,22 +349,11 @@
   (rejects "shape" (parse-signature (spec (sig-set '(output tag wire) "r"))))
   (rejects "shape" (parse-signature (spec (hash-set base-sig 'c_aliases (hasheq 'NUM_CELLS "xs.len")))))
   (rejects "shape" (parse-signature (spec (sig-set '(state) '()))))
-  ;; Contracts: rows use declared names; coefficients are small integers;
-  ;; the conserved delta is an input; nonzero coefficients need a conserved field.
-  (rejects "contract" (parse-signature (spec #:rows (list (list "nop" #t "xs" "ys" "steal" '())))))
-  (rejects "contract" (parse-signature (spec (sig-set '(contracts grow) 1.5))))
-  (rejects "contract" (parse-signature (spec (sig-set '(contracts) (hasheq)))))
-  (rejects "contract" (parse-signature (spec (state-set 0 'conserved (hasheq 'delta "op")))))
-  (rejects "contract" (parse-signature (spec (state-set 1 'conserved (hasheq 'delta "qty")))))
+  ;; Contracts: the table and conserved keys are shaped here; their rules are
+  ;; kir-contracts.rkt's (its tests hold the "contract" rejections, G2-37).
   (rejects "shape" (parse-signature (spec (state-set 0 'conserved #f))))
-  (check-not-exn (lambda () (parse-signature
-                             (spec (sig-set '(contracts) (hasheq 'keep 0)
-                                            (hash-set base-sig 'state
-                                                      (list (field "xs" "x") (field "ys" "y"))))
-                                   #:rows (list (list "nop" #t "xs" "ys" "keep" '()))))))
-  (rejects "contract" (parse-signature
-                       (spec (hash-set base-sig 'state (list (field "xs" "x") (field "ys" "y")))
-                             #:rows (list (list "nop" #t "xs" "ys" "keep" '())))))
+  (rejects "shape" (parse-signature (spec (sig-set '(contracts) 1))))
+  (rejects "name" (parse-signature (spec (state-set 0 'conserved (hasheq 'delta "Qty")))))
   ;; Rows must be an array of signature-sized rows with string names.
   (rejects "row" (parse-signature (hash-remove (spec) 'transitions)))
   (rejects "row" (parse-signature (spec #:rows (list (list 7 #t "xs" "ys" "keep" '()))))))

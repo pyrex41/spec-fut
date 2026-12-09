@@ -13,15 +13,12 @@
 ;;      discharged under the explicit path (array-index, array-value,
 ;;      signed-range), in the same order as the old eval-core walk;
 ;;   4. the column's cells lie within its signature field's min/max (array-value);
-;;   5. contracts over the signature's conserved field, from the signature's
-;;      contract table (Reuben §7.4): with k the row's contract coefficient and
-;;      d the field's delta input,
-;;        conservation      sum(field') = sum(field) + k * d
-;;        total-supply      (only when k > 0) sum(field') stays in the sum range
-;;        inductive-supply  sum(field') stays in the sum range, assuming the old
-;;                          sum does
-;;      The sum range is [max(int64-min, len*min), int64-max]. Nothing is
-;;      checked when no field is conserved.
+;;   5. contracts over the signature's conserved field (conservation,
+;;      total-supply, inductive-supply): the obligation plugin kir-contracts.rkt
+;;      (G2-37, support class) builds them and this module's `oblige`
+;;      discharges and records them, in the same order as before the move.
+;; Before the rows: parse-signature (kir-sig.rkt), then the signature's contract
+;; rules (kir-contracts.rkt check-contracts!, G2-37), then the compat aliases.
 ;; After every row is verified, tier-1 reachability (the guard is satisfiable in
 ;; the domain) gives the live ids.
 ;;
@@ -30,7 +27,7 @@
 ;; environment) and `rule-sig` (the signature).
 (require racket/match
          "sequent.rkt" "diagnostics.rkt" "vc-scope.rkt" "protocol-rules.rkt"
-         "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt"
+         "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt" "kir-contracts.rkt"
          (only-in "spec-compat.rkt" check-spec-compat!))
 (provide kir-verify rule-vars rule-sig concrete-tree?)
 
@@ -58,6 +55,7 @@
   (unless (eq? (current-bitwidth) #f)
     (error 'core "kir-verify requires (current-bitwidth #f), got ~s" (current-bitwidth)))
   (define s (parse-signature spec))
+  (check-contracts! s (hash-ref spec 'transitions))
   ;; Deprecated top-level aliases (G2-07): reject-only, untrusted.
   (check-spec-compat! spec s)
   (define fields (sig-fields s))
@@ -101,25 +99,6 @@
     (for ([v (kvec-cells arr)])
       (oblige path (<= (sig-field-min f) v (sig-field-max f)) source "array-value"))
     (values ast (kvec-cells arr)))
-  (define conserved (sig-conserved s))
-  (define (contracts row path next)
-    (when conserved
-      (let ()
-        (define name (sig-field-name conserved))
-        (define source (sig-row-column s row name))
-        (define k (sig-contract-coefficient s (sig-row-contract s row)))
-        (define old (apply + (hash-ref env name)))
-        (define total (apply + (cdr (assoc name next))))
-        (define sum-lo (max lo (* (sig-field-len conserved) (sig-field-min conserved))))
-        (define sum-hi hi)
-        (define expected (+ old (* k (hash-ref env (sig-field-delta conserved)))))
-        (oblige path (= total expected) source "conservation")
-        (when (positive? k)
-          (oblige path (<= sum-lo total sum-hi) source "total-supply"))
-        ;; The sum is inductive from its initial value even though this local
-        ;; proof domain also admits independently valid cells whose sum is out of
-        ;; range; old >= sum-lo already follows from the domain.
-        (oblige (&& path (<= old sum-hi)) (<= sum-lo total sum-hi) source "inductive-supply"))))
   (define (reachable? guard-ast)
     (not (unsat? (fresh-vc (solve (assert (&& domain (term-value (k-eval D-sym/no-check s guard-ast env #t)))))))))
 
@@ -135,7 +114,8 @@
               (for/list ([f fields] [col (sig-row-columns s row)])
                 (define-values (ast next) (column f (cdr col) path))
                 (list (sig-field-name f) ast next)))
-            (contracts row path (for/list ([n next-asts]) (cons (first n) (third n))))
+            (contract-obligations s env row path
+                                  (for/list ([n next-asts]) (cons (first n) (third n))) oblige)
             (list* id g (map second next-asts))))))
     (define live
       (for/list ([clause clauses] #:when (reachable? (second clause))) (first clause)))

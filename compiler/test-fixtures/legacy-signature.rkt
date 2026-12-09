@@ -25,7 +25,8 @@
       (hash-set spec 'signature (legacy-signature (hash-ref spec 'accounts)))))
 
 (module+ test
-  (require rackunit json racket/runtime-path "../kir-sig.rkt" "../diagnostics.rkt")
+  (require rackunit json racket/runtime-path "../kir-sig.rkt" "../diagnostics.rkt"
+           (only-in "../kir-contracts.rkt" check-contracts! sig-conserved sig-contract-coefficient))
   (define-runtime-path v1-path "../../specs/ledger.json")
   (define-runtime-path v2-path "../../specs/ledger-v2.json")
   (define (load p) (call-with-input-file p read-json))
@@ -73,7 +74,11 @@
       (check-equal? (sig-row-contract s row) (fifth row))
       (check-equal? (sig-row-effects s row) (sixth row)))
     ;; The contract table reproduces today's preserve/credit/debit (compiler.rkt:60-63).
-    (check-equal? (sig-contracts s) '(("credit" . 1) ("debit" . -1) ("preserve" . 0)))
+    ;; The table's rules are kir-contracts.rkt's since G2-37; it accepts the spec.
+    (check-not-exn (lambda () (check-contracts! s (hash-ref spec 'transitions))))
+    (check-equal? (sig-contracts s) (hasheq 'credit 1 'debit -1 'preserve 0))
+    (check-equal? (for/list ([c '("credit" "debit" "preserve")]) (sig-contract-coefficient s c))
+                  '(1 -1 0))
     (check-equal? (sig-field-delta (sig-conserved s)) "amount")
     ;; len != accounts is rejected (control: len 5, accounts 4).
     (define bad (hash-set spec 'signature
