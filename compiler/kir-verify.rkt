@@ -140,3 +140,20 @@
     (define live
       (for/list ([clause clauses] #:when (reachable? (second clause))) (first clause)))
     (values clauses live (reverse discharged))))
+(module+ test
+  ;; concrete-tree? unit tests (core.rkt's, until G2-04 folded it in here). They
+  ;; need no rule set, so unlike the kir-verify tests (test-fixtures/
+  ;; kir-verify-test.rkt) they can live here; the compiler and kir checks run them.
+  (require rackunit)
+  (define-symbolic n integer?)
+  (define-symbolic b boolean?)
+  (check-true (concrete-tree? '("and" ("<=" 0 "to") ("set" "xs" 0 ("+" ("get" "xs" 0) 1)))))
+  (check-true (concrete-tree? #t))
+  (check-true (concrete-tree? '()))
+  (check-false (concrete-tree? n))
+  (check-false (concrete-tree? (list "+" n 1)))
+  (check-false (concrete-tree? (list "and" b #t)))
+  (check-false (concrete-tree? (list "+" (if b 1 2) 1)))
+  (check-false (concrete-tree? 1.5))
+  (check-false (concrete-tree? 'sym))
+  (check-false (concrete-tree? (vector 1 2))))

@@ -21,6 +21,8 @@
 ;; Both arms of an `if` are evaluated and merged per result, under the path
 ;; condition pc of the enclosing `if`s, so the optional hook
 ;; (on-prim pc op value bind) sees every prim node exactly once (TV2, kir-tv.rkt).
+;; Invariant: concrete inputs evaluate the dead arm too, so every prim must stay
+;; total and pure (prim-apply checks no pre-condition); tested below.
 (define (eval-res p args [on-prim void])
   (residual-wf p)
   (define params (prog-params p))
@@ -96,6 +98,26 @@
   (check-exn #rx"bad-arg" (lambda () (eval-res tiny (list (add1 hi)))))
   (check-exn #rx"bad-arg" (lambda () (eval-res tiny '(#t))))
   (check-exn #rx"arity" (lambda () (eval-res tiny '())))
+
+  ;; A concrete `if` evaluates its dead arm too (see the invariant above): here
+  ;; the dead arm computes add(hi, 1), outside the signed range, and eval-res
+  ;; still returns the live arm's result; the hook sees both arms' prims.
+  (define dead-arm
+    (prog 'dead (list (param 'x 'i64)) 'x 'o
+          (block (list (bind (list (param 'c 'bool)) (prim-rhs 'eq (list 'x (i64 0))))
+                       (bind (list (param 'r 'i64))
+                             (if-rhs 'c
+                                     (block (list (bind (list (param 'big 'i64))
+                                                        (prim-rhs 'add (list (i64 hi) (i64 1)))))
+                                            '(big))
+                                     (block (list (bind (list (param 'y 'i64))
+                                                        (prim-rhs 'sub (list 'x (i64 1)))))
+                                            '(y)))))
+                 '(r))))
+  (check-equal? (eval-res dead-arm '(5)) '(4))
+  (define seen '())
+  (check-equal? (eval-res dead-arm '(5) (lambda (pc op v bd) (set! seen (cons op seen)))) '(4))
+  (check-equal? (reverse seen) '(eq add sub))
 
   ;; eval-res on symbolic inputs equals the hand-written semantics (unsat = equal).
   (define-symbolic b0 b1 e a integer?)

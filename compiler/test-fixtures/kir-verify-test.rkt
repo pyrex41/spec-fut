@@ -159,19 +159,5 @@
                 (call-with-values (lambda () (kir-verify (spec (list grow nop)) kir-rules)) list))
   ;; The rules fail closed outside kir-verify (no signature in scope).
   (check-exn #rx"no signature in scope"
-             (lambda () ((make-judgment kir-rules) #t "xs" 8)))
-
-  ;; concrete-tree? (core.rkt's unit tests until G2-04 folded it into kir-verify).
-  (let ()
-    (define-symbolic n integer?)
-    (define-symbolic b boolean?)
-    (check-true (concrete-tree? '("and" ("<=" 0 "to") ("set" "xs" 0 ("+" ("get" "xs" 0) 1)))))
-    (check-true (concrete-tree? #t))
-    (check-true (concrete-tree? '()))
-    (check-false (concrete-tree? n))
-    (check-false (concrete-tree? (list "+" n 1)))
-    (check-false (concrete-tree? (list "and" b #t)))
-    (check-false (concrete-tree? (list "+" (if b 1 2) 1)))
-    (check-false (concrete-tree? 1.5))
-    (check-false (concrete-tree? 'sym))
-    (check-false (concrete-tree? (vector 1 2)))))
+             (lambda () ((make-judgment kir-rules) #t "xs" 8))))
+;; concrete-tree? is unit-tested in kir-verify.rkt's own test submodule.

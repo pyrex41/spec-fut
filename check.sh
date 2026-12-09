@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-raco test compiler/sequent.rkt compiler/compiler.rkt \
+raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-verify.rkt \
   compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt \
   compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt \
   compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt
