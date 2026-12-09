@@ -13,6 +13,9 @@
 #      checked     checked-untrusted (G2-06a): not counted in TCB-K or TCB-Q;
 #                  the row must name its differential and its mutant
 #      untrusted   untrusted (output re-checked by a trusted module)
+#      spec-source spec source (G2S-06a′): a `specs/*.g2s.shen` DSL module, the
+#                  reviewed input whose sha256 is the evidence key (G2S-R4);
+#                  evidence input, not code, so never counted in any total
 #      out         out of G2 TCB scope: T-IR, layout, test fixtures.
 #    An unclassified module, a table row naming a file that does not exist, or a
 #    file listed twice fails the run (exit 1). The checks/ harness modules in
@@ -23,6 +26,17 @@
 #    A missing field, or a named file that does not exist, fails the run. The
 #    named files must be in the kir fileset (flake.nix) in the same commit, or
 #    the run fails closed with MISSING (§0.5 fileset rule).
+#    G2S-06a′ (G2S-DAG Rev1, Critic C8; G2S-R2): the gate also covers every
+#    .shen and .rktd file anywhere under ROOT (only .git is pruned; checks/,
+#    specs/, lang/ and every other directory included). Each must appear in
+#    exactly one class, like a compiler module: kernel and oracle files use the
+#    `checked FILE DIFFERENTIAL MUTANT` row, `specs/*.g2s.shen` modules use
+#    `spec-source`, experiments use `out`. A `spec-source` row naming any other
+#    path fails the run. The kir fileset takes every .shen/.rktd in the tree
+#    (fileFilter over the flake root), so a tracked file the table does not
+#    name is seen inside the sandbox and turns kir red. Which class kernel files
+#    may take (checked vs trusted) is gate R-TCB; this gate only enforces that
+#    each file has exactly one row.
 # 2. Report. Per module: raw `wc -l`, and the lines outside top-level
 #    `(module+ test` forms (a top-level form starts with "(" in column 0), with
 #    the non-blank, non-comment part of those. Then the like-for-like compare
@@ -151,6 +165,7 @@ base_tcbq=1383
 
 # class  file  [baseline whole-file lines at 4fa3461, support class only]
 #        checked rows: checked file differential mutant
+#        spec-source rows: spec-source specs/<name>.g2s.shen (G2S-06a′)
 table='
 trusted compiler/prims.rkt
 trusted compiler/kir-sig.rkt
@@ -213,10 +228,19 @@ for f in $(find compiler -type f -name '*.rkt' | LC_ALL=C sort); do
   printf '%s\n' "$rows" | awk -v f="$f" '$2 == f {found=1} END {exit !found}' ||
     { echo "UNCLASSIFIED module: $f (classify it in checks/tcb-report.sh)" >&2; fail=1; }
 done
+# G2S-06a′: every .shen/.rktd file anywhere under ROOT must be classified too.
+for f in $(find . -name .git -prune -o -type f \( -name '*.shen' -o -name '*.rktd' \) -print |
+           sed 's|^\./||' | LC_ALL=C sort); do
+  printf '%s\n' "$rows" | awk -v f="$f" '$2 == f {found=1} END {exit !found}' ||
+    { echo "UNCLASSIFIED file: $f (classify every .shen/.rktd in checks/tcb-report.sh)" >&2; fail=1; }
+done
 # Every row has a known class; every checked row names an existing
 # differential and an existing mutant.
-bad=$(printf '%s\n' "$rows" | awk '$1 !~ /^(trusted|support|trusted-q|support-q|checked|untrusted|out)$/ {print $1 ":" $2}')
+bad=$(printf '%s\n' "$rows" | awk '$1 !~ /^(trusted|support|trusted-q|support-q|checked|untrusted|spec-source|out)$/ {print $1 ":" $2}')
 for r in $bad; do echo "UNKNOWN class in row: $r" >&2; fail=1; done
+# A spec-source row names a DSL spec module, specs/<name>.g2s.shen, and nothing else.
+badsrc=$(printf '%s\n' "$rows" | awk '$1 == "spec-source" && ($2 !~ /^specs\/[^\/]+\.g2s\.shen$/ || NF != 2) {print $2}')
+for f in $badsrc; do echo "SPEC-SOURCE row is not a single specs/*.g2s.shen path: $f" >&2; fail=1; done
 for f in $(printf '%s\n' "$rows" | awk '$1 == "checked" {print $2}'); do
   set -- $(printf '%s\n' "$rows" | awk -v f="$f" '$1 == "checked" && $2 == f {print $3, $4, $5}')
   if [ "$#" -lt 1 ] || [ -z "${1:-}" ]; then
@@ -313,6 +337,8 @@ printf '%-36s %8s %8s %8s\n' "TCB-Q (trusted-q)" "$base_tcbq" "$tcbq" "$(sgn $((
 printf '%-36s %8s %8s %8s\n' "combined TCB-K + TCB-Q" "$base_comb" "$comb" "$(sgn $((comb - base_comb)))"
 echo "support class, code-only (reported, not counted): K ${supk}, Q ${supq}"
 echo "checked class, code-only (not counted): ${chk}"
+nsrc=$(printf '%s\n' "$rows" | awk '$1 == "spec-source" {n++} END {print n + 0}')
+echo "spec-source class (G2S-06a′; evidence input, not code, not counted): ${nsrc} file(s)"
 echo "checked list (module, differential, mutant):"
 if printf '%s\n' "$rows" | awk '$1 == "checked" {found=1} END {exit !found}'; then
   printf '%s\n' "$rows" | awk '$1 == "checked" {printf "  %s  differential=%s  mutant=%s\n", $2, $3, $4}'
@@ -388,3 +414,4 @@ for class in trusted-q support-q checked; do
   echo
 done
 echo "PASS tcb-report: every compiler module is classified"
+echo "PASS tcb-report: every .shen/.rktd file in the tree is classified (G2S-06a′)"

@@ -184,8 +184,13 @@
         # plugin and the signature's contract rules, moved verbatim out of
         # kir-verify.rkt and kir-sig.rkt; kir-verify calls both) and its unit
         # tests; in `core` because kir-verify requires it.
+        # G2S-06a′ (G2S-R2): every .shen and .rktd file anywhere in the tree
+        # (fileFilter over the flake root), so tcb-report's repo-wide
+        # classification gate sees each tracked one; an unclassified file, e.g.
+        # a stray checks/zz.shen, turns kir red. None is tracked at landing.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
+          (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
           ./checks/purity-reserved-vocab.txt ./checks/purity-fixture-state.json
           ./checks/tcb-report.sh ./checks/mutant-build.rkt
