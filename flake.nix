@@ -27,7 +27,7 @@
       rollout = [ ./compiler/rollout-compiler.rkt ./specs/rollout-spec.rkt ./compiler/diagnostics.rkt ];
       qcore = [
         ./specs/q-schema.json ./specs/queries.json ./compiler/q-schema.rkt ./compiler/q-core.rkt
-        ./compiler/q-rules.rkt ./compiler/q-datalog.rkt ./compiler/q-compiler.rkt
+        ./compiler/q-interp.rkt ./compiler/q-dom.rkt ./compiler/q-rules.rkt ./compiler/q-datalog.rkt ./compiler/q-compiler.rkt
         ./compiler/sequent.rkt ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ./compiler/store-schema.rkt
       ];
       native = [ ./worker/platform.h ./worker/worker_app.c ];
@@ -236,7 +236,7 @@
         # G2-04: compiler/kir-verify.rkt runs here for its concrete-tree? unit
         # tests (core.rkt's, before core.rkt was folded in), keeping the count.
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
-          [ p.maude ] [] "raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-verify.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
+          [ p.maude ] [] "raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-verify.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-interp.rkt compiler/q-dom.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
           [ p.maude ] [] "sh checks/check-rollout.sh";
         layout = check "layout-check" (layout ++ [ ./checks/check-layout.sh ./checks/check-layout.rkt ]) [] [] "sh checks/check-layout.sh";
@@ -260,9 +260,32 @@
           ./checks/check-golden.sh ./checks/golden/SEMANTICS_VERSION
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
         ]) [ p.beam27Packages.erlang ] [] "sh checks/check-ledger.sh";
+        # G2-05: compiler/q-interp.rkt (the one Q-IR interpreter) and
+        # compiler/q-dom.rkt (its Q-sym and Q-conc domains) are in `qcore`; their
+        # unit tests run here (check-query.sh step 1) and in `compiler`. The QM-18
+        # gate checks/check-q-single-semantics.sh runs first; it greps every .rkt
+        # under compiler/ and checks/ (fileFilter, so a module the sandbox does
+        # not see cannot hide a second evaluator; the gate also requires
+        # q-interp.rkt, q-core.rkt and q-oracle.rkt).
         query = check "query-check" (qcore ++ core ++ layout ++ rollout ++ [
+          (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
+          (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./checks)
           ./compiler/cegis.rkt ./checks/q-oracle.rkt ./checks/q_sqlite_runner.c ./checks/check-query.sh
+          ./checks/check-q-single-semantics.sh
         ]) ([ p.maude p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-query.sh";
+        # G2-05 Q-IR must-fail suite (G2-DESIGN §6, Critic C13): QM-00 (`and` as
+        # `or` in q-interp.rkt) killed in both domains (q-compiler's Q-sym proofs
+        # and the Q-conc oracle against the unmutated SQL on SQLite), QM-18 (the
+        # old concrete evaluator re-added to q-core.rkt) killed by the
+        # single-semantics gate, and the qnoop canary not killed. See
+        # checks/check-q-mutants.sh.
+        q-mutants = check "q-mutants-check" (qcore ++ [
+          (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
+          (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./checks)
+          ./checks/q-oracle.rkt ./checks/q_sqlite_runner.c
+          ./checks/check-q-mutants.sh ./checks/check-q-single-semantics.sh
+          ./checks/mutants/QM-00.patch ./checks/mutants/QM-18.patch ./checks/mutants/qnoop.patch
+        ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c

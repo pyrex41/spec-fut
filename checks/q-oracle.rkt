@@ -4,11 +4,12 @@
          racket/string
          racket/list
          "../compiler/q-schema.rkt"
-         "../compiler/q-core.rkt"
+         (only-in "../compiler/q-dom.rkt" run-q-conc)
          "../compiler/q-compiler.rkt")
 
 ;; Shared seeded multi-tenant + cyclic/diamond org-hierarchy fixture database.
-;; Used identically by eval-q-concrete, real SQLite, and real PostgreSQL.
+;; Used identically by q-interp under Q-conc (run-q-conc), real SQLite, and real
+;; PostgreSQL.
 (define seed-db
   (hash
    "accounts"
@@ -126,7 +127,7 @@
     (match-define (list qname params) tc)
     (define ast (hash-ref ast-map qname))
     (define pmap (for/hash ([p params]) (values (first p) (third p))))
-    (define rows (eval-q-concrete ast seed-db schema pmap))
+    (define rows (run-q-conc ast seed-db schema pmap))
     ;; Sort rows while preserving duplicates -> exact canonical bag representation.
     (define lines (sort (map format-row rows) string<?))
     (printf "CASE ~a ~a\n" qname (case-label params))

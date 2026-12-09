@@ -3,8 +3,11 @@ set -eu
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
-# 1. Run Q-IR kernel, sequent rules, stratified Datalog, SQL compiler, and CEGIS suites.
-raco test compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt \
+# 0. One Q-IR semantics (G2-05, QM-18): q-interp.rkt is the only Q-IR evaluator.
+sh checks/check-q-single-semantics.sh
+
+# 1. Run Q-IR interpreter and domains, kernel, sequent rules, stratified Datalog, SQL compiler, and CEGIS suites.
+raco test compiler/q-schema.rkt compiler/q-interp.rkt compiler/q-dom.rkt compiler/q-core.rkt compiler/q-rules.rkt \
   compiler/q-datalog.rkt compiler/q-compiler.rkt compiler/cegis.rkt
 
 # 2. Compile verified PostgreSQL and SQLite artifacts.

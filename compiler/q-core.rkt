@@ -7,6 +7,8 @@
          "vc-scope.rkt"
          "diagnostics.rkt"
          "q-schema.rkt"
+         "q-interp.rkt"
+         (only-in "q-dom.rkt" make-Q-sym)
          (prefix-in store: "store-schema.rkt"))
 
 (current-bitwidth #f)
@@ -19,31 +21,17 @@
          query-referenced-tables
          query-contains-fixpoint?
          query-contains-group-sum?
-         eval-krel
-         eval-q-concrete
          verify-q-equiv
          verify-tenant-noninterference
          render-sql-ddl
          render-sql-query)
 
+;; Q-IR typing, the Q-sym proofs (bag equivalence, tenant non-interference) and
+;; the SQL renderer. The meaning of a query is q-interp.rkt, run here under
+;; Q-sym (q-dom.rkt); since G2-05 this module has no evaluator of its own.
+
 (define q-hi (sub1 (expt 2 63)))
 (define q-lo (- (expt 2 63)))
-
-(struct krow (tuple mult) #:transparent)
-
-(define (op-sym x)
-  (cond [(symbol? x) x]
-        [(string? x) (string->symbol x)]
-        [else #f]))
-
-(define (concrete-q-ast? x)
-  (and (concrete? x)
-       (cond [(pair? x) (and (concrete-q-ast? (car x)) (concrete-q-ast? (cdr x)))]
-             [else (or (null? x) (symbol? x) (string? x) (exact-integer? x) (boolean? x))])))
-
-(define (assert-concrete-ast! q)
-  (unless (concrete-q-ast? q)
-    (error 'q-core "expected a concrete query AST")))
 
 (define (normalize-params params)
   (unless (list? params)
@@ -81,78 +69,8 @@
   (cdr p))
 
 ;; ---------------------------------------------------------------------------
-;; Column / Join-Column Resolution and Schema Inference
+;; Schema Inference (column resolution is q-interp.rkt's)
 ;; ---------------------------------------------------------------------------
-
-(define (col-index-and-spec cols name)
-  ;; for/first and or each pass a single value, so find the pair first and
-  ;; split it into two values afterwards.
-  (define hit
-    (for/first ([c cols] [i (in-naturals)] #:when (equal? (q-col-name c) name))
-      (cons i c)))
-  (unless hit (error 'q-core "unknown column: ~a" name))
-  (values (car hit) (cdr hit)))
-
-(define (fresh-right-name base used)
-  (if (not (set-member? used base))
-      base
-      (let loop ([k 1])
-        (define cand (if (= k 1) (format "r_~a" base) (format "r~a_~a" k base)))
-        (if (set-member? used cand) (loop (add1 k)) cand))))
-
-(define (join-output-cols lcols rcols)
-  (define init-used (list->set (map q-col-name lcols)))
-  (define-values (rev-r _)
-    (for/fold ([acc '()] [used init-used]) ([rc rcols])
-      (define nm (fresh-right-name (q-col-name rc) used))
-      (values (cons (struct-copy q-col rc [name nm]) acc)
-              (set-add used nm))))
-  (append lcols (reverse rev-r)))
-
-(define (parse-qualified-ref ref)
-  (match ref
-    [(list (app op-sym 'col) side col)
-     (unless (string? col) (error 'q-core "invalid column ref: ~s" ref))
-     (match (op-sym side)
-       [(or 'l 'lhs) (values 'left col)]
-       [(or 'r 'rhs) (values 'right col)]
-       [_ (error 'q-core "invalid join side in column ref: ~s" ref)])]
-    [(? string? s)
-     (cond
-       [(regexp-match #px"^(l|lhs)\\.([a-z][a-z0-9_]*)$" s)
-        => (lambda (m) (values 'left (third m)))]
-       [(regexp-match #px"^(r|rhs)\\.([a-z][a-z0-9_]*)$" s)
-        => (lambda (m) (values 'right (third m)))]
-       [else (values 'any s)])]
-    [_ (values #f #f)]))
-
-(define (resolve-join-col ref lcols rcols)
-  (define-values (side name) (parse-qualified-ref ref))
-  (case side
-    [(left)
-     (define-values (idx c) (col-index-and-spec lcols name))
-     (values 'left idx c)]
-    [(right)
-     (define-values (idx c) (col-index-and-spec rcols name))
-     (values 'right idx c)]
-    [(any)
-     (define li (for/first ([c lcols] [i (in-naturals)] #:when (equal? (q-col-name c) name)) (cons i c)))
-     (define ri (for/first ([c rcols] [i (in-naturals)] #:when (equal? (q-col-name c) name)) (cons i c)))
-     (cond
-       [(and li ri) (error 'q-core "ambiguous column ~a in join predicate; qualify with l.~a or r.~a" name name name)]
-       [li (values 'left (car li) (cdr li))]
-       [ri (values 'right (car ri) (cdr ri))]
-       [else (error 'q-core "unknown column ~a in join predicate" name)])]
-    [else (error 'q-core "invalid join column ref: ~s" ref)]))
-
-(define (resolve-single-col ref cols)
-  (match ref
-    [(list (app op-sym 'col) col)
-     (unless (string? col) (error 'q-core "invalid column ref: ~s" ref))
-     (col-index-and-spec cols col)]
-    [(? string? s)
-     (col-index-and-spec cols s)]
-    [_ (error 'q-core "invalid column ref: ~s" ref)]))
 
 (define (infer-expr-type expr norm-params resolve-col-type)
   (match expr
@@ -189,18 +107,6 @@
        (error 'q-core "comparison operator expects int operands: ~s" expr))
      'bool]
     [ref (resolve-col-type ref)]))
-
-(define (parse-project-item item cols)
-  (match item
-    [(list (app op-sym 'as) src dst)
-     (unless (and (string? src) (valid-ident? dst))
-       (error 'q-core "invalid project alias: ~s" item))
-     (define-values (idx c) (col-index-and-spec cols src))
-     (values idx (struct-copy q-col c [name dst] [check #f] [pk? #f]))]
-    [(? string? src)
-     (define-values (idx c) (col-index-and-spec cols src))
-     (values idx (struct-copy q-col c [check #f] [pk? #f]))]
-    [_ (error 'q-core "invalid project item: ~s" item)]))
 
 (define (infer-q-schema q schema params)
   (assert-concrete-ast! q)
@@ -345,197 +251,6 @@
      (or (query-contains-group-sum? base) (query-contains-group-sum? step))]
     [_ #f]))
 
-(define (count-scans target q)
-  (match q
-    [(list (app op-sym 'scan) tbl) (if (equal? tbl target) 1 0)]
-    [(list (app op-sym 'filter) _ rel) (count-scans target rel)]
-    [(list (app op-sym 'project) _ rel) (count-scans target rel)]
-    [(list (app op-sym 'distinct) rel) (count-scans target rel)]
-    [(list (app op-sym 'group-sum) _ _ _ rel) (count-scans target rel)]
-    [(list (app op-sym 'join) lhs rhs _) (+ (count-scans target lhs) (count-scans target rhs))]
-    [(list (app op-sym 'union-all) lhs rhs) (+ (count-scans target lhs) (count-scans target rhs))]
-    [(list (app op-sym 'fixpoint) name base step)
-     (+ (count-scans target base) (if (equal? name target) 0 (count-scans target step)))]
-    [_ 0]))
-
-;; ---------------------------------------------------------------------------
-;; Symbolic K-Relation Evaluator
-;; ---------------------------------------------------------------------------
-
-(define (all-and xs)
-  (if (null? xs) #t (apply && xs)))
-
-(define (val-equal? a b type)
-  (if (eq? type 'bool) (<=> a b) (= a b)))
-
-(define (tuple-equal? t1 t2 types)
-  (all-and (for/list ([a t1] [b t2] [ty types]) (val-equal? a b ty))))
-
-(define (eval-pred-sym expr params-env resolve-val)
-  (match expr
-    [(? boolean? b) (values b 'bool)]
-    [(? exact-integer? n) (values n 'int)]
-    [(list (app op-sym 'param) name type)
-     (define n (if (symbol? name) (symbol->string name) name))
-     (values (hash-ref params-env n) (parse-q-type type))]
-    [(list (app op-sym 'not) a)
-     (define-values (va _) (eval-pred-sym a params-env resolve-val))
-     (values (! va) 'bool)]
-    [(list (app op-sym 'and) a b)
-     (define-values (va _1) (eval-pred-sym a params-env resolve-val))
-     (define-values (vb _2) (eval-pred-sym b params-env resolve-val))
-     (values (&& va vb) 'bool)]
-    [(list (app op-sym 'or) a b)
-     (define-values (va _1) (eval-pred-sym a params-env resolve-val))
-     (define-values (vb _2) (eval-pred-sym b params-env resolve-val))
-     (values (|| va vb) 'bool)]
-    [(list (app op-sym '=) a b)
-     (define-values (va ta) (eval-pred-sym a params-env resolve-val))
-     (define-values (vb _tb) (eval-pred-sym b params-env resolve-val))
-     (values (val-equal? va vb ta) 'bool)]
-    [(list (app op-sym '!=) a b)
-     (define-values (va ta) (eval-pred-sym a params-env resolve-val))
-     (define-values (vb _tb) (eval-pred-sym b params-env resolve-val))
-     (values (! (val-equal? va vb ta)) 'bool)]
-    [(list (app op-sym '<) a b)
-     (define-values (va _1) (eval-pred-sym a params-env resolve-val))
-     (define-values (vb _2) (eval-pred-sym b params-env resolve-val))
-     (values (< va vb) 'bool)]
-    [(list (app op-sym '<=) a b)
-     (define-values (va _1) (eval-pred-sym a params-env resolve-val))
-     (define-values (vb _2) (eval-pred-sym b params-env resolve-val))
-     (values (<= va vb) 'bool)]
-    [(list (app op-sym '>) a b)
-     (define-values (va _1) (eval-pred-sym a params-env resolve-val))
-     (define-values (vb _2) (eval-pred-sym b params-env resolve-val))
-     (values (> va vb) 'bool)]
-    [(list (app op-sym '>=) a b)
-     (define-values (va _1) (eval-pred-sym a params-env resolve-val))
-     (define-values (vb _2) (eval-pred-sym b params-env resolve-val))
-     (values (>= va vb) 'bool)]
-    [ref (resolve-val ref)]))
-
-(define (krel-distinct rows types)
-  (for/list ([ri rows] [i (in-naturals)])
-    (define ti (krow-tuple ri))
-    (define mi (krow-mult ri))
-    (define seen?
-      (for/fold ([acc #f]) ([j (in-range i)])
-        (define rj (list-ref rows j))
-        (|| acc (&& (> (krow-mult rj) 0)
-                    (tuple-equal? (krow-tuple rj) ti types)))))
-    (krow ti (if (&& (> mi 0) (! seen?)) 1 0))))
-
-(define (eval-krel q db schema params-env #:depth [depth 3] #:support-only? [support-only? #f])
-  (assert-concrete-ast! q)
-  (define (go node cur-db cur-schema)
-    (match node
-      [(list (app op-sym 'scan) tbl)
-       (values (hash-ref cur-db tbl) (q-table-cols (schema-table cur-schema tbl)))]
-      [(list (app op-sym 'filter) pred rel)
-       (define-values (rows cols) (go rel cur-db cur-schema))
-       (define out
-         (for/list ([r rows])
-           (define tup (krow-tuple r))
-           (define-values (ok _)
-             (eval-pred-sym pred params-env
-                            (lambda (ref)
-                              (define-values (idx c) (resolve-single-col ref cols))
-                              (values (list-ref tup idx) (q-col-type c)))))
-           (krow tup (if ok (krow-mult r) 0))))
-       (values out cols)]
-      [(list (app op-sym 'project) items rel)
-       (define-values (rows cols) (go rel cur-db cur-schema))
-       (define specs (for/list ([it items])
-                       (define-values (idx c) (parse-project-item it cols))
-                       (cons idx c)))
-       (define idxs (map car specs))
-       (define out-cols (map cdr specs))
-       (define out
-         (for/list ([r rows])
-           (define tup (krow-tuple r))
-           (krow (for/list ([idx idxs]) (list-ref tup idx)) (krow-mult r))))
-       (values out out-cols)]
-      [(list (app op-sym 'join) lhs rhs on-pred)
-       (define-values (lrows lcols) (go lhs cur-db cur-schema))
-       (define-values (rrows rcols) (go rhs cur-db cur-schema))
-       (define out-cols (join-output-cols lcols rcols))
-       (define out
-         (for*/list ([lr lrows] [rr rrows])
-           (define lt (krow-tuple lr))
-           (define rt (krow-tuple rr))
-           (define-values (ok _)
-             (eval-pred-sym on-pred params-env
-                            (lambda (ref)
-                              (define-values (side idx c) (resolve-join-col ref lcols rcols))
-                              (values (list-ref (if (eq? side 'left) lt rt) idx)
-                                      (q-col-type c)))))
-           (define mult
-             (if support-only?
-                 (if (&& ok (> (krow-mult lr) 0) (> (krow-mult rr) 0)) 1 0)
-                 (if ok (* (krow-mult lr) (krow-mult rr)) 0)))
-           (krow (append lt rt) mult)))
-       (values out out-cols)]
-      [(list (app op-sym 'distinct) rel)
-       (define-values (rows cols) (go rel cur-db cur-schema))
-       (if support-only?
-           (values rows cols)
-           (values (krel-distinct rows (map q-col-type cols)) cols))]
-      [(list (app op-sym 'group-sum) key-cols sum-col alias rel)
-       (define-values (rows cols) (go rel cur-db cur-schema))
-       (define key-info
-         (for/list ([k key-cols])
-           (define-values (idx c) (col-index-and-spec cols k))
-           (cons idx (struct-copy q-col c [check #f] [pk? #f]))))
-       (define key-idxs (map car key-info))
-       (define key-specs (map cdr key-info))
-       (define key-types (map q-col-type key-specs))
-       (define-values (sum-idx scol) (col-index-and-spec cols sum-col))
-       (define (extract-key tup) (for/list ([i key-idxs]) (list-ref tup i)))
-       (define out-rows
-         (for/list ([ri rows] [i (in-naturals)])
-           (define ki (extract-key (krow-tuple ri)))
-           (define mi (krow-mult ri))
-           (define seen?
-             (for/fold ([acc #f]) ([j (in-range i)])
-               (define rj (list-ref rows j))
-               (|| acc (&& (> (krow-mult rj) 0)
-                           (tuple-equal? (extract-key (krow-tuple rj)) ki key-types)))))
-           (define total
-             (for/fold ([acc 0]) ([rj rows])
-               (define rj-key (extract-key (krow-tuple rj)))
-               (+ acc (if (tuple-equal? rj-key ki key-types)
-                          (* (krow-mult rj) (list-ref (krow-tuple rj) sum-idx))
-                          0))))
-           (krow (append ki (list total))
-                 (if (&& (> mi 0) (! seen?)) 1 0))))
-       (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
-       (values out-rows (append key-specs (list (q-col alias 'int #t sum-tags #f #f))))]
-      [(list (app op-sym 'union-all) lhs rhs)
-       (define-values (lrows lcols) (go lhs cur-db cur-schema))
-       (define-values (rrows _rcols) (go rhs cur-db cur-schema))
-       (values (append lrows rrows) lcols)]
-      [(list (app op-sym 'fixpoint) name base step)
-       (define-values (brows bcols) (go base cur-db cur-schema))
-       (define btypes (map q-col-type bcols))
-       (define ext-schema (schema-extend cur-schema (q-table name bcols)))
-       (define linear? (= (count-scans name step) 1))
-       (define all-rows
-         (if linear?
-             (let loop ([k 0] [delta brows] [acc brows])
-               (if (>= k depth)
-                   acc
-                   (let-values ([(next-delta _sc) (go step (hash-set cur-db name delta) ext-schema)])
-                     (loop (add1 k) next-delta (append acc next-delta)))))
-             (let loop ([k 0] [acc (krel-distinct brows btypes)])
-               (if (>= k depth)
-                   acc
-                   (let-values ([(step-rows _sc) (go step (hash-set cur-db name acc) ext-schema)])
-                     (loop (add1 k) (krel-distinct (append brows step-rows) btypes)))))))
-       (values (if support-only? all-rows (krel-distinct all-rows btypes)) bcols)]))
-  (define-values (rows _cols) (go q db schema))
-  rows)
-
 ;; ---------------------------------------------------------------------------
 ;; Symbolic Database Construction & Bag Equivalence Verification
 ;; ---------------------------------------------------------------------------
@@ -604,30 +319,31 @@
       (values name v)))
   (values env vars (all-and conds)))
 
-(define (sum-mult rows target types)
+;; Bag (or support) equality of two Q-sym results, tuples compared by Q's key_c.
+(define (sum-mult Q rows target types)
   (for/fold ([acc 0]) ([r rows])
-    (+ acc (if (tuple-equal? (krow-tuple r) target types) (krow-mult r) 0))))
+    (+ acc (if (tuple-equal? Q (krow-tuple r) target types) (krow-mult r) 0))))
 
-(define (in-support? rows target types)
+(define (in-support? Q rows target types)
   (for/fold ([acc #f]) ([r rows])
-    (|| acc (&& (> (krow-mult r) 0) (tuple-equal? (krow-tuple r) target types)))))
+    (|| acc (&& (> (krow-mult r) 0) (tuple-equal? Q (krow-tuple r) target types)))))
 
-(define (krel-bag-equal-prop r1 r2 types #:support-only? [support-only? #f])
+(define (krel-bag-equal-prop Q r1 r2 types #:support-only? [support-only? #f])
   (if support-only?
       (&& (all-and (for/list ([row r1])
                      (=> (> (krow-mult row) 0)
-                         (in-support? r2 (krow-tuple row) types))))
+                         (in-support? Q r2 (krow-tuple row) types))))
           (all-and (for/list ([row r2])
                      (=> (> (krow-mult row) 0)
-                         (in-support? r1 (krow-tuple row) types)))))
+                         (in-support? Q r1 (krow-tuple row) types)))))
       (&& (all-and (for/list ([row r1])
                      (=> (> (krow-mult row) 0)
-                         (= (sum-mult r1 (krow-tuple row) types)
-                            (sum-mult r2 (krow-tuple row) types)))))
+                         (= (sum-mult Q r1 (krow-tuple row) types)
+                            (sum-mult Q r2 (krow-tuple row) types)))))
           (all-and (for/list ([row r2])
                      (=> (> (krow-mult row) 0)
-                         (= (sum-mult r1 (krow-tuple row) types)
-                            (sum-mult r2 (krow-tuple row) types))))))))
+                         (= (sum-mult Q r1 (krow-tuple row) types)
+                            (sum-mult Q r2 (krow-tuple row) types))))))))
 
 (define (format-model-val v type)
   (case type
@@ -690,11 +406,12 @@
   (define-values (db db-vars db-cond) (make-symbolic-db schema tables M "eq"))
   (define-values (params-env p-vars p-cond) (make-symbolic-params norm-params))
   (define types (map q-col-type spec-cols))
+  (define Q (make-Q-sym depth))
   (define result
     (fresh-vc
-     (let* ([r-spec (eval-krel spec-q db schema params-env #:depth depth #:support-only? support-only?)]
-            [r-opt (eval-krel opt-q db schema params-env #:depth depth #:support-only? support-only?)]
-            [equiv (krel-bag-equal-prop r-spec r-opt types #:support-only? support-only?)])
+     (let* ([r-spec (q-interp Q spec-q db schema params-env #:support-only? support-only?)]
+            [r-opt (q-interp Q opt-q db schema params-env #:support-only? support-only?)]
+            [equiv (krel-bag-equal-prop Q r-spec r-opt types #:support-only? support-only?)])
        (verify (assert (=> (&& db-cond p-cond) equiv))))))
   (unless (unsat? result)
     (define model
@@ -780,11 +497,12 @@
   (define db2-im (for/hash ([(k v) (in-hash db2)]) (values k v)))
   (define types (map q-col-type out-cols))
   (define premise (all-and all-conds))
+  (define Q (make-Q-sym depth))
   (define result
     (fresh-vc
-     (let* ([r1 (eval-krel q db1-im schema params-env #:depth depth #:support-only? support-only?)]
-            [r2 (eval-krel q db2-im schema params-env #:depth depth #:support-only? support-only?)]
-            [equiv (krel-bag-equal-prop r1 r2 types #:support-only? support-only?)])
+     (let* ([r1 (q-interp Q q db1-im schema params-env #:support-only? support-only?)]
+            [r2 (q-interp Q q db2-im schema params-env #:support-only? support-only?)]
+            [equiv (krel-bag-equal-prop Q r1 r2 types #:support-only? support-only?)])
        (verify (assert (=> premise equiv))))))
   (unless (unsat? result)
     (define model
@@ -807,123 +525,6 @@
                    [current-expr (~s q)])
       (raise-diagnostic "query violates semantic tenant non-interference" model)))
   #t)
-
-;; ---------------------------------------------------------------------------
-;; Concrete Reference Evaluator (Differential Oracle)
-;; ---------------------------------------------------------------------------
-
-(define (eval-pred-concrete expr params-map resolve-val)
-  (match expr
-    [(? boolean? b) b]
-    [(? exact-integer? n) n]
-    [(list (app op-sym 'param) name _type)
-     (define n (if (symbol? name) (symbol->string name) name))
-     (hash-ref params-map n)]
-    [(list (app op-sym 'not) a) (not (eval-pred-concrete a params-map resolve-val))]
-    [(list (app op-sym 'and) a b)
-     (and (eval-pred-concrete a params-map resolve-val)
-          (eval-pred-concrete b params-map resolve-val))]
-    [(list (app op-sym 'or) a b)
-     (or (eval-pred-concrete a params-map resolve-val)
-         (eval-pred-concrete b params-map resolve-val))]
-    [(list (app op-sym '=) a b)
-     (equal? (eval-pred-concrete a params-map resolve-val)
-             (eval-pred-concrete b params-map resolve-val))]
-    [(list (app op-sym '!=) a b)
-     (not (equal? (eval-pred-concrete a params-map resolve-val)
-                  (eval-pred-concrete b params-map resolve-val)))]
-    [(list (app op-sym '<) a b)
-     (< (eval-pred-concrete a params-map resolve-val)
-        (eval-pred-concrete b params-map resolve-val))]
-    [(list (app op-sym '<=) a b)
-     (<= (eval-pred-concrete a params-map resolve-val)
-         (eval-pred-concrete b params-map resolve-val))]
-    [(list (app op-sym '>) a b)
-     (> (eval-pred-concrete a params-map resolve-val)
-        (eval-pred-concrete b params-map resolve-val))]
-    [(list (app op-sym '>=) a b)
-     (>= (eval-pred-concrete a params-map resolve-val)
-         (eval-pred-concrete b params-map resolve-val))]
-    [ref (resolve-val ref)]))
-
-(define (eval-q-concrete q db schema params-map)
-  (assert-concrete-ast! q)
-  (define (go node cur-db cur-schema)
-    (match node
-      [(list (app op-sym 'scan) tbl)
-       (values (hash-ref cur-db tbl '()) (q-table-cols (schema-table cur-schema tbl)))]
-      [(list (app op-sym 'filter) pred rel)
-       (define-values (rows cols) (go rel cur-db cur-schema))
-       (values
-        (filter (lambda (tup)
-                  (eval-pred-concrete pred params-map
-                                      (lambda (ref)
-                                        (define-values (idx _) (resolve-single-col ref cols))
-                                        (list-ref tup idx))))
-                rows)
-        cols)]
-      [(list (app op-sym 'project) items rel)
-       (define-values (rows cols) (go rel cur-db cur-schema))
-       (define specs (for/list ([it items])
-                       (define-values (idx c) (parse-project-item it cols))
-                       (cons idx c)))
-       (define idxs (map car specs))
-       (values (for/list ([tup rows]) (for/list ([i idxs]) (list-ref tup i)))
-               (map cdr specs))]
-      [(list (app op-sym 'join) lhs rhs on-pred)
-       (define-values (lrows lcols) (go lhs cur-db cur-schema))
-       (define-values (rrows rcols) (go rhs cur-db cur-schema))
-       (define out-cols (join-output-cols lcols rcols))
-       (define out
-         (for*/list ([lt lrows] [rt rrows]
-                     #:when (eval-pred-concrete on-pred params-map
-                                                (lambda (ref)
-                                                  (define-values (side idx _) (resolve-join-col ref lcols rcols))
-                                                  (list-ref (if (eq? side 'left) lt rt) idx))))
-           (append lt rt)))
-       (values out out-cols)]
-      [(list (app op-sym 'distinct) rel)
-       (define-values (rows cols) (go rel cur-db cur-schema))
-       (values (remove-duplicates rows) cols)]
-      [(list (app op-sym 'group-sum) key-cols sum-col alias rel)
-       (define-values (rows cols) (go rel cur-db cur-schema))
-       (define key-info
-         (for/list ([k key-cols])
-           (define-values (idx c) (col-index-and-spec cols k))
-           (cons idx (struct-copy q-col c [check #f] [pk? #f]))))
-       (define key-idxs (map car key-info))
-       (define key-specs (map cdr key-info))
-       (define-values (sum-idx scol) (col-index-and-spec cols sum-col))
-       (define groups (make-hash))
-       (define order '())
-       (for ([tup rows])
-         (define k (for/list ([i key-idxs]) (list-ref tup i)))
-         (unless (hash-has-key? groups k)
-           (set! order (cons k order)))
-         (hash-update! groups k (lambda (old) (+ old (list-ref tup sum-idx))) 0))
-       (define out-rows
-         (for/list ([k (reverse order)])
-           (append k (list (hash-ref groups k)))))
-       (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
-       (values out-rows (append key-specs (list (q-col alias 'int #t sum-tags #f #f))))]
-      [(list (app op-sym 'union-all) lhs rhs)
-       (define-values (lrows lcols) (go lhs cur-db cur-schema))
-       (define-values (rrows _rcols) (go rhs cur-db cur-schema))
-       (values (append lrows rrows) lcols)]
-      [(list (app op-sym 'fixpoint) name base step)
-       (define-values (brows bcols) (go base cur-db cur-schema))
-       (define ext-schema (schema-extend cur-schema (q-table name bcols)))
-       (define init-set (list->set brows))
-       (define final-set
-         (let loop ([cur init-set])
-           (define-values (srows _sc) (go step (hash-set cur-db name (set->list cur)) ext-schema))
-           (define next (set-union cur (list->set srows)))
-           (if (= (set-count next) (set-count cur))
-               cur
-               (loop next))))
-       (values (set->list final-set) bcols)]))
-  (define-values (rows _cols) (go q db schema))
-  rows)
 
 ;; ---------------------------------------------------------------------------
 ;; Trusted SQL Rendering (Only q-core.rkt renders SQL)
@@ -1255,7 +856,7 @@
 ;; ---------------------------------------------------------------------------
 
 (module+ test
-  (require rackunit racket/runtime-path)
+  (require rackunit racket/runtime-path (only-in "q-dom.rkt" run-q-conc))
   (define-runtime-path schema-path "../specs/q-schema.json")
   (define s (load-q-schema schema-path))
   (define params '(("tenant_id" "int")))
@@ -1303,7 +904,7 @@
                (scan "accounts"))))
   (check-true (verify-q-equiv q-redundant-check q-opt-bad s params))
 
-  ;; 5. Concrete evaluator matches expected bag & group-sum semantics
+  ;; 5. q-interp under Q-conc (run-q-conc) matches expected bag & group-sum semantics
   (define concrete-db
     (hash "accounts"
           (list (list 1 10 100 0 "a@t1.test")
@@ -1311,13 +912,13 @@
                 (list 3 10 50 0 "c@t1.test")
                 (list 4 20 999 0 "d@t2.test"))))
   (check-equal?
-   (eval-q-concrete q-spec concrete-db s (hash "tenant_id" 10))
+   (run-q-conc q-spec concrete-db s (hash "tenant_id" 10))
    (list (list 1 100) (list 3 50)))
   (define q-gsum
     '(group-sum ("tenant_id") "balance" "total_balance"
        (filter (= "tenant_id" (param "tenant_id" "int")) (scan "accounts"))))
   (check-equal?
-   (eval-q-concrete q-gsum concrete-db s (hash "tenant_id" 10))
+   (run-q-conc q-gsum concrete-db s (hash "tenant_id" 10))
    (list (list 10 400)))
 
   ;; 6. SQL rendering uses positional parameters ($1 / ?1) and never interpolates strings

@@ -351,7 +351,7 @@
 ;; ---------------------------------------------------------------------------
 
 (module+ test
-  (require rackunit racket/runtime-path "q-core.rkt" "q-rules.rkt")
+  (require rackunit racket/runtime-path "q-core.rkt" "q-rules.rkt" (only-in "q-dom.rkt" run-q-conc))
   (define-runtime-path schema-path "../specs/q-schema.json")
   (define s (load-q-schema schema-path))
   (define rbac-rules
@@ -381,7 +381,7 @@
     (hash "org_members" '((10 100 1) (20 100 1))
           "org_edges" '((10 1 2) (10 2 3) (10 3 1) (20 1 9))
           "org_accounts" '((10 1 101) (10 3 103) (20 9 999))))
-  (define res (eval-q-concrete ast db s (hash "tenant_id" 10 "user_id" 100)))
+  (define res (run-q-conc ast db s (hash "tenant_id" 10 "user_id" 100)))
   (check-equal? (list->set res) (set '(10 100 101) '(10 100 103)))
 
   ;; 4. Broken RBAC rule (forgetting to match tenant_id on org_edges) is caught by Rule:Tenant-Isolation!

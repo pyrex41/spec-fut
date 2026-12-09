@@ -2,6 +2,20 @@
 
 `compiler/q-core.rkt` is a Cosette-style relational algebra and stratified Datalog kernel with **exact SQL bag semantics (K-relations)**. Given a schema catalog (`specs/q-schema.json`) and a query bundle (`specs/queries.json`), it proves query-rewrite equivalence, enforces semantic tenant non-interference and PII taint rules, compiles stratified Datalog to `WITH RECURSIVE`, and emits parameterized SQL for **PostgreSQL** (`$1, $2, ...`) and **SQLite** (`?1, ?2, ...`).
 
+## One interpreter, two domains
+
+The meaning of a Q-IR query is `compiler/q-interp.rkt`, the only Q-IR evaluator. It is written once against a value domain and run under two (`compiler/q-dom.rkt`): **Q-sym** (Rosette terms) for the bag-equivalence and tenant non-interference proofs in `q-core.rkt`, and **Q-conc** (concrete values) for the reference evaluator of the SQL differentials (`checks/q-oracle.rkt`). q-interp is **parametric in (fixpoint, key_c, le_c, contains_c, dedupe)**, and Q-sym and Q-conc instantiate those five parameters and differ nowhere else:
+
+| Parameter | Q-sym | Q-conc |
+| --- | --- | --- |
+| `fixpoint` | unrolled to depth `D = 3` (bounded) | set union iterated to convergence |
+| `key_c` | integer `=` on the encoding (text is an integer), `<=>` on bool | exact `equal?` on host values (text is a string) |
+| `le_c` | integer `<=` | integer `<=` |
+| `contains_c` | no operator yet (restricted `contains`, G2-26) | no operator yet |
+| `dedupe` | every row kept, multiplicity 1 for the first live occurrence and 0 after | first live occurrence kept, the rest dropped |
+
+`checks/check-q-single-semantics.sh` (run first by the `query` check) fails if a second Q-IR evaluator reappears under `compiler/` or `checks/`, and `checks/check-q-mutants.sh` (the `q-mutants` check) shows that an `AND`-as-`OR` mutant in q-interp is killed in both domains.
+
 ## Quick run
 
 Compile and verify the default query suite:
@@ -139,8 +153,8 @@ Every generated SQL query is executed against randomized multi-tenant datasets i
 
 | Engine | Runner | Check script |
 | --- | --- | --- |
-| `q-core` reference evaluator | `checks/q-oracle.rkt` | `checks/check-query.sh`, `checks/check-postgres.sh` |
+| `q-interp` under Q-conc (reference evaluator) | `checks/q-oracle.rkt` | `checks/check-query.sh`, `checks/check-postgres.sh` |
 | SQLite (C API, `sqlite3_bind_*`) | `checks/q_sqlite_runner.c` | `checks/check-query.sh`, `checks/check-postgres.sh` |
 | Ephemeral offline PostgreSQL (`PQexecParams`) | `checks/q_pg_runner.c` | `checks/check-postgres.sh` |
 
-`checks/check-postgres.sh` boots a throwaway `initdb` + `pg_ctl` instance over a short Unix domain socket inside `$TMPDIR` (`listen_addresses=''`, zero TCP, zero network), loads the generated DDL, runs every parameterized query via `PQexecParams`, and asserts 100% bag agreement across PostgreSQL, SQLite, and `q-core`.
+`checks/check-postgres.sh` boots a throwaway `initdb` + `pg_ctl` instance over a short Unix domain socket inside `$TMPDIR` (`listen_addresses=''`, zero TCP, zero network), loads the generated DDL, runs every parameterized query via `PQexecParams`, and asserts 100% bag agreement across PostgreSQL, SQLite, and `q-interp` under Q-conc.

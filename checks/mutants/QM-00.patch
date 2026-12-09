@@ -1,0 +1,23 @@
+QM-00 (G2-DESIGN §6 mutant table; G2-05): in q-interp.rkt, the shared evaluator
+of both domains, `and` evaluated as `or`. Interpreter only: no spec, renderer or
+check file changes. It must be killed by the `query` check in both domains,
+independently (checks/check-q-mutants.sh):
+  symbolic  the q-compiler CLI on specs/queries.json: tenant non-interference
+            under Q-sym rejects list_unfrozen_accounts (query-sequent /
+            tenant-isolation); q-core.rkt's unit test 1 (verify-q-equiv: the
+            filter split is no longer bag-equivalent) fails too;
+  concrete  the Q-conc oracle (checks/q-oracle.rkt --expected) differs from the
+            unmutated tree's SQLite answers (the bag differential's cmp).
+(Kleene 3VL arrives with G2-20; QM-00 then flips the Kleene AND.)
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -209,7 +209,7 @@
+     [(list (app op-sym 'not) a)
+      (define-values (va _) (eval-pred D a params-env resolve-val))
+      (values (! va) 'bool)]
+-    [(list (app op-sym 'and) a b) (binop a b (lambda (x y _t) (&& x y)))]
++    [(list (app op-sym 'and) a b) (binop a b (lambda (x y _t) (|| x y)))]
+     [(list (app op-sym 'or) a b) (binop a b (lambda (x y _t) (|| x y)))]
+     [(list (app op-sym '=) a b) (binop a b key=)]
+     [(list (app op-sym '!=) a b) (binop a b (lambda (x y t) (! (key= x y t))))]

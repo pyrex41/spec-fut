@@ -1,0 +1,133 @@
+QM-18 (G2-DESIGN §6 mutant table, Critic C13; G2-05): a second concrete Q-IR
+evaluator reintroduced. It re-adds eval-pred-concrete and eval-q-concrete,
+verbatim as they stood in q-core.rkt before G2-05 (fd1c959 compiler/q-core.rkt
+:811-927), to q-core.rkt. checks/check-q-single-semantics.sh (run first by the
+`query` check) must fail on it with rules banned-name, pred-dispatch and db-scan
+for compiler/q-core.rkt. Applied in a scratch copy by checks/check-q-mutants.sh.
+
+--- a/compiler/q-core.rkt
++++ b/compiler/q-core.rkt
+@@ -527,6 +527,123 @@
+   #t)
+ 
+ ;; ---------------------------------------------------------------------------
++;; Concrete Reference Evaluator (Differential Oracle)
++;; ---------------------------------------------------------------------------
++
++(define (eval-pred-concrete expr params-map resolve-val)
++  (match expr
++    [(? boolean? b) b]
++    [(? exact-integer? n) n]
++    [(list (app op-sym 'param) name _type)
++     (define n (if (symbol? name) (symbol->string name) name))
++     (hash-ref params-map n)]
++    [(list (app op-sym 'not) a) (not (eval-pred-concrete a params-map resolve-val))]
++    [(list (app op-sym 'and) a b)
++     (and (eval-pred-concrete a params-map resolve-val)
++          (eval-pred-concrete b params-map resolve-val))]
++    [(list (app op-sym 'or) a b)
++     (or (eval-pred-concrete a params-map resolve-val)
++         (eval-pred-concrete b params-map resolve-val))]
++    [(list (app op-sym '=) a b)
++     (equal? (eval-pred-concrete a params-map resolve-val)
++             (eval-pred-concrete b params-map resolve-val))]
++    [(list (app op-sym '!=) a b)
++     (not (equal? (eval-pred-concrete a params-map resolve-val)
++                  (eval-pred-concrete b params-map resolve-val)))]
++    [(list (app op-sym '<) a b)
++     (< (eval-pred-concrete a params-map resolve-val)
++        (eval-pred-concrete b params-map resolve-val))]
++    [(list (app op-sym '<=) a b)
++     (<= (eval-pred-concrete a params-map resolve-val)
++         (eval-pred-concrete b params-map resolve-val))]
++    [(list (app op-sym '>) a b)
++     (> (eval-pred-concrete a params-map resolve-val)
++        (eval-pred-concrete b params-map resolve-val))]
++    [(list (app op-sym '>=) a b)
++     (>= (eval-pred-concrete a params-map resolve-val)
++         (eval-pred-concrete b params-map resolve-val))]
++    [ref (resolve-val ref)]))
++
++(define (eval-q-concrete q db schema params-map)
++  (assert-concrete-ast! q)
++  (define (go node cur-db cur-schema)
++    (match node
++      [(list (app op-sym 'scan) tbl)
++       (values (hash-ref cur-db tbl '()) (q-table-cols (schema-table cur-schema tbl)))]
++      [(list (app op-sym 'filter) pred rel)
++       (define-values (rows cols) (go rel cur-db cur-schema))
++       (values
++        (filter (lambda (tup)
++                  (eval-pred-concrete pred params-map
++                                      (lambda (ref)
++                                        (define-values (idx _) (resolve-single-col ref cols))
++                                        (list-ref tup idx))))
++                rows)
++        cols)]
++      [(list (app op-sym 'project) items rel)
++       (define-values (rows cols) (go rel cur-db cur-schema))
++       (define specs (for/list ([it items])
++                       (define-values (idx c) (parse-project-item it cols))
++                       (cons idx c)))
++       (define idxs (map car specs))
++       (values (for/list ([tup rows]) (for/list ([i idxs]) (list-ref tup i)))
++               (map cdr specs))]
++      [(list (app op-sym 'join) lhs rhs on-pred)
++       (define-values (lrows lcols) (go lhs cur-db cur-schema))
++       (define-values (rrows rcols) (go rhs cur-db cur-schema))
++       (define out-cols (join-output-cols lcols rcols))
++       (define out
++         (for*/list ([lt lrows] [rt rrows]
++                     #:when (eval-pred-concrete on-pred params-map
++                                                (lambda (ref)
++                                                  (define-values (side idx _) (resolve-join-col ref lcols rcols))
++                                                  (list-ref (if (eq? side 'left) lt rt) idx))))
++           (append lt rt)))
++       (values out out-cols)]
++      [(list (app op-sym 'distinct) rel)
++       (define-values (rows cols) (go rel cur-db cur-schema))
++       (values (remove-duplicates rows) cols)]
++      [(list (app op-sym 'group-sum) key-cols sum-col alias rel)
++       (define-values (rows cols) (go rel cur-db cur-schema))
++       (define key-info
++         (for/list ([k key-cols])
++           (define-values (idx c) (col-index-and-spec cols k))
++           (cons idx (struct-copy q-col c [check #f] [pk? #f]))))
++       (define key-idxs (map car key-info))
++       (define key-specs (map cdr key-info))
++       (define-values (sum-idx scol) (col-index-and-spec cols sum-col))
++       (define groups (make-hash))
++       (define order '())
++       (for ([tup rows])
++         (define k (for/list ([i key-idxs]) (list-ref tup i)))
++         (unless (hash-has-key? groups k)
++           (set! order (cons k order)))
++         (hash-update! groups k (lambda (old) (+ old (list-ref tup sum-idx))) 0))
++       (define out-rows
++         (for/list ([k (reverse order)])
++           (append k (list (hash-ref groups k)))))
++       (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
++       (values out-rows (append key-specs (list (q-col alias 'int #t sum-tags #f #f))))]
++      [(list (app op-sym 'union-all) lhs rhs)
++       (define-values (lrows lcols) (go lhs cur-db cur-schema))
++       (define-values (rrows _rcols) (go rhs cur-db cur-schema))
++       (values (append lrows rrows) lcols)]
++      [(list (app op-sym 'fixpoint) name base step)
++       (define-values (brows bcols) (go base cur-db cur-schema))
++       (define ext-schema (schema-extend cur-schema (q-table name bcols)))
++       (define init-set (list->set brows))
++       (define final-set
++         (let loop ([cur init-set])
++           (define-values (srows _sc) (go step (hash-set cur-db name (set->list cur)) ext-schema))
++           (define next (set-union cur (list->set srows)))
++           (if (= (set-count next) (set-count cur))
++               cur
++               (loop next))))
++       (values (set->list final-set) bcols)]))
++  (define-values (rows _cols) (go q db schema))
++  rows)
++
++;; ---------------------------------------------------------------------------
+ ;; Trusted SQL Rendering (Only q-core.rkt renders SQL)
+ ;; ---------------------------------------------------------------------------
+ 

@@ -1,0 +1,17 @@
+qnoop (G2-05, control of the controls for q-mutants): a comment-only change to
+q-interp.rkt. Run with QM-00's catchers it must be reported "NOT KILLED" with no
+catcher fired. q-mutants runs it itself and fails unless it is reported NOT
+KILLED; the check owner's must-fail control copies it over QM-00.patch in a
+scratch tree, and q-mutants must then go red.
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -219,7 +219,7 @@
+     [(list (app op-sym '>=) a b) (binop a b (lambda (x y t) (le y x t)))]
+     [ref (resolve-val ref)]))
+ 
+-;; Q-IR query -> list of krows. db maps each table name to its krows.
++;; Q-IR query -> a list of krows. db maps each table name to its krows.
+ (define (q-interp D q db schema params-env #:support-only? [support-only? #f])
+   (assert-concrete-ast! q)
+   (define dedupe (qdom-dedupe D))

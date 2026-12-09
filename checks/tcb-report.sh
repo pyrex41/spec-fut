@@ -122,11 +122,20 @@
 # figure is printed, and no budget is enforced: the budget is gate R-TCB.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
-#   q-core.rkt      trusted-q  symbolic evaluator, bag equivalence, tenant NI,
-#                              concrete oracle and SQL rendering (:929 "Trusted
-#                              SQL Rendering"). Not yet split into separate
-#                              modules (G2-05), so the whole module is counted,
-#                              which overstates TCB-Q, never understates it
+#   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
+#                              rendering. Until G2-05 it also held both Q-IR
+#                              evaluators (symbolic eval-krel and the concrete
+#                              oracle eval-q-concrete); the whole module is still
+#                              counted
+#   q-interp.rkt    trusted-q  G2-05: the one Q-IR interpreter (the meaning of a
+#                              query) and the column/join/projection resolution
+#                              it shares with q-core's typing and renderer;
+#                              parametric in (fixpoint, key_c, le_c, contains_c,
+#                              dedupe). checks/check-q-single-semantics.sh
+#                              (QM-18, run by `query`) keeps it the only one
+#   q-dom.rkt       trusted-q  G2-05: its two domains, Q-sym (the proofs) and
+#                              Q-conc (the differentials' oracle), i.e. the
+#                              instances of those five parameters
 #   q-schema.rkt    trusted-q  schema facts the proofs rely on
 #   q-compiler.rkt  trusted-q  driver (policy, verified opt, rendering), the Q
 #                              analogue of compiler.rkt
@@ -198,6 +207,8 @@ untrusted checks/purity-reserved-vocab.txt
 out checks/purity-fixture-state.json
 untrusted checks/mutant-build.rkt
 trusted-q compiler/q-core.rkt
+trusted-q compiler/q-interp.rkt
+trusted-q compiler/q-dom.rkt
 trusted-q compiler/q-schema.rkt
 trusted-q compiler/q-compiler.rkt
 trusted-q compiler/store-schema.rkt
