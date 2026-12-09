@@ -82,10 +82,12 @@ if cc -std=c99 -Wall -Wextra -Werror -ffreestanding -I"$C/v1" -Iworker -c worker
   if r=$("$C/mock" 2>&1); then ok "solo5: $r"; else bad "solo5 mock: $r"; fi
 else bad "solo5 cc: $(head -5 "$C/solo5-cc.log")"; fi
 
-# dst: v1 active, v2 candidate, both 5 cells.
-if cc -std=c99 -Wall -Wextra -Werror -O2 -Dworker_app=worker_app_v2 -Dstep=step_v2 -I"$C/v2" -Iworker \
-     -fsanitize="$sanitizers" -fno-sanitize-recover=all -fno-omit-frame-pointer -c worker/worker_app.c -o "$C/v2.o" > "$C/dst-cc.log" 2>&1 \
-   && cc $UBSAN -I"$C/v1" -Iworker worker/worker_app.c worker/platform_dst.c "$C/v2.o" -o "$C/dst" >> "$C/dst-cc.log" 2>&1; then
+# dst: v1 active, v2 candidate, both 5 cells; kir_dst.h from the 5-cell spec and
+# the unedited harness sidecar (its {"len": ...} moduli follow the width).
+if racket compiler/harness-gen.rkt "$C/spec-v1.json" specs/ledger.harness.json "$C/harness" > "$C/dst-cc.log" 2>&1 \
+   && cc -std=c99 -Wall -Wextra -Werror -O2 -Dworker_app=worker_app_v2 -Dstep=step_v2 -I"$C/v2" -Iworker \
+     -fsanitize="$sanitizers" -fno-sanitize-recover=all -fno-omit-frame-pointer -c worker/worker_app.c -o "$C/v2.o" >> "$C/dst-cc.log" 2>&1 \
+   && cc $UBSAN -I"$C/v1" -I"$C/harness" -Iworker worker/worker_app.c worker/platform_dst.c "$C/v2.o" -o "$C/dst" >> "$C/dst-cc.log" 2>&1; then
   rc=0; "$C/dst" --digest --seed 1 --runs 2000 > "$C/dst.out" 2>&1 || rc=$?
   if [ $rc -eq 0 ] && grep -Eqx 'PASS 2000 deterministic schedules' "$C/dst.out"; then ok "dst: $(tr '\n' ' ' < "$C/dst.out")"
   else bad "dst: rc=$rc $(head -2 "$C/dst.out" | tr '\n' ' ')"; fi

@@ -158,6 +158,7 @@ untrusted compiler/cegis.rkt
 untrusted compiler/spec-compat.rkt
 untrusted compiler/compiler.rkt
 untrusted compiler/obligations-report.rkt
+untrusted compiler/harness-gen.rkt
 untrusted checks/check-kir-lint.rkt
 untrusted checks/check-emitter-purity.rkt
 untrusted checks/purity-reserved-vocab.txt

@@ -205,14 +205,16 @@ io:format("RESULT ~w ~w~n",[R,Why]), halt().' 2>/dev/null | sed -n 's/^RESULT //
   return 2
 }
 
-# Builds (once) check-dst.sh's simulator from $T/a/v1 (active) and $T/a/v2.
+# Builds (once) check-dst.sh's simulator from $T/a/v1 (active) and $T/a/v2, with
+# check-dst.sh's kir_dst.h (compiler/harness-gen.rkt over the harness sidecar).
 dst() {
   T=$1
   [ -f "$T/x-dst" ] && return 0
-  (cd "$T" && cc -std=c99 -Wall -Wextra -Werror -O2 -Dworker_app=worker_app_v2 -Dstep=step_v2 \
+  (cd "$T" && racket compiler/harness-gen.rkt specs/ledger.json specs/ledger.harness.json "$T/harness" \
+    && cc -std=c99 -Wall -Wextra -Werror -O2 -Dworker_app=worker_app_v2 -Dstep=step_v2 \
       -I"$T/a/v2" -Iworker -fsanitize="$sanitizers" -fno-sanitize-recover=all -fno-omit-frame-pointer \
       -c worker/worker_app.c -o "$T/v2.o" \
-    && cc $(cflags_ubsan) -I"$T/a/v1" -Iworker worker/worker_app.c worker/platform_dst.c "$T/v2.o" -o "$T/x-dst") \
+    && cc $(cflags_ubsan) -I"$T/a/v1" -I"$T/harness" -Iworker worker/worker_app.c worker/platform_dst.c "$T/v2.o" -o "$T/x-dst") \
     > "$T/dst-build.log" 2>&1
 }
 

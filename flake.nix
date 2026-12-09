@@ -178,6 +178,8 @@
         # named differential (checks/check-ledger.sh, run by `ledger`) and mutant
         # (checks/mutants/M8.patch, run by `g1-mutants`) are in this fileset so the
         # classification gate's existence test sees them (§0.5). kir runs neither.
+        # G2-11: compiler/harness-gen.rkt (untrusted; writes the DST harness header
+        # kir_dst.h from specs/ledger.harness.json) and its tests, which read the sidecar.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
@@ -190,10 +192,11 @@
           ./compiler/test-fixtures/tv-test.rkt ./checks/tv-time.rkt
           ./compiler/test-fixtures/erl-lower-test.rkt
           ./checks/check-emitter-purity.rkt ./compiler/test-fixtures/pe-c-test.rkt
+          ./specs/ledger.harness.json
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
           '';
@@ -205,9 +208,11 @@
         # the unedited POSIX, Solo5-mock and DST platforms) and its W1 control.
         # G2-08: the purity2 control (P2 and the `state` fixture spec) and the
         # spec-derived denylist's inputs (every specs/*.json, the reserved vocabulary).
+        # G2-11: the DST builds generate kir_dst.h with compiler/harness-gen.rkt.
         g1-mutants = check "g1-mutants-check" (core ++ rollout ++ posix ++ solo5 ++ runtime ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
           ./checks/purity-reserved-vocab.txt ./checks/purity-fixture-state.json ./checks/mutants/P2.patch
+          ./compiler/harness-gen.rkt ./specs/ledger.harness.json
           ./worker/platform_dst.c ./checks/solo5-mock.c ./checks/check-abi-width.sh ./checks/mutants/W1.patch
           ./checks/check-interp-mutants.sh ./checks/mutant-build.rkt ./checks/oracle.rkt
           ./checks/check-ledger.sh ./checks/check-golden.sh ./checks/golden/SEMANTICS_VERSION
@@ -227,7 +232,10 @@
           [ p.maude ] [] "sh checks/check-rollout.sh";
         layout = check "layout-check" (layout ++ [ ./checks/check-layout.sh ./checks/check-layout.rkt ]) [] [] "sh checks/check-layout.sh";
         solo5-abi = check "solo5-abi-check" (core ++ solo5 ++ [ ./checks/check-solo5.sh ./checks/solo5-mock.c ]) [] [] "sh checks/check-solo5.sh";
+        # G2-11: the event draws and the migration predicate come from the harness
+        # sidecar through compiler/harness-gen.rkt (kir_dst.h).
         dst = check "dst-check" (core ++ rollout ++ native ++ [
+          ./compiler/harness-gen.rkt ./specs/ledger.harness.json
           ./worker/platform_dst.c ./checks/check-dst.sh ./checks/check-native.sh
           ./checks/check-golden.sh ./checks/golden/dst.digest ./checks/golden/SEMANTICS_VERSION
         ]) [] [] "sh checks/check-dst.sh";

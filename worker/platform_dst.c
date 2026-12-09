@@ -5,10 +5,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* The spec's DST data (compiler/harness-gen.rkt over the harness sidecar,
+   e.g. specs/ledger.harness.json): kir_dst_draw draws one event's words and
+   kir_dst_reject is the migration-reject predicate. This file knows no field,
+   event or input name. */
+#include "kir_dst.h"
+#if KIR_DST_IN_WORDS != ABI_IN_WORDS || KIR_DST_EVENT_WORDS != ABI_IN_WORDS - ABI_STATE_WORDS
+#error "kir_dst.h was generated for a different frame than kir_abi.h"
+#endif
 
 enum { STEPS = 64 };
 typedef OutputFrame Reply;
-typedef struct { int64_t e, a, from, to; } Event;
+/* An event: the input frame's words after the state words, in ABI order. */
+typedef struct { int64_t w[KIR_DST_EVENT_WORDS]; } Event;
 typedef struct {
     int id;
     Event event;
@@ -109,7 +118,7 @@ static int valid(Reply a) {
     return 1;
 }
 static int same_event(Event a, Event b) {
-    return a.e == b.e && a.a == b.a && a.from == b.from && a.to == b.to;
+    return !memcmp(a.w, b.w, sizeof a.w);
 }
 static int lookup(const Log *l, int id, Event event, Reply *out) {
     for (size_t i = 0; i < l->count; i++) {
@@ -142,12 +151,7 @@ int worker_app_v2(PlatCtx *);
 static Reply compute(PlatCtx *c, Reply state, Event event, int version) {
     uint64_t start = plat_clock_monotonic_ns(c);
     for (size_t i = 0; i < ABI_STATE_WORDS; i++) c->frame.w[i] = state.w[i];
-    /* The harness's ledger knowledge (G1-DESIGN 9.3): the event's words by
-       their signature names. */
-    c->frame.w[ABI_event_OFF] = event.e;
-    c->frame.w[ABI_amount_OFF] = event.a;
-    c->frame.w[ABI_from_OFF] = event.from;
-    c->frame.w[ABI_to_OFF] = event.to;
+    for (size_t i = 0; i < KIR_DST_EVENT_WORDS; i++) c->frame.w[ABI_STATE_WORDS + i] = event.w[i];
     c->ready = 1;
     int status = version == V2 ? worker_app_v2(c) : worker_app(c);
     require(c, status == 0 && plat_clock_monotonic_ns(c) > start, "worker_frame");
@@ -170,19 +174,15 @@ static void simulate(uint64_t seed, int broken) {
             if (policy.version == V1 && fault % 4 == 0) upgrade_signal = upgrade_migrate;
             require(c, rollout_step(&policy, upgrade_signal, threshold) == start_shadow, "upgrade");
         }
-        Event event = {
-            .e = (int64_t)(plat_rand_u64(c) % 4),
-            .a = (int64_t)(plat_rand_u64(c) % 1000) - 10,
-            .from = (int64_t)(plat_rand_u64(c) % ABI_balances_LEN),
-            .to = (int64_t)(plat_rand_u64(c) % ABI_balances_LEN)
-        };
+        Event event = {{0}};
+        kir_dst_draw(c, event.w);
         Reply result = compute(c, state, event, policy.version);
         Rollout next = policy;
         if (policy.phase == SHADOW) {
             int candidate_version = policy.mode == MIGRATE ? V2 : policy.version;
             Reply candidate_result = compute(c, state, event, candidate_version);
             Reply expected = result;
-            if (policy.mode == MIGRATE && event.e == 2 && event.a > 100) {
+            if (policy.mode == MIGRATE && kir_dst_reject(event.w)) {
                 expected = state;
                 expected.w[ABI_TAG_OFF] = ABI_TAG_REJECT;
             }
@@ -261,7 +261,7 @@ static void simulate(uint64_t seed, int broken) {
                     lookup(&c->index, old.id, old.event, &receipt) == 1 &&
                         same(receipt, old.reply),
                     "retry_receipt");
-            old.event.a++;
+            old.event.w[0] ^= 1; /* a different event under the same id */
             require(c, lookup(&c->index, old.id, old.event, &receipt) == -1,
                     "command_id_conflict");
         }

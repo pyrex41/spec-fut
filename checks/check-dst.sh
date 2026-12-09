@@ -12,7 +12,10 @@ cc -std=c99 -Wall -Wextra -Werror -O2 -Dworker_app=worker_app_v2 -Dstep=step_v2 
 v2_globals=$(${NM:-nm} -g "$out/v2.o" | awk 'NF >= 3 && $2 ~ /^[A-TV-Z]$/ { print $3 }' | sed 's/^_//')
 [ "$v2_globals" = worker_app_v2 ] || { echo "FAIL v2.o global symbols: '$v2_globals' (want only worker_app_v2)" >&2; exit 1; }
 echo "PASS v2.o defines only worker_app_v2"
-sanitized worker/platform_dst.c "$out/v2.o" -o "$out/dst"
+# The DST event draws and migration predicate come from the harness sidecar
+# (G2-11): compiler/harness-gen.rkt writes kir_dst.h, which platform_dst.c includes.
+racket compiler/harness-gen.rkt specs/ledger.json specs/ledger.harness.json "$out/harness"
+sanitized -I"$out/harness" worker/platform_dst.c "$out/v2.o" -o "$out/dst"
 for mode in --seed --replay-seed; do
   if "$out/dst" "$mode" 19 --selftest-fault > "$out/failure"; then exit 1; fi
   grep -Fx '{"seed":19,"step":0,"fault_injected":"disabled_sync","invariant_violated":"acknowledged_record_count"}' "$out/failure"

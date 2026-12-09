@@ -1,0 +1,11 @@
+{
+  "dst": {
+    "draws": [
+      { "word": "event", "mod": 4 },
+      { "word": "amount", "mod": 1000, "add": -10 },
+      { "word": "from", "mod": { "len": "balances" } },
+      { "word": "to", "mod": { "len": "balances" } }
+    ],
+    "migration_reject": ["and", ["=", "event", 2], [">", "amount", 100]]
+  }
+}
