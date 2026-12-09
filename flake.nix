@@ -67,8 +67,16 @@
         . ${./nix/db-sandbox.sh}
         pg_datadir_build "$out"
       '';
+      # G2S-00: the pinned Shen toolchain (nix/shen-jit.nix): shen-jit 0.12 @ 02c7dd31 from source,
+      # seeded by the 0.12 release's generated/ (checked by `make check-generated`), kernel 43.7,
+      # shen-jit-stlib, thorn-run (G2S-R5) and the kernel tree. Fixed-output fetches only.
+      shenFor = p: import ./nix/shen-jit.nix { pkgs = p; };
+      g2sToolchainSrc = [ ./checks/check-g2s-toolchain.sh ];
+      g2sThornSrc = [ ./checks/check-g2s-thorn.sh ];
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
+        # G2S-00: nix build .#shen -> bin/{shen-jit,shen-jit-stlib,thorn-run}, share/shen/kernel.
+        shen = shenFor p;
         checkout = p.runCommand "checkout-css" (env p) ''
           cd ${source layout}
           mkdir -p $out
@@ -113,6 +121,12 @@
       });
       checks = each (system: let
         p = nixpkgs.legacyPackages.${system};
+        # G2S-00: the Shen toolchain checks. No racket/z3: they run only the pinned toolchain.
+        g2sCheck = name: files: cmd: p.runCommand name { SHEN_PKG = shenFor p; } ''
+          cd ${source files}
+          ${cmd}
+          touch $out
+        '';
         check = name: files: tools: libs: cmd: p.runCommandCC name {
           PLTCOLLECTS = "${rosette}:";
           nativeBuildInputs = [ p.racket p.z3 ] ++ tools;
@@ -188,6 +202,9 @@
         # (fileFilter over the flake root), so tcb-report's repo-wide
         # classification gate sees each tracked one; an unclassified file, e.g.
         # a stray checks/zz.shen, turns kir red. None is tracked at landing.
+        # G2S-00: nix/shen-jit.nix, nix/thorn-run.sh and the two g2s check scripts are classified
+        # `untrusted` in tcb-report.sh; they are in this fileset only for its existence test. kir
+        # runs none of them (checks.g2s-toolchain and checks.g2s-thorn do).
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -202,6 +219,7 @@
           ./compiler/test-fixtures/erl-lower-test.rkt
           ./checks/check-emitter-purity.rkt ./compiler/test-fixtures/pe-c-test.rkt
           ./specs/ledger.harness.json
+          ./nix/shen-jit.nix ./nix/thorn-run.sh ./checks/check-g2s-toolchain.sh ./checks/check-g2s-thorn.sh
         ]) [] []
           ''
             sh checks/tcb-report.sh
@@ -301,8 +319,21 @@
           '';
         docs = check "docs-check" (docsSrc ++ [ ./checks/check-docs.sh ])
           [] [] "sh checks/check-docs.sh";
+        # G2S-00 (G2S-DAG row G2S-00): the pinned toolchain. g2s-toolchain asserts the kernel
+        # (VERSION 43.7, stlib.kl = the seed manifest, THORN20 sha256), the seed (check-generated),
+        # (version)/(port) and the 43.7 known behaviour (reader R1-R4, macro nesting M1, T1:
+        # maxinferences does not bound THORN). g2s-thorn runs the `make test-thorn` equivalent twice
+        # and thorn-run's verdict mapping (PROVED, UNKNOWN unproved/timeout, ERROR). See the scripts.
+        g2s-toolchain = g2sCheck "g2s-toolchain-check" g2sToolchainSrc "sh checks/check-g2s-toolchain.sh";
+        g2s-thorn = g2sCheck "g2s-thorn-check" g2sThornSrc "sh checks/check-g2s-thorn.sh";
       });
       devShells = each (system: let p = nixpkgs.legacyPackages.${system}; in {
+        # G2S-00: nix develop .#shen -> the pinned shen-jit, shen-jit-stlib and thorn-run on PATH,
+        # SHEN_KERNEL = the 43.7 kernel tree (lib/thorn holds the pinned THORN20.shen).
+        shen = p.mkShell {
+          packages = [ (shenFor p) p.coreutils ];
+          SHEN_KERNEL = "${shenFor p}/share/shen/kernel";
+        };
         # Light shell for focused `raco test compiler/<module>.rkt` runs (G1-01).
         kir = p.mkShell {
           PLTCOLLECTS = "${rosette}:";

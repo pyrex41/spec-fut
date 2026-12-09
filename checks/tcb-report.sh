@@ -107,6 +107,13 @@
 # rows this one is NOT outside the baseline on both sides; its 4fa3461
 # whole-file size is 0 (the module did not exist).
 #
+# G2S-00 (G2S-DAG row G2S-00). The pinned Shen toolchain: nix/shen-jit.nix (the derivation and
+# its kernel/seed assertions), nix/thorn-run.sh (the G2S-R5 THORN runner) and their checks,
+# checks/check-g2s-toolchain.sh and checks/check-g2s-thorn.sh, are `untrusted`: no Shen or THORN
+# leg raises a status in G2 (Shen execution is a checked oracle, THORN is supporting), and every
+# leg is re-judged by the G2S-R1 sentinel rule. They count in neither TCB-K nor TCB-Q. The
+# check scripts embed their probe Shen as heredocs, so no `.shen` file lands here (G2S-R2).
+#
 # A trusted like-for-like total above 800 lines prints a FLAG line (G1-DESIGN
 # §12: reviewers push back above about 800). It is a report, not a failure.
 #
@@ -206,6 +213,10 @@ untrusted checks/check-emitter-purity.rkt
 untrusted checks/purity-reserved-vocab.txt
 out checks/purity-fixture-state.json
 untrusted checks/mutant-build.rkt
+untrusted nix/shen-jit.nix
+untrusted nix/thorn-run.sh
+untrusted checks/check-g2s-toolchain.sh
+untrusted checks/check-g2s-thorn.sh
 trusted-q compiler/q-core.rkt
 trusted-q compiler/q-interp.rkt
 trusted-q compiler/q-dom.rkt
