@@ -63,9 +63,18 @@
 # kir-verify.rkt (concrete-tree?) and deleted. Every cut leaves the emitted
 # bytes unchanged.
 #
-# compiler/lower-erl.rkt's own header calls it untrusted (its output is checked
-# by erlc -Werror and the oracle replay); G1-DESIGN §12 lists it as trusted, and
-# it is counted trusted here, which can only overstate the TCB.
+# G2-38 (TCB step 4; G2-DESIGN §7.2, Critic C13). compiler/lower-erl.rkt is
+# classed `checked`, as its own header says (untrusted: its output is checked).
+# G1-DESIGN §12 listed it as trusted, and until G2-38 it was counted trusted
+# here. Its differential is checks/check-ledger.sh (the `ledger` check): erlc
+# -Werror over the emitted ledger_ref.erl and ledger_ref_v2.erl, then the
+# Erlang replay of the v1 and v2 oracle corpora (oracle.terms, pinned by the
+# ledger goldens) through step/N. Its mutant is checks/mutants/M8.patch (`le`
+# printed as Erlang `<`), killed in g1-mutants by that replay (erl replay_v1)
+# and by ledger_ctl's active_divergence stop. This is the [P] step-4 accounting
+# move: R-TCB ratifies `checked` membership, and reverting it is this one table
+# row. lower-c.rkt and lower.rkt stay trusted (UB-freedom rests on lower-c's
+# faithfulness to the validated residual; MAP-CODE §4).
 #
 # A trusted like-for-like total above 800 lines prints a FLAG line (G1-DESIGN
 # §12: reviewers push back above about 800). It is a report, not a failure.
@@ -136,9 +145,9 @@ trusted compiler/residual-eval.rkt
 trusted compiler/kir-tv.rkt
 trusted compiler/lower.rkt
 trusted compiler/lower-c.rkt
-trusted compiler/lower-erl.rkt
 trusted compiler/abi.rkt
 trusted compiler/kir-compile.rkt
+checked compiler/lower-erl.rkt checks/check-ledger.sh checks/mutants/M8.patch
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41

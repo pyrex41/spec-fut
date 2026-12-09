@@ -174,11 +174,16 @@
         # reader, test-only, out of residual.rkt); compiler/core.rkt is folded
         # into kir-verify.rkt and deleted. All three are in `core`: raco make
         # compiles test submodules, which require the reader fixture.
+        # G2-38: compiler/lower-erl.rkt is classed `checked` in tcb-report.sh; its
+        # named differential (checks/check-ledger.sh, run by `ledger`) and mutant
+        # (checks/mutants/M8.patch, run by `g1-mutants`) are in this fileset so the
+        # classification gate's existence test sees them (§0.5). kir runs neither.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
           ./checks/purity-reserved-vocab.txt ./checks/purity-fixture-state.json
           ./checks/tcb-report.sh ./checks/mutant-build.rkt
+          ./checks/check-ledger.sh ./checks/mutants/M8.patch
           ./checks/check-kir-lint.rkt
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
