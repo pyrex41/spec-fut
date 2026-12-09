@@ -136,11 +136,18 @@
   ;; ---------------------------------------------------------------- K4 configuration, databases, tables
   (row top:config config top "K4" "L§3" ratified (note "LaunchDarkly flags are never config"))
   (row top:database database top "K4" "L§4.1" ratified (note "hash-pinned schema; one database per query"))
+  (row database:schema schema database "K4" "L§4.1" ratified (note "(schema path (sha256 h))"))
   (row top:session session top "K4" "L§4.1" ratified (note "S0"))
   (row session:status status session "K4" "A1" ratified (note "(status guaranteed) is rejected"))
   (row session:server server session "K4" "A1" erratum (erratum E2) (note "MySQL 8.0.46"))
   (row session:max-execution-time max-execution-time session "K4" "A1" erratum (erratum E3))
   (row session:prepares prepares session "K4" "A1" erratum (erratum E4) (note "emulated: a parameter is an inlined literal"))
+  (row session:charset charset session "K4" "A1" ratified)
+  (row session:collation collation session "K4" "A1" ratified)
+  (row session:sql-mode sql-mode session "K4" "A1" ratified)
+  (row session:time-zone time-zone session "K4" "A1" ratified (note "prod time_zone is OPEN (rev2-§O 10)"))
+  (row session:isolation isolation session "K4" "A1" ratified)
+  (row session:innodb - implicit "K4" "A1" ratified (note "the innodb session settings S0 pins; unread ones are assumptions (rev2-§O 15)"))
   (row top:table table top "K4" "L§4.2" ratified (note "facts imported, never authored"))
   (row table:db db table "K4" "L§4.2" ratified)
   (row table:columns columns table "K4" "L§4.2" ratified)
@@ -148,6 +155,7 @@
   (row refine:legacy legacy refine "K4" "R-g2s: G2S-DESIGN §4.4" r-g2s
        (note "(refine (col T (legacy lr-n))): a legacy-backed refine is a droppable assumption (Recheck N4)"))
   (row table:context context table "K4" "L§4.2" ratified (note "non-interference key"))
+  (row column:decoded-in decoded-in column "K4" "A8" ratified (note "(decoded-in php): json-extract is rejected on the column"))
   (row top:tenant-param tenant-param top "K4" "L§4.3" ratified)
   (row tenant-param:probe probe tenant-param "K4" "L§4.3" ratified)
   (row top:legacy legacy top "K4" "L§5" ratified (note "3VL predicate; only T is OK"))
@@ -156,6 +164,7 @@
   (row legacy:map map legacy "K4" "L§5" ratified)
   (row legacy:report report legacy "K4" "L§5" ratified)
   (row legacy:informational informational legacy "K4" "L§5" ratified)
+  (row legacy:why why legacy "K4" "L§5" ratified)
 
   ;; ---------------------------------------------------------------- K5 abstraction
   (row top:defn defn top "K5" "R-g2s: G2S-DESIGN §1.5" r-g2s
@@ -186,6 +195,8 @@
   (row port:requires-sweeper requires-sweeper port "K6" "L§6" ratified
        (note "plain reading (Recheck N6): an enqueue with (failure swallow) and post-commit in phase must declare (requires-sweeper true); when as-is has no sweeper, also a legacy-hole"))
   (row port:idempotency idempotency port "K6" "L§6" ratified (note "none | (key e): consumer-side dedupe within a window (A4)"))
+  (row idempotency:key key idempotency "K6" "A4" ratified)
+  (row idempotency:window-s window-s idempotency "K6" "A4" ratified (note "the webhook window is OPEN (rev2-§O 10)"))
   (row port:dry-run dry-run port "K6" "L§6" ratified)
   (row port:scope-key scope-key port "K6" "L§6" ratified)
   (row port:memo memo port "K6" "L§6" ratified)
@@ -316,6 +327,7 @@
   (row expr:coalesce coalesce expr "K7" "L§8.4" ratified)
   (row expr:get-or get-or expr "K7" "L§10" ratified)
   (row expr:json-extract json-extract expr "K7" "A8" ratified (note "(option T) + a bad-json arm; banned on php-decoded columns"))
+  (row json-extract:bad-json bad-json json-extract "K7" "A8" ratified (note "3141 as a query outcome; the caller must handle it"))
   (row expr:call - call "K7" "R-g2s: G2S-DESIGN §1.3" r-g2s
        (note "(f x1 .. xn) for a defn or formatter, n <= 4; arguments nn"))
   (row pred:some-is some-is pred "K7" "R-g2s: G2S-DESIGN §1.3" r-g2s (note "true iff o = (some v)"))
@@ -356,6 +368,8 @@
   (row rel:exists exists rel "K8" "L§8.2" ratified)
   (row rel:not-exists not-exists rel "K8" "L§8.2" ratified)
   (row rel:group group rel "K8" "L§8.4" ratified (note "fd-group: no loose GROUP BY"))
+  (row group:keys keys group "K8" "L§8.4" ratified)
+  (row group:aggs aggs group "K8" "L§8.4" ratified)
   (row agg:count count agg "K8" "L§8.4" ratified)
   (row agg:count-col count-col agg "K8" "L§8.4" ratified)
   (row agg:min min agg "K8" "L§8.4" ratified)
@@ -371,7 +385,8 @@
   (row rel:offset offset rel "K8" "L§8.3" ratified (note "only as a declared deviation; order pinned to the PK"))
   (row rel:pick pick rel "K8" "L§8.4" ratified (note "needs a deviation (RATIFY decision 8)"))
   (row rel:group-concat group-concat rel "K8" "L§8.4" later (note "L§8.4: later (L3); MySQL-only"))
-  (row dml:insert insert dml "K8" "L§8.6" ratified)
+  (row dml:insert insert dml "K8" "L§8.6" ratified (note "binds Ok(affected, last-id) | SqlErr(class)"))
+  (row insert:values values insert "K8" "L§8.6" ratified)
   (row dml:update-present update-present dml "K8" "L§8.6" ratified)
   (row dml:update-dirty update-dirty dml "K8" "A7" ratified (note "no UPDATE and no modified bump when nothing changed"))
   (row dml:soft-delete soft-delete dml "K8" "L§8.6" ratified)
@@ -392,6 +407,9 @@
   (row pipeline:audit audit pipeline "K9" "L§9" ratified)
   (row pipeline:rate-limit rate-limit pipeline "K9" "L§9" ratified)
   (row pipeline:scope scope pipeline "K9" "L§9" ratified)
+  (row pipeline-step:on-fail on-fail pipeline-step "K9" "L§9" ratified (note "authenticate, scope"))
+  (row pipeline-step:on-deny on-deny pipeline-step "K9" "L§9" ratified (note "rate-limit"))
+  (row dry-run:header header dry-run "K9" "L§9" ratified (note "(header \"X-FG-Dry-Run\")"))
   (row pipeline:order - implicit "K9" "L§9" erratum (erratum E9)
        (note "as-is v3 order: authenticate, permission, dry-run(rate-limit, scope, audit, controller); reordering is a deviation"))
   (row dry-run:outer-tx outer-tx dry-run "K9" "A4" ratified (note "every op tx is a savepoint of the outer dry-run tx"))
@@ -437,6 +455,7 @@
   (row collect-errors:check check collect-errors "K9" "PROPOSED: D-OPEN 6" proposed (erratum E8))
   (row collect-errors:then then collect-errors "K9" "PROPOSED: D-OPEN 6" proposed (erratum E8))
   (row top:legacy-snapshot legacy-snapshot top "K9" "D§2.8" ratified (note "D-C4: lock after the read view on a declared branch"))
+  (row legacy-snapshot:why why legacy-snapshot "K9" "D§2.8" ratified)
 
   ;; ---------------------------------------------------------------- K10 machines
   (row top:machine machine top "K10" "L§10" ratified)
@@ -448,7 +467,8 @@
   (row transition:update update transition "K10" "L§10" ratified)
   (row transition:effects effects transition "K10" "L§10" ratified)
   (row expr:get get expr "K10" "L§10" ratified)
-  (row expr:set set expr "K10" "L§10" ratified)
+  (row expr:put put expr "K10" "L§10" ratified
+       (note "L§10 set, K-IR set; spelled put because set is a banned raw-Shen head (K13)"))
   (row expr:sum sum expr "K10" "L§10" ratified)
 
   ;; ---------------------------------------------------------------- K11 invariants, lemmas, holes, deviations, fixtures
@@ -482,6 +502,8 @@
   (row claim:autoinc autoinc claim "K11" "R-g2s: G2S-DESIGN §4.1" r-g2s)
   (row claim:tenant-param tenant-param claim "K11" "R-g2s: G2S-DESIGN §4.1" r-g2s)
   (row claim:flags-off flags-off claim "K11" "R-g2s: G2S-DESIGN §4.1" r-g2s)
+  (row claim:scope - implicit "K11" "R-g2s: G2S-DESIGN §4.1" r-g2s
+       (note "names in scope in a claim: pre post request response env and the op locals; and or not are the pred rows"))
   (row top:lemma lemma top "K11" "R-g2s: G2S-DESIGN §1.4" r-g2s (note "SUPPORTING only; goal generated from the twin"))
   (row lemma:twin twin lemma "K11" "R-g2s: G2S-DESIGN §1.4" r-g2s)
   (row lemma:uses uses lemma "K11" "R-g2s: G2S-DESIGN §1.4" r-g2s)
@@ -489,9 +511,12 @@
   (row asis-equiv:php php asis-equiv "K11" "R-g2s: G2S-DESIGN §1.4" r-g2s)
   (row asis-equiv:spec spec asis-equiv "K11" "R-g2s: G2S-DESIGN §1.4" r-g2s)
   (row asis-equiv:corpus corpus asis-equiv "K11" "R-g2s: G2S-DESIGN §1.4" r-g2s)
+  (row asis-equiv:why why asis-equiv "K11" "R-g2s: G2S-DESIGN §1.4" r-g2s)
+  (row php:cite cite php "K11" "R-g2s: G2S-DESIGN §1.4" r-g2s (note "file:line of the PHP shape"))
   (row top:legacy-hole legacy-hole top "K11" "L§0" ratified (note "L§0 item 5: legacy_hole"))
   (row legacy-hole:ticket ticket legacy-hole "K11" "L§0" ratified)
   (row legacy-hole:summary summary legacy-hole "K11" "L§0" ratified)
+  (row legacy-hole:bugs-md bugs-md legacy-hole "K11" "L§0" ratified)
   (row top:deviation deviation top "K11" "L§0" ratified (note "L§0 item 5; status changes only by Reuben"))
   (row deviation:of of deviation "K11" "L§0" ratified)
   (row deviation:status status deviation "K11" "L§0" ratified (note "proposed | approved"))
@@ -508,7 +533,11 @@
   ;; (op HEAD (kir K) (qir Q))   K: (prim "s") K-IR operator string at 42fbf33 kir-interp.rkt;
   ;;                                (sugar H) rewritten onto H; (ratified H) ratified, not yet in kir-interp;
   ;;                                no.   Q: yes | no.
+  ;;                                (inline subst) a binding form inlined by substitution before K-IR;
   ;; A defn body may use an operator iff its kir field is not `no` (G2S-DESIGN §1.5; DV-1).
+  ;; (banned-in-defn ...) lists heads a defn body may never use (DSL-KERNEL K5 rules), whatever
+  ;; their availability elsewhere; none of them may carry K-IR availability here.
+  (banned-in-defn mul mul-small div k.map-bounded k.fold-bounded cases cond error)
   (op add (kir (prim "+")) (qir yes))
   (op sub (kir (prim "-")) (qir yes))
   (op eq (kir (prim "=")) (qir yes))
@@ -521,14 +550,14 @@
   (op if (kir (ratified if)) (qir no))
   (op or (kir (sugar if)) (qir yes))
   (op not (kir (sugar if)) (qir yes))
-  (op let (kir (sugar if)) (qir no))
+  (op let (kir (inline subst)) (qir no))
   (op some-is (kir (sugar eq)) (qir no))
   (op k.fits? (kir (sugar le)) (qir no))
   (op div (kir no) (qir yes))
   (op min2 (kir no) (qir yes))
   (op max2 (kir no) (qir yes))
   (op get (kir (prim "get")) (qir no))
-  (op set (kir (prim "set")) (qir no))
+  (op put (kir (prim "set")) (qir no))
   (op sum (kir (prim "sum")) (qir no)))
 
  (canonical-sir
@@ -591,7 +620,7 @@
   (item L "§0 module, version, imports, names" top:spec-module module:language module:imports lexical:name)
   (item L "§0 expressions: decimals as strings" expr:dec)
   (item L "§0.5 deviation" top:deviation deviation:of deviation:status deviation:owner deviation:why)
-  (item L "§0.5 legacy_hole" top:legacy-hole legacy-hole:ticket legacy-hole:summary)
+  (item L "§0.5 legacy_hole" top:legacy-hole legacy-hole:ticket legacy-hole:summary legacy-hole:bugs-md)
   (item L "§1 int" type:int)
   (item L "§1 newtype" type:newtype)
   (item L "§1 bool" type:bool)
@@ -623,11 +652,11 @@
         codec:date-input codec:max-len)
   (item L "§2 serializers per wire field" respond:serialize)
   (item L "§3 config" top:config)
-  (item L "§4.1 databases" top:database)
+  (item L "§4.1 databases, schema" top:database database:schema)
   (item L "§4.1 session" top:session)
   (item L "§4.2 tables: db columns refine context" top:table table:db table:columns table:refine table:context)
   (item L "§4.3 tenant_params, probe" top:tenant-param tenant-param:probe)
-  (item L "§5 legacy entries" top:legacy)
+  (item L "§5 legacy entries" top:legacy legacy:why)
   (item L "§5 policies refuse quarantine map report informational"
         legacy:refuse legacy:quarantine legacy:map legacy:report legacy:informational)
   (item L "§6 port" top:port)
@@ -682,7 +711,7 @@
   (item L "§8.3 order, nulls" rel:order order:nulls-low order:nulls-high)
   (item L "§8.3 keyset" rel:keyset keyset:cursor keyset:limit keyset:probe)
   (item L "§8.3 offset" rel:offset)
-  (item L "§8.4 group and aggregates" rel:group agg:count agg:count-col agg:min agg:max agg:sum)
+  (item L "§8.4 group and aggregates" rel:group group:keys group:aggs agg:count agg:count-col agg:min agg:max agg:sum)
   (item L "§8.4 pick" rel:pick)
   (item L "§8.4 coalesce" expr:coalesce)
   (item L "§8.4 group_concat (later)" rel:group-concat)
@@ -690,27 +719,29 @@
   (item L "§8.4 lock" stmt:lock)
   (item L "§8.5 formatters: concat pad_left_nontrunc to_char max_chars" top:formatter formatter:max-chars
         expr:concat expr:pad-left-nontrunc expr:to-text)
-  (item L "§8.6 DML insert update_present soft_delete delete" dml:insert dml:update-present dml:soft-delete dml:delete)
+  (item L "§8.6 DML insert update_present soft_delete delete" dml:insert insert:values dml:update-present dml:soft-delete dml:delete)
   (item L "§8.6 or_fail / on clauses" dml:on clause:or)
   (item L "§9 ops: route constraints pipeline input body" top:op op:route route:constraint op:pipeline
         op:input op:body input:in)
   (item L "§9 pipeline steps" pipeline:authenticate pipeline:permission pipeline:dry-run pipeline:audit
-        pipeline:rate-limit pipeline:scope)
+        pipeline:rate-limit pipeline:scope pipeline-step:on-fail pipeline-step:on-deny dry-run:header)
   (item L "§9 statements let read_one read_page decode_vocab port if tx emit fail respond"
         stmt:let stmt:read-one stmt:read-page stmt:decode-vocab stmt:let-port stmt:if stmt:tx
         stmt:emit emit:phase stmt:fail stmt:respond respond:headers)
   (item L "§10 machines" top:machine machine:state machine:selector machine:input machine:transition
         transition:guard transition:update transition:effects)
-  (item L "§10 get set sum if field record get_or" expr:get expr:set expr:sum expr:if expr:field
+  (item L "§10 get set sum if field record get_or" expr:get expr:put expr:sum expr:if expr:field
         expr:record expr:get-or)
   (item L "§11 example forms: has_permission map row link_header via on_bad"
         expr:has-permission expr:map expr:row expr:link-header permission:via input:on-bad)
 
   ;; ---- G2-DESIGN (D§)
-  (item D "§2.8 ops: sql-snapshot token, legacy snapshot (D-C4)" top:legacy-snapshot stmt:read-one)
+  (item D "§2.8 ops: sql-snapshot token, legacy snapshot (D-C4)" top:legacy-snapshot legacy-snapshot:why stmt:read-one)
 
   ;; ---- A1-A10 (RATIFY, R-sem)
-  (item A "A1 S0 is an assumption" session:status)
+  (item A "A1 S0 is an assumption; required session fields" session:status session:charset session:collation
+        session:sql-mode session:time-zone session:isolation session:innodb session:server
+        session:max-execution-time session:prepares)
   (item A "A2 lock value, server scope, lifetime, 3024" stmt:lock top:lock-decl lock-decl:template
         lock-decl:timeout-s lock-decl:scope lock-decl:lifetime lock-decl:reentrant lock-decl:participants
         lock-decl:sqlite env-outcome:reachable-if)
@@ -718,13 +749,14 @@
         stmt:let-port port:failure)
   (item A "A4 delivery crash_points outermost savepoints dry-run" port:delivery port:crash-points
         delivery:at-most-once delivery:at-least-once delivery:best-effort stmt:savepoint stmt:release
-        stmt:rollback-to dry-run:outer-tx dry-run:execute dry-run:simulate phase:post-commit port:idempotency)
+        stmt:rollback-to dry-run:outer-tx dry-run:execute dry-run:simulate phase:post-commit port:idempotency
+        idempotency:key idempotency:window-s)
   (item A "A5 no text in persistent state" type:persist machine:state)
   (item A "A6 after SqlErr only fail/abort; post-states" dml:on stmt:abort tx:on-env top:env-outcome
         env-outcome:post-state env:deadlock env:lock-wait-timeout post-state:tx-rolled-back
         post-state:stmt-rolled-back)
   (item A "A7 changed rows; update_dirty" dml:update-dirty dml:affected)
-  (item A "A8 json_extract" expr:json-extract)
+  (item A "A8 json_extract, bad-json, php-decoded columns" expr:json-extract json-extract:bad-json column:decoded-in)
   (item A "A9 ENUM order, '', derived nullability, contains NULL" enum:mysql-enum pred:is-null
         pred:not-null pred:contains)
   (item A "A10 decode default" codec:default)
@@ -785,20 +817,25 @@
         codec:php-loose-eq codec:default-codec)
   (item K "K3 decode / serialize" input:decode respond:serialize)
   (item K "K4 config" top:config)
-  (item K "K4 database" top:database)
-  (item K "K4 session" top:session session:status session:prepares)
-  (item K "K4 table" top:table table:refine table:context refine:legacy)
+  (item K "K4 database" top:database database:schema)
+  (item K "K4 session" top:session session:status session:prepares session:server session:charset
+        session:collation session:sql-mode session:time-zone session:isolation session:max-execution-time)
+  (item K "K4 table" top:table table:db table:columns table:refine table:context refine:legacy column:decoded-in)
   (item K "K4 tenant-param" top:tenant-param tenant-param:probe)
-  (item K "K4 legacy" top:legacy)
+  (item K "K4 legacy" top:legacy legacy:refuse legacy:quarantine legacy:map legacy:report legacy:informational
+        legacy:why)
   (item K "K5 defn" top:defn defn:where expr:k.fits? expr:let)
   (item K "K5 syntax" top:syntax stmt:seq)
   (item K "K5 formatter" top:formatter formatter:max-chars expr:concat expr:pad-left-nontrunc expr:to-text)
   (item K "K5 qfn" top:qfn)
-  (item K "K6 port" top:port port:legacy-phase port:requires-sweeper port:domain port:delivery)
+  (item K "K6 port" top:port port:kind port:sync port:op port:phase port:legacy-phase port:failure
+        port:requires-sweeper port:idempotency port:dry-run port:scope-key port:domain port:model port:verify
+        port:delivery port:crash-points port:memo)
   (item K "K6 envelope, http-error" top:envelope top:http-error envelope:busy-body)
   (item K "K6 sql-errors" top:sql-errors sql-class:bad-param)
   (item K "K6 env-outcome" top:env-outcome env-outcome:post-state env-outcome:map env-outcome:reachable-if)
-  (item K "K6 lock-decl" top:lock-decl)
+  (item K "K6 lock-decl" top:lock-decl lock-decl:template lock-decl:timeout-s lock-decl:scope
+        lock-decl:lifetime lock-decl:reentrant lock-decl:participants lock-decl:sqlite)
   (item K "K7 literals" expr:i64 expr:dec expr:enum expr:lits expr:none expr:some)
   (item K "K7 add sub le lt ge gt eq ne min2 max2; div" expr:add expr:sub expr:le expr:lt expr:ge expr:gt
         expr:eq expr:ne expr:min2 expr:max2 expr:div)
@@ -809,26 +846,28 @@
   (item K "K7 contains" pred:contains)
   (item K "K7 collate" expr:collate)
   (item K "K7 coalesce get-or" expr:coalesce expr:get-or)
-  (item K "K7 json-extract" expr:json-extract)
+  (item K "K7 json-extract" expr:json-extract json-extract:bad-json)
   (item K "K7 n-ary call" expr:call)
   (item K "K7 some-is" pred:some-is)
   (item K "K7 option-nl boundary" expr:option-boundary)
   (item K "K7 true? false? unknown?" pred:true? pred:false? pred:unknown?)
   (item K "K7 trim blank? today-of" expr:trim expr:blank? expr:today-of)
-  (item K "K8 query" top:query query:lemma)
+  (item K "K8 query" top:query query:db query:params query:body query:result query:cardinality query:lemma)
   (item K "K8 from join left-join where select distinct exists not-exists" rel:from rel:join rel:left-join
         rel:where rel:select rel:distinct rel:exists rel:not-exists)
-  (item K "K8 group" rel:group agg:count agg:count-col agg:min agg:max agg:sum)
+  (item K "K8 group" rel:group group:keys group:aggs agg:count agg:count-col agg:min agg:max agg:sum)
   (item K "K8 order" rel:order)
-  (item K "K8 keyset" rel:keyset)
+  (item K "K8 keyset" rel:keyset keyset:cursor keyset:limit keyset:probe)
   (item K "K8 offset" rel:offset)
   (item K "K8 pick" rel:pick)
   (item K "K8 group-concat" rel:group-concat)
   (item K "K8 DML" dml:insert dml:update-present dml:update-dirty dml:soft-delete dml:delete dml:affected)
-  (item K "K9 op, route, pipeline, input" top:op op:route op:pipeline op:input pipeline:dry-run dry-run:outer-tx)
+  (item K "K9 op, route, pipeline, input" top:op op:route route:constraint op:pipeline op:input op:body
+        pipeline:authenticate pipeline:permission pipeline:dry-run dry-run:header dry-run:outer-tx
+        pipeline:rate-limit pipeline:scope pipeline:audit pipeline-step:on-fail pipeline-step:on-deny input:in)
   (item K "K9 let" stmt:let)
   (item K "K9 let-port" stmt:let-port)
-  (item K "K9 read-one read-page" stmt:read-one stmt:read-page)
+  (item K "K9 read-one read-page" stmt:read-one stmt:read-page clause:or)
   (item K "K9 decode-vocab" stmt:decode-vocab)
   (item K "K9 when unless if case" stmt:when stmt:unless stmt:if stmt:case)
   (item K "K9 tx" stmt:tx tx:on-env)
@@ -836,18 +875,21 @@
   (item K "K9 lock" stmt:lock)
   (item K "K9 DML with on arm" dml:on)
   (item K "K9 at (err D): fail abort rollback-to" stmt:fail stmt:abort stmt:rollback-to)
-  (item K "K9 emit post-commit" stmt:emit phase:post-commit)
+  (item K "K9 emit post-commit" stmt:emit emit:phase phase:post-commit)
   (item K "K9 emit legacy-in-tx" stmt:emit phase:legacy-in-tx)
   (item K "K9 collect-errors (OPEN 6)" stmt:collect-errors collect-errors:check collect-errors:then)
   (item K "K9 fail respond" stmt:fail stmt:respond respond:headers)
   (item K "K9 legacy-snapshot" top:legacy-snapshot)
-  (item K "K10 machine" top:machine)
+  (item K "K10 machine" top:machine machine:state machine:selector machine:input machine:transition
+        transition:guard transition:update transition:effects expr:get expr:put expr:sum)
   (item K "K11 invariant" top:invariant invariant:about invariant:shape invariant:relies invariant:assume
         invariant:claim invariant:expect about:op about:ops about:machine about:query shape:step
         shape:inductive shape:query shape:trace expect:pass expect:counterexample expect:witness)
   (item K "K11 claim language" claim:implies claim:forall-row claim:exists-row claim:unique claim:responds
-        claim:responds-error claim:reaches claim:rows claim:autoinc claim:tenant-param claim:flags-off)
+        claim:responds-error claim:reaches claim:rows claim:autoinc claim:tenant-param claim:flags-off
+        claim:scope)
   (item K "K11 lemma" top:lemma lemma:twin lemma:uses)
-  (item K "K11 asis-equiv" top:asis-equiv)
-  (item K "K11 legacy-hole, deviation" top:legacy-hole top:deviation deviation:replace about:deviation)
+  (item K "K11 asis-equiv" top:asis-equiv asis-equiv:php asis-equiv:spec asis-equiv:why asis-equiv:corpus php:cite)
+  (item K "K11 legacy-hole, deviation" top:legacy-hole legacy-hole:ticket legacy-hole:summary legacy-hole:bugs-md
+        top:deviation deviation:of deviation:status deviation:owner deviation:replace deviation:why about:deviation)
   (item K "K11 fixture, scenario" top:fixture top:scenario)))

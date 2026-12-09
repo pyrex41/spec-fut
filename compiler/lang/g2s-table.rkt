@@ -18,7 +18,8 @@
 
 ;; erratum: #f or a symbol E1..E10; notes: list of strings; ctor?: boolean
 (struct row (id head ctx ksec cite status erratum notes ctor?) #:transparent)
-(struct table (language sources kernel rows operators canonical items) #:transparent)
+;; operators: the (op ...) entries; banned: the banned-in-defn heads
+(struct table (language sources kernel rows operators banned canonical items) #:transparent)
 
 ;; Read exactly one datum, with no reader extensions.
 (define (read-table-datum [path default-table-path])
@@ -57,7 +58,9 @@
          (section d 'sources)
          (section d 'kernel)
          (map parse-row (section d 'rows))
-         (section d 'operators)
+         (filter (lambda (o) (and (pair? o) (eq? (car o) 'op))) (section d 'operators))
+         (let ([b (assq 'banned-in-defn (section d 'operators))])
+           (if b (cdr b) (error 'g2s-table "operators: missing banned-in-defn")))
          (section d 'canonical-sir)
          (section d 'ratified)))
 
@@ -142,9 +145,13 @@
     (unless (or (eq? k 'no)
                 (and (pair? k) (eq? (car k) 'prim) (string? (cadr k)))
                 (and (pair? k) (eq? (car k) 'ratified) (symbol? (cadr k)))
+                (equal? k '(inline subst))
                 (and (pair? k) (eq? (car k) 'sugar) (memq (cadr k) op-heads)))
       (bad "operator ~a: bad kir availability ~s" h k))
-    (unless (memq (qir-field op) '(yes no)) (bad "operator ~a: bad qir availability" h)))
+    (unless (memq (qir-field op) '(yes no)) (bad "operator ~a: bad qir availability" h))
+    (when (and (memq h (table-banned t)) (not (eq? k 'no)))
+      (bad "operator ~a is banned in defn but carries K-IR availability" h)))
+  (let ([d (check-duplicates op-heads)]) (when d (bad "operator ~a listed twice" d)))
   ;; canonical S-IR section
   (define cs (table-canonical t))
   (define (cs-ref k) (let ([e (assq k cs)]) (if e (cdr e) (begin (bad "canonical-sir: missing ~a" k) '()))))
@@ -172,7 +179,7 @@
 ;; A defn body may use an operator iff the operators section gives it K-IR availability.
 (define (defn-admissible? t h)
   (define op (findf (lambda (o) (eq? (cadr o) h)) (table-operators t)))
-  (and op (not (eq? (kir-field op) 'no))))
+  (and op (not (memq h (table-banned t))) (not (eq? (kir-field op) 'no))))
 
 ;; CV-2. forms: the module's top-level forms as s-expressions. A module is a draft iff its
 ;; spec-module form carries a (draft) clause. Returns the offending heads, in walk order.
@@ -256,6 +263,14 @@
     (check-true (defn-admissible? t h) (symbol->string h)))
   (for ([h '(div min2 max2 mul mul-small k.map-bounded k.fold-bounded cases cond error concat)])
     (check-false (defn-admissible? t h) (symbol->string h)))
+  (check-equal? (table-banned t) '(mul mul-small div k.map-bounded k.fold-bounded cases cond error))
+  ;; a banned head given K-IR availability is red, and stays inadmissible
+  (define t-div (struct-copy table t [operators (map (lambda (o) (if (eq? (cadr o) 'div) '(op div (kir (prim "/")) (qir yes)) o))
+                                                     (table-operators t))]))
+  (check-true (red? t-div #rx"operator div is banned in defn"))
+  (check-false (defn-admissible? t-div 'div))
+  (check-true (red? (struct-copy table t [operators (cons '(op add (kir (prim "+")) (qir yes)) (table-operators t))])
+                    #rx"operator add listed twice"))
   ;; CV-2: a PROPOSED construct outside a (draft) module
   (check-equal? (proposed-heads t) '(collect-errors holes))
   (define body '(op o (body (collect-errors v (check status (fail validation)) (then (respond 201 x))))))

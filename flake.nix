@@ -209,7 +209,8 @@
         # .rktd fileFilter), its support modules under compiler/lang/ (in the .rkt
         # fileFilter) and the CV-1 mutant checks/mutants/CV-1.patch, the table's
         # tcb-report mutant, applied by g2s-coverage.rkt's tests to a scratch copy.
-        # The coverage CLI runs last and exits 1 when coverage is red.
+        # The coverage CLI exits 1 when coverage is red; the generator then runs
+        # twice in separate processes and the outputs must be byte-identical.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -233,6 +234,9 @@
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
             racket compiler/lang/g2s-coverage.rkt
+            racket compiler/lang/g2s-gen.rkt "$TMPDIR/g2s-gen-1"
+            racket compiler/lang/g2s-gen.rkt "$TMPDIR/g2s-gen-2"
+            diff -r "$TMPDIR/g2s-gen-1" "$TMPDIR/g2s-gen-2"
           '';
         # G1-13 must-fail suite (G1-DESIGN 11.3/11.4, Critic S1/S5): every mutant
         # in checks/mutants/ is killed by every listed catcher, the noop patch is

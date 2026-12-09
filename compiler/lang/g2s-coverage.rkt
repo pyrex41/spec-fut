@@ -39,6 +39,49 @@
     (post-state:tx-lost erratum) (post-state:continue erratum) (env:no-active-transaction erratum)
     (stmt:collect-errors proposed) (collect-errors:check proposed) (collect-errors:then proposed)
     (deviation:requires erratum) (pipeline:order erratum)))
+;; DSL-KERNEL K1-K11: the row ids for every form the K tables and K-section headings name.
+(define required-kernel-rows
+  '((K1 top:spec-module module:language module:imports module:base module:deviations)
+    (K2 type:int type:newtype type:bool type:enum type:enum-open type:vocab type:decimal type:float type:text
+        type:date type:datetime type:timestamp type:instant type:json type:record type:option type:patch
+        type:variant type:array type:map type:cursor type:persist)
+    (K3 top:wire-format top:codec-rule codec:default codec:php-json-decode input:decode respond:serialize)
+    (K4 top:config top:database top:session session:status session:prepares session:server
+        session:max-execution-time session:charset session:collation session:sql-mode session:time-zone
+        session:isolation top:table table:refine top:tenant-param tenant-param:probe top:legacy legacy:refuse
+        legacy:quarantine legacy:map legacy:report legacy:informational)
+    (K5 top:defn defn:where expr:k.fits? top:syntax top:formatter top:qfn)
+    (K6 top:port port:kind port:sync port:op port:phase port:legacy-phase port:failure port:requires-sweeper
+        port:idempotency port:dry-run port:scope-key port:domain port:model port:verify port:delivery
+        port:crash-points port:memo top:envelope top:http-error envelope:busy-body top:sql-errors
+        sql-class:bad-param top:env-outcome env-outcome:post-state env-outcome:map env-outcome:reachable-if
+        top:lock-decl lock-decl:template lock-decl:timeout-s lock-decl:scope lock-decl:lifetime
+        lock-decl:reentrant lock-decl:participants lock-decl:sqlite)
+    (K7 expr:i64 expr:dec expr:enum expr:lits expr:none expr:some expr:option-boundary expr:add expr:sub
+        expr:le expr:lt expr:ge expr:gt expr:eq expr:ne expr:min2 expr:max2 expr:div pred:= pred:<> pred:<
+        pred:<= pred:> pred:>= pred:and pred:or pred:not pred:is-null pred:not-null pred:null-safe-eq pred:in
+        pred:contains expr:collate expr:coalesce expr:get-or expr:json-extract json-extract:bad-json expr:call
+        pred:some-is pred:true? pred:false? pred:unknown? expr:trim expr:blank? expr:today-of)
+    (K8 top:query query:lemma query:cardinality rel:from rel:join rel:left-join rel:where rel:select
+        rel:distinct rel:exists rel:not-exists rel:group agg:count agg:count-col agg:min agg:max agg:sum
+        rel:order rel:keyset keyset:cursor keyset:limit keyset:probe rel:offset rel:pick rel:group-concat
+        dml:insert dml:update-present dml:update-dirty dml:soft-delete dml:delete dml:affected)
+    (K9 top:op op:route route:constraint op:pipeline op:input op:body pipeline:authenticate
+        pipeline:permission pipeline:dry-run dry-run:outer-tx pipeline:rate-limit pipeline:scope pipeline:audit
+        stmt:let stmt:let-port stmt:read-one stmt:read-page clause:or stmt:decode-vocab stmt:when stmt:unless
+        stmt:if stmt:case stmt:tx tx:on-env stmt:savepoint stmt:release stmt:rollback-to stmt:lock dml:on
+        stmt:fail stmt:abort stmt:emit emit:phase phase:post-commit phase:legacy-in-tx stmt:collect-errors
+        collect-errors:check collect-errors:then stmt:respond respond:headers top:legacy-snapshot)
+    (K10 top:machine machine:state machine:selector machine:input machine:transition transition:guard
+         transition:update transition:effects expr:get expr:put expr:sum)
+    (K11 top:invariant invariant:about invariant:shape invariant:relies invariant:assume invariant:claim
+         invariant:expect about:op about:ops about:machine about:query about:deviation shape:step
+         shape:inductive shape:query shape:trace expect:pass expect:counterexample expect:witness
+         claim:implies claim:forall-row claim:exists-row claim:unique claim:responds claim:responds-error
+         claim:reaches claim:rows claim:autoinc claim:tenant-param claim:flags-off top:lemma lemma:twin
+         lemma:uses top:asis-equiv asis-equiv:php asis-equiv:spec asis-equiv:corpus top:legacy-hole
+         legacy-hole:ticket legacy-hole:summary top:deviation deviation:of deviation:status deviation:owner
+         deviation:replace deviation:why top:fixture top:scenario)))
 (define required-amendments '("A1" "A2" "A3" "A4" "A5" "A6" "A7" "A8" "A9" "A10"))
 (define required-errata '("E1" "E2" "E3" "E4" "E5" "E6" "E7" "E8" "E9" "E10"))
 (define required-ksecs '("K0" "K1" "K2" "K3" "K4" "K5" "K6" "K7" "K8" "K9" "K10" "K11"))
@@ -93,6 +136,8 @@
   (for ([a required-amendments] #:unless (has-item-prefix 'A a)) (bad "REQUIRED amendment ~a: no item" a))
   (for ([e required-errata] #:unless (has-item-prefix 'E e)) (bad "REQUIRED erratum ~a: no item" e))
   (for ([k required-ksecs] #:unless (has-item-prefix 'K k)) (bad "REQUIRED DSL-KERNEL section ~a: no item" k))
+  (for* ([sec required-kernel-rows] [id (cdr sec)])
+    (unless (covered-by 'K id) (bad "REQUIRED DSL-KERNEL ~a row ~a: no row under a K item" (car sec) id)))
   (reverse out))
 
 ;; A deterministic report: counts, then problems, then the verdict line.
@@ -174,6 +219,8 @@
   (check-equal? (length required-top-heads) 31)
   (check-equal? (length required-port-fields) 17)
   (check-equal? (length required-phases) 7)
+  (check-equal? (map car required-kernel-rows) '(K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11))
+  (check-true (red? (without-items t (lambda (i) (equal? (caddr i) "K11 lemma"))) #rx"REQUIRED DSL-KERNEL K11 row top:lemma"))
 
   ;; CV-1 as a source mutant: apply checks/mutants/CV-1.patch to a scratch copy of the table.
   (define patch-exe (find-executable-path "patch"))
@@ -186,7 +233,7 @@
        (make-directory* (build-path dir "lang"))
        (copy-file default-table-path (build-path dir "lang" "g2s-constructs.rktd"))
        (define ok (parameterize ([current-output-port (open-output-nowhere)])
-                    (system* patch-exe "-p1" "-s" "-N" "-d" (path->string dir) "-i" (path->string cv1-patch))))
+                    (system* patch-exe "-p1" "-F0" "-s" "-N" "-d" (path->string dir) "-i" (path->string cv1-patch))))
        (check-true ok "CV-1.patch applies to the shipped table")
        (define mt (read-table (build-path dir "lang" "g2s-constructs.rktd")))
        (check-false (row-by-id mt 'port:legacy-phase) "the mutant deletes the legacy-phase row")

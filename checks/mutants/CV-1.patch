@@ -7,7 +7,7 @@ names this file as the table's mutant.
 
 --- a/lang/g2s-constructs.rktd
 +++ b/lang/g2s-constructs.rktd
-@@ -180,8 +180,6 @@
+@@ -189,8 +189,6 @@
    (row port-op:max-per-step max-per-step port-op "K6" "L§6" ratified)
    (row port:sync sync port "K6" "L§6" ratified)
    (row port:phase phase port "K6" "L§6" ratified)
