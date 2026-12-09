@@ -168,7 +168,7 @@
   (define args (current-command-line-arguments))
   (define t (if (> (vector-length args) 0) (read-table (vector-ref args 0)) (read-table)))
   (define-values (text ok?) (coverage-report t))
-  (write-string text)
+  (void (write-string text))
   (unless ok? (exit 1)))
 
 (module+ test
