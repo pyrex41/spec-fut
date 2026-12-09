@@ -24,6 +24,9 @@
 ;;         names and `module`;
 ;;       Q-IR schema (`tables`): table and column names;
 ;;       Q-IR queries (`queries`): query names and parameter names;
+;;       harness sidecars (exactly `dst`, G2-11): each dst.draws[].word, each
+;;         {"len": f} modulus field f, and the scalar names in
+;;         dst.migration_reject (operands, not operators);
 ;;       layout specs (only numbers): none.
 ;;     Any other spec shape, or an unknown top-level key in a K-IR spec, is an
 ;;     error, so a new kind of spec (G2 types/ports) cannot silently add no
@@ -217,6 +220,24 @@
                                  [k (in-naturals)])
                         (unless (pair? p) (spec-error file "~a.params[~a] must be a non-empty array" w k))
                         (nm (format "~a.params[~a] name" w k) (car p))))))]
+    [(equal? keys '(dst)) ; harness sidecar (G2-11)
+     (define d (need-hash file "dst" (hash-ref j 'dst)))
+     (for ([k (sort (hash-keys d) symbol<?)] #:unless (memq k '(draws migration_reject)))
+       (spec-error file "harness sidecar has dst key ~a, which the purity check does not know; extend spec-names-of-file" k))
+     (append
+      (append* (for/list ([r (need-list file "dst.draws" (need-ref file "dst" d 'draws))] [i (in-naturals)])
+                 (define w (format "dst.draws[~a]" i))
+                 (define m (need-ref file w r 'mod))
+                 (cons (nm (format "~a.word" w) (need-ref file w r 'word))
+                       (if (hash? m) (list (nm (format "~a.mod.len" w) (need-ref file (format "~a.mod" w) m 'len))) '()))))
+      (if (hash-has-key? d 'migration_reject)
+          (let walk ([g (hash-ref d 'migration_reject)] [where "dst.migration_reject"])
+            (cond [(string? g) (list (nm where g))]
+                  [(real? g) '()]
+                  [(and (pair? g) (string? (car g)))
+                   (append* (for/list ([a (cdr g)] [i (in-naturals 1)]) (walk a (format "~a[~a]" where i))))]
+                  [else (spec-error file "~a must be a name, a number or an [operator, operand ...] array" where)]))
+          '()))]
     [(and (pair? keys) (for/and ([v (in-hash-values j)]) (number-ish? v))) '()] ; layout: no names
     [else (spec-error file "unrecognized spec shape (top-level keys ~a); extend spec-names-of-file" keys)]))
 
@@ -502,6 +523,16 @@
     (check-exn #rx"must be a name" (lambda () (spec-names-of-file (build-path tmp "c.json"))))
     (put "d.json" "{\"tables\": [")
     (check-exn #rx"unreadable JSON" (lambda () (spec-names-of-file (build-path tmp "d.json"))))
+    (put "h.json" (string-append "{\"dst\": {\"draws\": [{\"word\": \"kind\", \"mod\": 4},"
+                                 " {\"word\": \"slot\", \"mod\": {\"len\": \"cells\"}, \"add\": -1}],"
+                                 " \"migration_reject\": [\"and\", [\"=\", \"kind\", 2], [\">\", \"qty\", 100]]}}"))
+    (check-equal? (spec-names-of-file (build-path tmp "h.json")) '("kind" "slot" "cells" "kind" "qty"))
+    (put "h2.json" "{\"dst\": {\"draws\": [], \"probe\": {}}}")
+    (check-exn #rx"dst key probe" (lambda () (spec-names-of-file (build-path tmp "h2.json"))))
+    (put "h3.json" "{\"dst\": {\"draws\": [{\"word\": \"a-b\", \"mod\": 4}]}}")
+    (check-exn #rx"must be a name" (lambda () (spec-names-of-file (build-path tmp "h3.json"))))
+    (put "h4.json" "{\"dst\": {\"draws\": [], \"migration_reject\": [\"=\", true, 1]}}")
+    (check-exn #rx"migration_reject\\[1\\] must be a name" (lambda () (spec-names-of-file (build-path tmp "h4.json"))))
     (put "e.json" "{\"minViewport\": 1, \"buttons\": [2, 3]}")
     (check-equal? (spec-names-of-file (build-path tmp "e.json")) '())
     (put "v0.txt" "# only a comment\n\n")
