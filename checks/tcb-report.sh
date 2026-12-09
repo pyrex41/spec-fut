@@ -94,6 +94,23 @@
 #   q-rules.rkt     support-q  sequent policy judgments (cf. protocol-rules)
 #   q-datalog.rkt   support-q  Datalog elaborator; its output is re-checked by
 #                              q-rules (G2-DESIGN §7.2 support class)
+#
+# Frozen-lowering gate (G2-33; G2-DESIGN §1.2, §2.2, Critic C13). G2 adds no
+# emitter code: K-IR widening is by erasure in the interpreter, so the frozen
+# lowering set (lower.rkt, lower-c.rkt, lower-erl.rkt) gets 0 new lines. The
+# table `frozen` below pins each file's `wc -l` and sha256. A missing file, a
+# changed line count or a changed hash fails the run (exit 1) with a
+# "frozen-lowering: FAIL" line naming the file; otherwise the run prints
+# "frozen-lowering: PASS". It runs right after the classification gate, before
+# the report, so it fails in seconds (kir runs this script first).
+# The pins were taken at e0ca115 (g1-integration after G2-04). lower* are
+# unchanged through G2-04: they were last edited at da17781 (G1-14), and
+# `git diff da17781 e0ca115 -- compiler/lower.rkt compiler/lower-c.rkt
+# compiler/lower-erl.rkt` is empty. Changing a pin needs a named plan task:
+# the G2 exit row claims "lower* sha256 unchanged since G2-04". The mutant
+# patches that edit lower* (checks/mutants/) are applied in scratch copies by
+# check-interp-mutants.sh, which does not run this script, so this gate does
+# not kill them in place of their own catchers.
 set -eu
 root=${1:-.}
 cd "$root"
@@ -189,6 +206,42 @@ for f in $(printf '%s\n' "$rows" | awk '$1 == "checked" {print $2}'); do
   fi
 done
 test "$fail" -eq 0 || { echo "FAIL tcb-report: classification incomplete" >&2; exit 1; }
+
+# Frozen-lowering gate (G2-33): file, wc -l, sha256, pinned at e0ca115.
+frozen='
+compiler/lower.rkt 90 9c5e327f08c18049f88a3210b2ad3648869b0b690ed73318241ab4b99c40fe6e
+compiler/lower-c.rkt 205 33df8afd3eb8d25a916b5265e44a2d975a3b9963e90c87608d7e6ec70a644872
+compiler/lower-erl.rkt 461 0884dcb07f98008336854d5b6107988991e0685abcb1285b72d0200bf4edf267
+'
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+ffail=0
+nfrozen=0
+while read -r f want_n want_h; do
+  test -n "$f" || continue
+  nfrozen=$((nfrozen + 1))
+  if [ ! -f "$f" ]; then
+    echo "frozen-lowering: FAIL $f missing" >&2; ffail=1; continue
+  fi
+  n=$(wc -l < "$f" | tr -d ' ')
+  h=$(sha256_of "$f")
+  if [ "$n" != "$want_n" ]; then
+    echo "frozen-lowering: FAIL $f lines $want_n -> $n" >&2; ffail=1
+  fi
+  if [ "$h" != "$want_h" ]; then
+    echo "frozen-lowering: FAIL $f sha256 $want_h -> $h" >&2; ffail=1
+  fi
+done <<EOF
+$frozen
+EOF
+test "$nfrozen" -eq 3 ||
+  { echo "frozen-lowering: FAIL expected 3 pinned files, read $nfrozen" >&2; ffail=1; }
+test "$ffail" -eq 0 ||
+  { echo "FAIL tcb-report: frozen lowering set changed (G2-33; 0 new lines in lower* during G2)" >&2; exit 1; }
+echo "frozen-lowering: PASS (lower.rkt, lower-c.rkt, lower-erl.rkt match the e0ca115 pins)"
+echo
 
 # Lines outside top-level (module+ test ...) forms: "total code".
 nontest() {
