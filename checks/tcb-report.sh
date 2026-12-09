@@ -128,6 +128,16 @@
 # Every G2 growth figure is current minus this baseline. No ratio to the G1
 # figure is printed, and no budget is enforced: the budget is gate R-TCB.
 #
+# G2S-01 (G2S-DESIGN §1.1, §2.6): the construct table lang/g2s-constructs.rktd
+# is reviewed data, classed `checked`: its differential is the bidirectional
+# coverage report compiler/lang/g2s-coverage.rkt (every row cites a ratified
+# source; every ratified construct, field and amendment has a row) and its
+# mutant checks/mutants/CV-1.patch (delete the port legacy-phase row), killed by
+# that module's test submodule in kir. Being .rktd, all its non-blank,
+# non-comment lines count in the checked total. The table reader/validator
+# (g2s-table.rkt), the coverage report and the generators (g2s-gen.rkt) are
+# support, new at G2S-01 (baseline 0): none is counted in TCB-K or TCB-Q.
+#
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
 #                              rendering. Until G2-05 it also held both Q-IR
@@ -196,12 +206,16 @@ trusted compiler/lower-c.rkt
 trusted compiler/abi.rkt
 trusted compiler/kir-compile.rkt
 checked compiler/lower-erl.rkt checks/check-ledger.sh checks/mutants/M8.patch
+checked lang/g2s-constructs.rktd compiler/lang/g2s-coverage.rkt checks/mutants/CV-1.patch
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
 support compiler/diagnostics.rkt 36
 support compiler/vc-scope.rkt 6
 support compiler/kir-contracts.rkt 0
+support compiler/lang/g2s-table.rkt 0
+support compiler/lang/g2s-coverage.rkt 0
+support compiler/lang/g2s-gen.rkt 0
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt
 untrusted compiler/spec-compat.rkt

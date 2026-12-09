@@ -205,6 +205,11 @@
         # G2S-00: nix/shen-jit.nix, nix/thorn-run.sh and the two g2s check scripts are classified
         # `untrusted` in tcb-report.sh; they are in this fileset only for its existence test. kir
         # runs none of them (checks.g2s-toolchain and checks.g2s-thorn do).
+        # G2S-01: the construct table lang/g2s-constructs.rktd (already in the
+        # .rktd fileFilter), its support modules under compiler/lang/ (in the .rkt
+        # fileFilter) and the CV-1 mutant checks/mutants/CV-1.patch, the table's
+        # tcb-report mutant, applied by g2s-coverage.rkt's tests to a scratch copy.
+        # The coverage CLI runs last and exits 1 when coverage is red.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -213,6 +218,7 @@
           ./checks/tcb-report.sh ./checks/mutant-build.rkt
           ./checks/check-ledger.sh ./checks/mutants/M8.patch
           ./checks/check-kir-lint.rkt
+          ./checks/mutants/CV-1.patch
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
           ./compiler/test-fixtures/tv-test.rkt ./checks/tv-time.rkt
@@ -223,9 +229,10 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
+            racket compiler/lang/g2s-coverage.rkt
           '';
         # G1-13 must-fail suite (G1-DESIGN 11.3/11.4, Critic S1/S5): every mutant
         # in checks/mutants/ is killed by every listed catcher, the noop patch is

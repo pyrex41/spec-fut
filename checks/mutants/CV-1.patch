@@ -1,0 +1,18 @@
+CV-1 (G2S-01, G2S-DAG Rev1 C2): delete the ratified port field legacy-phase
+from the construct table. Bidirectional coverage must turn red on the ratified
+side (G2-LANGUAGE §6 field legacy_phase has no row). Killed in `kir` by the
+test submodule of compiler/lang/g2s-coverage.rkt, which applies this patch to
+a scratch copy of lang/g2s-constructs.rktd. The checked row of tcb-report
+names this file as the table's mutant.
+
+--- a/lang/g2s-constructs.rktd
++++ b/lang/g2s-constructs.rktd
+@@ -180,8 +180,6 @@
+   (row port-op:max-per-step max-per-step port-op "K6" "L§6" ratified)
+   (row port:sync sync port "K6" "L§6" ratified)
+   (row port:phase phase port "K6" "L§6" ratified)
+-  (row port:legacy-phase legacy-phase port "K6" "L§6" ratified
+-       (note "the PHP position when it differs; accepted only when declared; licenses (phase legacy-in-tx)"))
+   (row port:failure failure port "K6" "L§6" ratified (note "payload never shapes the response (A3)"))
+   (row port:requires-sweeper requires-sweeper port "K6" "L§6" ratified
+        (note "plain reading (Recheck N6): an enqueue with (failure swallow) and post-commit in phase must declare (requires-sweeper true); when as-is has no sweeper, also a legacy-hole"))
