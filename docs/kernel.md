@@ -1,6 +1,6 @@
 # Ledger Kernels (`K-IR`)
 
-A K-IR spec declares its state, inputs and proof domain in a required `signature` block (`compiler/kir-sig.rkt`). `compiler/kir-verify.rkt` proves every transition row with Rosette and Z3: signed 64-bit arithmetic safety, array bounds, per-field cell bounds and conservation (`1 <= accounts <= 64`, `compiler/kir-sig.rkt:124-125`). An untrusted online partial evaluator (`compiler/kir-pe.rkt`) then specializes the single K-IR interpreter (`compiler/kir-interp.rkt`) to the spec. Every compile re-proves its residual program equivalent to the interpreter with Z3 (`compiler/kir-tv.rkt`). The standalone C99 (`kernel.c`) and Erlang (`ledger_ref.erl`) are lowerings of that one validated residual (`compiler/lower-c.rkt`, `compiler/lower-erl.rkt`, `compiler/abi.rkt`; `compiler/compiler.rkt:43-79`). User-supplied business rules run in an untrusted sequent layer (`compiler/sequent.rkt`). They can only narrow acceptance and can never bypass the proofs.
+A K-IR spec declares its state, inputs and proof domain in a required `signature` block (`compiler/kir-sig.rkt`). `compiler/kir-verify.rkt` proves every transition row with Rosette and Z3: signed 64-bit arithmetic safety, array bounds, per-field cell bounds and conservation (`1 <= accounts <= 64`, `compiler/kir-sig.rkt:124-125`). An untrusted online partial evaluator (`compiler/kir-pe.rkt`) then specializes the single K-IR interpreter (`compiler/kir-interp.rkt`) to the spec. Every compile re-proves its residual program equivalent to the interpreter with Z3 (`compiler/kir-tv.rkt`). The standalone C99 (`kernel.c`) and Erlang (`ledger_ref.erl`) are lowerings of that one validated residual (`compiler/lower-c.rkt`, `compiler/lower-erl.rkt`, `compiler/abi.rkt`; the pipeline is `kir-compile` in `compiler/kir-compile.rkt`, and `compiler/compiler.rkt` is the untrusted CLI driver that writes its output). User-supplied business rules run in an untrusted sequent layer (`compiler/sequent.rkt`). They can only narrow acceptance and can never bypass the proofs.
 
 ## A ledger spec in practice
 
@@ -49,15 +49,15 @@ Compile it with the policy module:
 racket compiler/compiler.rkt --module ledger_ref specs/ledger.json /tmp/ledger-out specs/ledger-policy.rkt
 ```
 
-The compiler computes everything before it writes anything, so a rejected spec writes nothing. On success it writes these files into `/tmp/ledger-out/` (`compiler/compiler.rkt:67-84`). The module name is the required `--module` argument; there is no default, and a spec that has its own `module` key must agree with it (`compiler/compiler.rkt:45-49`, `compiler/compiler.rkt:95-99`):
+The compiler computes everything before it writes anything, so a rejected spec writes nothing. On success it writes these files into `/tmp/ledger-out/` (`compile-ledger` in `compiler/compiler.rkt`). The module name is the required `--module` argument; there is no default, and a spec that has its own `module` key must agree with it (`kir-compile` in `compiler/kir-compile.rkt`, `compile-args` in `compiler/compiler.rkt`):
 
 | File | Role |
 | --- | --- |
 | `kir_abi.h` | The flat-word ABI header derived from the signature (`compiler/abi.rkt:8-16`). It defines `ABI_IN_WORDS`, `ABI_OUT_WORDS`, `ABI_STATE_WORDS`, the per-field `ABI_<field>_OFF/_LEN/_MIN/_MAX`, the selector and input offsets, `ABI_TAG_OFF`, `ABI_TAG_REJECT`, and the `InputFrame`/`OutputFrame` word arrays |
-| `kernel.c` | C99 lowering of the validated residuals. `kir_step` and `kir_valid` (`compiler/lower-c.rkt:7-11`) and the ABI adapter `abi_valid`/`abi_step` (`compiler/abi.rkt:24-27`) are all `static`, and the file includes only `<stdint.h>` (`compiler/compiler.rkt:89-93`) |
+| `kernel.c` | C99 lowering of the validated residuals. `kir_step` and `kir_valid` (`compiler/lower-c.rkt:7-11`) and the ABI adapter `abi_valid`/`abi_step` (`compiler/abi.rkt:24-27`) are all `static`, and the file includes only `<stdint.h>` (`lower-kernel-c` in `compiler/kir-compile.rkt`) |
 | `ledger_ref.erl` | Erlang lowering of the step residual, with event-literal clause heads and an `abi/0` frame layout (`compiler/lower-erl.rkt:8-19`, `compiler/lower-erl.rkt:253`). Differential tests and mutation checks use it as the reference |
 | `ledger_ref.rir` | Stable print of the validated step and valid residual programs (`compiler/compiler.rkt:69-70`) |
-| `evidence/obligations.json` | The obligations kir-verify discharged and the ones the partial evaluator erased (`compiler/kir-tv.rkt:172`) |
+| `evidence/obligations.json` | The obligations kir-verify discharged and the ones the partial evaluator erased (`compiler/obligations-report.rkt`, untrusted evidence formatting) |
 | `evidence/tv-time.json` | Specialization and translation-validation wall-clock times. These are not deterministic, so the double-compile compare skips this file (`compiler/compiler.rkt:72-76`, `checks/check-ledger.sh:78-80`) |
 
 ## What the verifier proves
@@ -88,7 +88,7 @@ The meaning of a step is `k-step` (`compiler/kir-interp.rkt:124-133`). It runs t
 ## From verified rows to C and Erlang
 
 - **Specialize (untrusted).** `specialize` (`compiler/kir-pe.rkt:244`) runs the interpreter under a partial-evaluation domain over the reachable rows. The result is a residual `step` program and a residual `valid` program in the closed residual IR (`compiler/residual.rkt:2-6`).
-- **Translation validation (trusted).** `translation-validate` (`compiler/kir-tv.rkt:196`) checks three things on every compile. A failure is a `"stage": "specialize"` diagnostic (`compiler/kir-tv.rkt:22-25`):
+- **Translation validation (trusted).** `translation-validate` (`compiler/kir-tv.rkt`) checks three things on every compile. A failure is a `"stage": "specialize"` diagnostic (`compiler/kir-tv.rkt:22-25`):
   - TV1: the step residual equals `k-step` over all rows, unpruned, on every frame in the domain. The valid residual equals the signature bounds check on every int64 frame (`compiler/kir-tv.rkt:7-11`).
   - TV2: every `+`/`-` node of the final residual stays in int64 under its path condition. That is what lets the C lowering use plain `int64_t` arithmetic without undefined behaviour (`compiler/kir-tv.rkt:12-15`).
   - The obligations the partial evaluator erased are a subset of the ones kir-verify discharged (`compiler/kir-tv.rkt:16-18`).
@@ -112,7 +112,7 @@ A rule may also carry its own `verify` obligations, which are discharged under t
 
 Because policy modules are user-extensible, the compiler enforces an LCF-style trusted boundary:
 
-* **Concrete ASTs only.** kir-verify applies `concrete-tree?` (`compiler/core.rkt:15-18`) to every elaborated AST before evaluating or specializing it, and rejects symbolic terms (`compiler/kir-verify.rkt:89`).
+* **Concrete ASTs only.** kir-verify applies `concrete-tree?` (`compiler/kir-verify.rkt`) to every elaborated AST before evaluating or specializing it, and rejects symbolic terms (`compiler/kir-verify.rkt:93`).
 * **Isolated solver contexts.** Every verification condition runs inside `(fresh-vc ...)`. It installs a clean `vc`, checks that no ambient path condition leaked in, and restores state on exit.
 * **Explicit rejection tests.** `compiler/compiler.rkt` ships unit tests for four hostile rule patterns, and all four are rejected (`compiler/compiler.rkt:154-188`):
   - `unchecked` tries to emit an unchecked expression.

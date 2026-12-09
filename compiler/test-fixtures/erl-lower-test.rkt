@@ -18,7 +18,7 @@
 ;; app-neutral). Never require it outside a `test` submodule.
 (module+ test
   (require rackunit json racket/runtime-path racket/list racket/string racket/file racket/port
-           "../compiler.rkt" "../residual.rkt" "../lower-erl.rkt"
+           "../compiler.rkt" "../residual.rkt" "residual-reader.rkt" "../lower-erl.rkt"
            (only-in "../../specs/ledger-policy.rkt" rules))
   (current-bitwidth #f)
 

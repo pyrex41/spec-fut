@@ -1,17 +1,18 @@
 #lang rosette
-(require json racket/match racket/string racket/file rosette/solver/smt/z3
-         "sequent.rkt" "kir-rules.rkt" "kir-verify.rkt"
-         "diagnostics.rkt" "protocol-rules.rkt"
-         (only-in "kir-sig.rkt" parse-signature sig-fields sig-field-len)
-         (only-in "kir-pe.rkt" specialize pe-result-step pe-result-valid pe-result-erased)
-         (only-in "kir-tv.rkt" translation-validate)
-         (only-in "residual.rkt" residual->string)
-         (only-in "lower-erl.rkt" lower-erl)
-         (only-in "lower-c.rkt" lower-c-function)
-         (only-in "abi.rkt" abi-adapter-c abi-header-h))
-
-(current-bitwidth #f)
-(current-solver (z3 #:options (hash ':timeout 10000)))
+;; The K-IR compiler CLI driver (G2-04: split from the trusted pipeline, which is
+;; kir-compile.rkt). Untrusted: it runs kir-compile and writes what it returns,
+;; byte for byte, plus the evidence that nothing reads back for soundness (the
+;; .rir print of the validated residuals, evidence/obligations.json from
+;; obligations-report.rkt, the timing). The fixtures re-check what it writes:
+;; test-fixtures/tv-test.rkt (kernel.c and <module>.erl equal the lowerings of
+;; the re-read .rir, byte for byte; obligations.json), erl-lower-test.rkt
+;; (<module>.erl), pe-c-test.rkt (the file set, kir_abi.h, the built worker
+;; against k-step), and the ledger goldens pin the behaviour.
+;; It also keeps the legacy checked-ledger shim used by checks/oracle.rkt.
+(require json racket/match racket/file
+         "sequent.rkt" "kir-rules.rkt" "kir-verify.rkt" "kir-compile.rkt"
+         "diagnostics.rkt" "protocol-rules.rkt" (only-in "kir-sig.rkt" sig-fields sig-field-len)
+         (only-in "residual.rkt" residual->string) (only-in "obligations-report.rkt" obligations-report))
 
 (provide compile-ledger lower-kernel-c checked-ledger make-judgment kir-rules)
 
@@ -24,73 +25,43 @@
   (define-values (clauses live manifest) (kir-verify spec (append extra kir-rules)))
   (filter (lambda (clause) (memv (first clause) live)) clauses))
 
-(define (elapsed-ms since) (inexact->exact (round (- (current-inexact-milliseconds) since))))
-
-;; Verify, then specialize (kir-pe) and translation-validate (kir-tv) the
-;; residual, then lower it and write every artifact. The residual is the only
-;; backend (G1-12): kernel.c is the C lowering of the step and valid residuals
-;; (lower-c.rkt) plus the flat-word ABI adapter (abi.rkt), every symbol static;
-;; kir_abi.h is the flat-word ABI header derived from the signature
-;; (abi.rkt, G1-14: ABI_* word macros and the InputFrame/OutputFrame word
-;; arrays); <module>.erl is the Erlang lowering of the step residual, with its
-;; abi/0 frame layout (lower-erl.rkt); <module>.rir is the
-;; validated residuals' stable print; evidence/ holds the obligations manifest
-;; and the timing. Every artifact goes under `out` (checks run in a read-only
-;; store path), and nothing is printed: in --json mode stdout stays the single
-;; JSON object run-cli writes. Everything is computed before anything is
-;; written, so a rejection (TV, or a residual outside dispatch normal form)
-;; writes nothing. module-name names <module>.erl/.rir and has no default (G2-09):
-;; the CLI takes it from the required --module, and a spec that carries its own
-;; `module` key must agree with it.
+;; Compile (kir-compile), then write every artifact under `out` (checks run in a
+;; read-only store path). Nothing is printed: in --json mode stdout stays the
+;; single JSON object run-cli writes. Everything, the evidence included, is
+;; computed before anything is written, so a rejection writes nothing.
 (define (compile-ledger spec out module-name [extra '()])
-  (unless (and (string? module-name) (regexp-match? #px"^[a-z][a-z0-9_]*$" module-name))
-    (error 'core "invalid module name"))
-  (unless (equal? (hash-ref spec 'module module-name) module-name)
-    (error 'core "--module ~a does not match the spec's module ~s" module-name (hash-ref spec 'module)))
-  (define-values (all-clauses live manifest) (kir-verify spec (append extra kir-rules)))
-  (define s (parse-signature spec))
+  (define ms (make-hasheq))
+  (define (timed stage thunk)
+    (define t0 (current-inexact-milliseconds))
+    (begin0 (thunk)
+            (hash-set! ms stage (inexact->exact (round (- (current-inexact-milliseconds) t0))))))
+  (define c (kir-compile spec module-name extra #:timed timed))
+  (define s (compiled-sig c))
   ;; The cell count for the timing record: the shared per-field len (G2-07; the
   ;; top-level alias, when present, equals it, checked by spec-compat.rkt).
   (define n (sig-field-len (car (sig-fields s))))
-  (define t-pe (current-inexact-milliseconds))
-  (define pe (with-diagnostics "specialize" "partial-evaluation" 'null (specialize s all-clauses live)))
-  (define pe-ms (elapsed-ms t-pe))
-  (define t-tv (current-inexact-milliseconds))
+  (define rir (string-append (residual->string (compiled-step c)) (residual->string (compiled-valid c))))
   (define obligations
-    (translation-validate s (hash-ref spec 'transitions) all-clauses live manifest
-                          (pe-result-step pe) (pe-result-valid pe) (pe-result-erased pe)))
-  (define tv-ms (elapsed-ms t-tv))
-  (define erl
-    (with-diagnostics "lower" "erlang" 'null (lower-erl (pe-result-step pe) module-name)))
-  (define kernel (lower-kernel-c s (pe-result-step pe) (pe-result-valid pe)))
-  (define capacity (abi-header-h s))
-  (make-directory* out)
+    (obligations-report s (compiled-rows c) (compiled-live c) (compiled-manifest c) (compiled-erased c)
+                        (compiled-tv c)))
   (define (emit filename body)
     (display-to-file body (build-path out filename) #:exists 'replace))
   (define (emit-json filename x)
     (call-with-output-file (build-path out filename) #:exists 'replace
       (lambda (o) (write-json x o) (newline o))))
+  (make-directory* out)
   (make-directory* (build-path out "evidence"))
-  (emit (string-append module-name ".rir")
-        (string-append (residual->string (pe-result-step pe)) (residual->string (pe-result-valid pe))))
+  (emit (string-append module-name ".rir") rir)
   (emit-json "evidence/obligations.json" obligations)
   ;; Wall-clock timing: not deterministic, so it is kept apart from every other
   ;; artifact (the double-compile compare in check-ledger.sh skips this file).
   (emit-json "evidence/tv-time.json"
              (hasheq 'module module-name 'accounts n
-                     'specialize_ms pe-ms 'translation_validation_ms tv-ms))
-  (emit "kir_abi.h" capacity)
-  (emit "kernel.c" kernel)
-  (emit (string-append module-name ".erl") erl))
-
-;; kernel.c from the validated residuals: kir_step and kir_valid (lower-c.rkt)
-;; and the ABI adapter abi_valid / abi_step over them (abi.rkt).
-;; worker/worker_app.c includes it and calls abi_valid and abi_step.
-(define (lower-kernel-c s step valid)
-  (string-append "#include <stdint.h>\n\n"
-                 (lower-c-function step "kir_step" 'step) "\n"
-                 (lower-c-function valid "kir_valid" 'predicate) "\n"
-                 (abi-adapter-c s step valid "kir_step" "kir_valid")))
+                     'specialize_ms (hash-ref ms 'specialize)
+                     'translation_validation_ms (hash-ref ms 'translation-validation)))
+  (emit "kir_abi.h" (compiled-header c))
+  (emit "kernel.c" (compiled-kernel c))
+  (emit (string-append module-name ".erl") (compiled-erl c)))
 
 (define (compile-args args) ; -> module input out rules-path-or-#f
   (match args

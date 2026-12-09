@@ -1,6 +1,8 @@
 #lang rosette
 ;; Residual IR (G1-DESIGN §6). Trusted: the closed G1 grammar, its well-formedness
-;; checker and a stable printer/reader (syntax only). Exhaustive for G1:
+;; checker and a stable printer (syntax only). The reader (sexp->prog,
+;; string->residual) is test-only since G2-04: test-fixtures/residual-reader.rkt.
+;; Exhaustive for G1:
 ;;   Prog  ::= (prog Name (Param ...) Shape Shape Block)
 ;;   Param ::= (x : T)          Shape ::= x | (tuple Shape ...)
 ;;   Block ::= (block (Bind ...) (Atom ...))
@@ -18,7 +20,7 @@
 (provide (struct-out prog) (struct-out param) (struct-out tuple) (struct-out block)
          (struct-out bind) (struct-out prim-rhs) (struct-out if-rhs) (struct-out i64) (struct-out bool)
          residual-ops residual-wf shape-leaves
-         prog->sexp sexp->prog residual->string string->residual)
+         prog->sexp residual->string)
 
 (struct prog (name params shape-in shape-out body) #:transparent)
 (struct param (name type) #:transparent)   ; params and bind targets
@@ -117,22 +119,6 @@
   (match-define (prog name params si so body) (residual-wf p))
   (list 'prog name (map typed params) (shape si) (shape so) (blk body)))
 
-(define (sexp->prog s)
-  (define (bad x) (wf-fail "unknown-node ~s" x))
-  (define (typed x) (match x [(list n ': t) (param n t)] [_ (bad x)]))
-  (define (shape x) (match x [(list 'tuple xs ...) (tuple (map shape xs))] [(? symbol?) x] [_ (bad x)]))
-  (define (atom x) (match x [(list 'i64 n) (i64 n)] [(list 'bool b) (bool b)] [(? symbol?) x] [_ (bad x)]))
-  (define (blk x) (match x [(list 'block (list bs ...) (list as ...)) (block (map bnd bs) (map atom as))] [_ (bad x)]))
-  (define (rhs x)
-    (match x
-      [(list 'prim op as ...) (prim-rhs op (map atom as))]
-      [(list 'if c t e) (if-rhs (atom c) (blk t) (blk e))]
-      [_ (bad x)]))
-  (define (bnd x) (match x [(list 'bind (list vs ...) r) (bind (map typed vs) (rhs r))] [_ (bad x)]))
-  (match s
-    [(list 'prog name (list ps ...) si so b) (residual-wf (prog name (map typed ps) (shape si) (shape so) (blk b)))]
-    [_ (bad s)]))
-
 (define (residual->string p)
   (define (pad n) (make-string n #\space))
   (define (blk b n)
@@ -147,13 +133,6 @@
       [_ (~s bd)]))
   (match-define (list 'prog name params si so body) (prog->sexp p))
   (format "(prog ~s\n  ~s\n  ~s\n  ~s\n  ~a)\n" name params si so (blk body 2)))
-
-(define (string->residual str)
-  (define in (open-input-string str))
-  (define datum (parameterize ([read-accept-reader #f] [read-accept-lang #f]) (read in)))
-  (unless (eof-object? (parameterize ([read-accept-reader #f] [read-accept-lang #f]) (read in)))
-    (wf-fail "trailing-datum"))
-  (sexp->prog datum))
 
 (module+ test
   ;; residual-eval.rkt's tests reuse the examples and run eval-res on every
@@ -208,14 +187,10 @@
   (check-equal? (sort (remove-duplicates (append-map nodes examples)) symbol<?)
                 (sort (append residual-ops '(prog block bind prim if tuple leaf i64 bool var t-i64 t-bool)) symbol<?))
 
-  ;; Stable printer: pinned text for `tiny`, parse(print p) = p, print is a fixed point.
+  ;; Stable printer: pinned text for `tiny`. parse(print p) = p and the fixed
+  ;; point are test-fixtures/residual-reader.rkt's tests (the reader is test-only).
   (check-equal? (residual->string tiny)
                 "(prog valid\n  ((x : i64))\n  x\n  ok\n  (block\n    ((bind ((v1 : bool)) (prim le (i64 0) x)))\n    (v1)))\n")
-  (for ([p examples])
-    (define s (residual->string p))
-    (check-equal? (string->residual s) p)
-    (check-equal? (residual->string (string->residual s)) s)
-    (check-equal? (sexp->prog (prog->sexp p)) p))
 
   ;; Rejections (fail closed), each with a minimally different accepted twin.
   (define (one-bind rhs [vars (list (ty 'r 'i64))] [params (list (ty 'x 'i64) (ty 'c 'bool))])
@@ -260,9 +235,6 @@
   (rejects #rx"unknown-type i32" (one-bind (prim-rhs 'add '(x x)) (list (ty 'r 'i64)) (list (ty 'x 'i32) (ty 'c 'bool))))
   (rejects #rx"unknown-block" (one-bind (if-rhs 'c '(x) (block '() '(x)))))
   (check-exn #rx"unknown-prog" (lambda () (residual-wf '(prog f () x x (block () ())))))
-  (check-exn #rx"unknown-node" (lambda () (sexp->prog '(prog f ((x : i64)) x o (block ((bind ((r : i64)) (call add x x))) (r))))))
-  (check-exn #rx"unknown-op mul" (lambda () (string->residual "(prog f ((x : i64)) x o (block ((bind ((r : i64)) (prim mul x x))) (r)))")))
-  (check-exn #rx"trailing-datum" (lambda () (string->residual (string-append (residual->string tiny) " x"))))
   ;; sorts, arity, literals, names, shapes
   (rejects #rx"ill-sorted add" (one-bind (prim-rhs 'add '(x c))))
   (rejects #rx"ill-sorted add" (one-bind (prim-rhs 'add '(x))))

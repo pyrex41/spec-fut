@@ -30,10 +30,17 @@
 ;; environment) and `rule-sig` (the signature).
 (require racket/match
          "sequent.rkt" "diagnostics.rkt" "vc-scope.rkt" "protocol-rules.rkt"
-         (only-in "core.rkt" concrete-tree?)
          "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt"
          (only-in "spec-compat.rkt" check-spec-compat!))
-(provide kir-verify rule-vars rule-sig)
+(provide kir-verify rule-vars rule-sig concrete-tree?)
+
+;; The guard applied to every elaborated AST before it is evaluated or
+;; specialized (folded in from core.rkt at G2-04): rules must return concrete
+;; trees of strings, exact integers, booleans and lists, never Rosette terms.
+(define (concrete-tree? x)
+  (and (concrete? x)
+       (cond [(pair? x) (and (concrete-tree? (car x)) (concrete-tree? (cdr x)))]
+             [else (or (null? x) (string? x) (exact-integer? x) (boolean? x))])))
 
 ;; Verification context visible to sequent rules while kir-verify runs.
 ;; rule-vars: state name -> list of symbolic cells; input name -> symbolic value.
@@ -67,14 +74,8 @@
               ([name (append (sig-state-names s) (sig-input-names s))]
                [v (append cells inputs)])
       (hash-set h name v)))
-  (define model
-    (for/hash ([key (sig-model-keys s)] [v (append inputs (apply append cells))])
-      (values key v)))
-  (define domain
-    (apply && (append (for*/list ([(f cs) (in-parallel fields cells)] [c cs])
-                        (<= (sig-field-min f) c (sig-field-max f)))
-                      (for/list ([p (sig-inputs s)] [x inputs])
-                        (<= (sig-port-min p) x (sig-port-max p))))))
+  (define model (sig-model s cells inputs))
+  (define domain (sig-domain s cells (sig-inputs s) inputs))
   (define derive (make-judgment rules))
 
   (define discharged '())

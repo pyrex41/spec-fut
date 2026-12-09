@@ -23,7 +23,7 @@
 (module+ test
   (require rackunit json racket/runtime-path racket/match racket/list racket/string racket/file racket/port
            (only-in racket/base sha256-bytes) (only-in file/sha1 bytes->hex-string)
-           "../compiler.rkt" "../residual.rkt" "../diagnostics.rkt"
+           "../compiler.rkt" "../residual.rkt" "residual-reader.rkt" "../diagnostics.rkt"
            (only-in "../kir-sig.rkt" parse-signature) (only-in "../lower-erl.rkt" lower-erl)
            (submod "../kir-pe.rkt" test-hooks)
            (only-in "../../specs/ledger-policy.rkt" rules))

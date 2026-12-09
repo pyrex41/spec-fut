@@ -31,8 +31,8 @@
 (require racket/match racket/list
          (only-in "sequent.rkt" discharge diagnostic-vars lo hi)
          "diagnostics.rkt" "vc-scope.rkt" "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt"
-         "prims.rkt" "residual.rkt" "residual-eval.rkt")
-(provide tv-step tv-valid tv-range check-erased obligations-report translation-validate)
+         "residual.rkt" "residual-eval.rkt")
+(provide tv-step tv-valid tv-range check-erased translation-validate)
 
 ;; ---- Symbolic frame -----------------------------------------------------------
 ;; words: one fresh integer per input word (sig-in-words order). env: the k-step
@@ -42,22 +42,15 @@
 (struct frame (words env domain int64 model))
 
 (define (symbolic-frame s)
-  (define fields (sig-fields s))
   (define cells
-    (for/list ([f fields])
+    (for/list ([f (sig-fields s)])
       (for/list ([_ (in-range (sig-field-len f))]) (define-symbolic* w integer?) w)))
   (define-symbolic* sel integer?)
   (define inputs (for/list ([_ (sig-inputs s)]) (define-symbolic* w integer?) w))
   (define words (append (append* cells) (list sel) inputs))
-  (define ports (cons (sig-selector s) (sig-inputs s)))
-  (define domain
-    (apply && (append (for*/list ([(f cs) (in-parallel fields cells)] [c cs])
-                        (<= (sig-field-min f) c (sig-field-max f)))
-                      (for/list ([p ports] [x (cons sel inputs)])
-                        (<= (sig-port-min p) x (sig-port-max p))))))
+  (define domain (sig-domain s cells (cons (sig-selector s) (sig-inputs s)) (cons sel inputs)))
   (define int64 (apply && (for/list ([w words]) (<= lo w hi))))
-  (define keyed
-    (for/hash ([key (sig-model-keys s)] [v (append inputs (append* cells))]) (values key v)))
+  (define keyed (sig-model s cells inputs))
   (define selector-name (sig-port-name (sig-selector s)))
   (define model (if (hash-has-key? keyed selector-name) keyed (hash-set keyed selector-name sel)))
   (frame words (k-env s cells sel inputs) domain int64 model))
@@ -102,35 +95,18 @@
 
 (define (atom->datum a) (match a [(i64 n) (list 'i64 n)] [(bool b) (list 'bool b)] [x x]))
 
-;; -> the number of range nodes proved.
+;; -> the number of range nodes proved. The walk is eval-res's own, with a
+;; per-node hook that records the path condition and value of every add/sub.
 (define (tv-range s p)
   (in-stage "residual-range"
-    (residual-wf p)
     (define fr (symbolic-frame s))
     (define nodes '()) ; reversed (pc value source)
-    (define (value a env) (match a [(i64 n) n] [(bool b) b] [(? symbol? x) (hash-ref env x)]))
-    (define (walk b env pc)
-      (define inner
-        (for/fold ([env env]) ([bd (block-binds b)])
-          (define vals
-            (match (bind-rhs bd)
-              [(prim-rhs op args)
-               (define v (apply prim-apply op (for/list ([a args]) (value a env))))
-               (when (memq op range-ops)
-                 (set! nodes (cons (list pc v (list* (param-name (first (bind-vars bd))) op (map atom->datum args)))
-                                   nodes)))
-               (list v)]
-              [(if-rhs c then else)
-               (define cv (value c env))
-               (define tv (walk then env (&& pc cv)))
-               (define ev (walk else env (&& pc (! cv))))
-               (for/list ([x tv] [y ev]) (if cv x y))]))
-          (for/fold ([env env]) ([v (bind-vars bd)] [x vals]) (hash-set env (param-name v) x))))
-      (for/list ([a (block-results b)]) (value a inner)))
-    (pure "residual walk"
-          (lambda () (walk (prog-body p) (for/hasheq ([pm (prog-params p)] [w (frame-words fr)])
-                                           (values (param-name pm) w))
-                           #t)))
+    (define (note! pc op v bd)
+      (when (memq op range-ops)
+        (set! nodes (cons (list pc v (list* (param-name (first (bind-vars bd))) op
+                                            (map atom->datum (prim-rhs-args (bind-rhs bd)))))
+                          nodes))))
+    (pure "residual walk" (lambda () (eval-res p (frame-words fr) note!)))
     (define ordered (reverse nodes))
     (define (in-range? v) (<= lo v hi))
     ;; One combined query; per-node queries only to name a failing node.
@@ -168,42 +144,20 @@
     (unless (hash-ref proved (list name rule src) #f)
       (erased-fail name rule src "erased obligation ~a ~a was never discharged" rule src))))
 
-;; The obligations.json content (no timing; deterministic for a given live set).
-(define (obligations-report s rows live manifest erased tv)
-  (define names (row-names s rows))
-  (define erased-named
-    (remove-duplicates (for/list ([e erased]) (list (list-ref names (first e)) (second e) (third e)))))
-  (define conserved (sig-conserved s))
-  (define (entry m)
-    (define h (hasheq 'rule (second m) 'expr (third m)))
-    (if (and conserved (equal? (second m) "inductive-supply"))
-        (hash-set h 'assumes (format "sum(~a) <= ~a before the step" (sig-field-name conserved) hi))
-        h))
-  (hasheq 'transitions
-          (for/list ([name names] [id (in-naturals)])
-            (define mine (remove-duplicates (filter (lambda (m) (equal? (first m) name)) manifest)))
-            (hasheq 'id id 'name name 'live (and (memv id live) #t)
-                    'discharged (length mine)
-                    'erased (for/list ([m erased-named] #:when (equal? (first m) name)) (entry m))
-                    'eliminated (for/list ([m mine] #:unless (member m erased-named)) (entry m))))
-          'pruned (for/list ([name names] [id (in-naturals)] #:unless (memv id live))
-                    (hasheq 'id id 'name name))
-          'translation_validation tv))
-
 ;; Runs TV1 (step, then valid), TV2 (step, then valid) and the manifest check, in
 ;; that order (TV1 first, so a miscompile is reported as such even when it also
-;; breaks a range). -> the obligations report.
+;; breaks a range). -> the summary for the obligations report
+;; (obligations-report.rkt, untrusted evidence formatting).
 (define (translation-validate s rows clauses live manifest step valid erased)
   (tv-step s clauses step)
   (tv-valid s valid)
   (define nodes (+ (tv-range s step) (tv-range s valid)))
   (check-erased s rows live manifest erased)
-  (obligations-report s rows live manifest erased
-                      (hasheq 'step "unsat" 'valid "unsat" 'residual_range_nodes nodes)))
+  (hasheq 'step "unsat" 'valid "unsat" 'residual_range_nodes nodes))
 
 ;; ---- Tests (neutral names; the shipped specs are in test-fixtures/tv-test.rkt) --
 (module+ test
-  (require rackunit "kir-pe.rkt" (submod "kir-pe.rkt" test-hooks))
+  (require rackunit "kir-pe.rkt" (submod "kir-pe.rkt" test-hooks) "obligations-report.rkt")
   (current-bitwidth #f)
   (define s
     (parse-signature
@@ -252,7 +206,9 @@
   (define nodes (tv-range s step))
   (check-true (>= nodes 2) "TV2 sees the add and the sub")
   (check-equal? (tv-range s valid) 0)
-  (define report (translation-validate s rows clauses live manifest step valid (pe-result-erased r)))
+  (define report (obligations-report s rows live manifest (pe-result-erased r)
+                                    (translation-validate s rows clauses live manifest step valid
+                                                          (pe-result-erased r))))
   (check-equal? (hash-ref report 'pruned) (list (hasheq 'id 4 'name "r4")))
   (check-equal? (hash-ref (hash-ref report 'translation_validation) 'residual_range_nodes) nodes)
   (define t0 (first (hash-ref report 'transitions)))

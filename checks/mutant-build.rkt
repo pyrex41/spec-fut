@@ -47,8 +47,7 @@
          "../compiler/compiler.rkt"
          (only-in "../compiler/sequent.rkt" term-value expect make-judgment hi)
          (only-in "../compiler/vc-scope.rkt" fresh-vc)
-         (only-in "../compiler/core.rkt" concrete-tree?)
-         (only-in "../compiler/kir-verify.rkt" rule-vars rule-sig)
+         (only-in "../compiler/kir-verify.rkt" rule-vars rule-sig concrete-tree?)
          "../compiler/kir-sig.rkt" "../compiler/kir-interp.rkt" "../compiler/kir-dom.rkt"
          (only-in "../compiler/kir-pe.rkt" specialize pe-result-step pe-result-valid)
          (submod "../compiler/kir-pe.rkt" test-hooks)

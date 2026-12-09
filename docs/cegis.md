@@ -20,7 +20,7 @@ All eight diagnostic stages across the repository:
 
 | Stage | Emitted by | Example `model` payload |
 | --- | --- | --- |
-| `"core"` | `compiler/core.rkt` | `{"balance0": 9223372036854775807, "to": 0, "amount": 1}` |
+| `"core"` | `compiler/kir-verify.rkt` | `{"balance0": 9223372036854775807, "to": 0, "amount": 1}` |
 | `"sequent"` | `compiler/kir-rules.rkt`, `specs/ledger-policy.rkt` | `{"balance0": 100, "frozen0": 1, "from": 0, "amount": 1}` |
 | `"protocol"` | `compiler/protocol-rules.rkt` | `{"expected": "synced", "actual": "appended", "op": ["commit", "tx"]}` |
 | `"layout"` | `compiler/layout.rkt` | `{"minViewport": 299, "required": 300}` |

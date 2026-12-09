@@ -47,6 +47,22 @@
 # compiler/kir-rules.rkt was compiler/ledger-rules.rkt until G2-09 (renamed,
 # same rules); its 40 is the ledger-rules.rkt size at 4fa3461.
 #
+# G2-04 (tier-1 cuts; MAP-CODE §4, G2-DESIGN §7.2 step 1). The successors of
+# checked-ledger/compile-ledger are now kir-verify.rkt and kir-compile.rkt (the
+# pipeline order: verify, specialize, translation-validate, lower the validated
+# residuals; artifacts computed in memory). compiler.rkt is the untrusted CLI
+# driver: it writes kir-compile's artifacts verbatim, plus evidence nothing reads
+# back for soundness (the .rir print, obligations.json, timing); the kir
+# fixtures re-check the written files (tv-test: kernel.c and <module>.erl equal
+# the lowerings of the re-read .rir; erl-lower-test; pe-c-test) and the ledger
+# goldens pin the behaviour. The checked-ledger shim stays in the driver; it is
+# only filter-over-kir-verify for checks/oracle.rkt. obligations-report.rkt is
+# the obligations.json formatter, out of kir-tv.rkt: evidence only, after
+# kir-tv's checks. test-fixtures/residual-reader.rkt is the residual reader, out
+# of residual.rkt: no compile path parses a residual. core.rkt is folded into
+# kir-verify.rkt (concrete-tree?) and deleted. Every cut leaves the emitted
+# bytes unchanged.
+#
 # compiler/lower-erl.rkt's own header calls it untrusted (its output is checked
 # by erlc -Werror and the oracle replay); G1-DESIGN §12 lists it as trusted, and
 # it is counted trusted here, which can only overstate the TCB.
@@ -105,8 +121,7 @@ trusted compiler/lower.rkt
 trusted compiler/lower-c.rkt
 trusted compiler/lower-erl.rkt
 trusted compiler/abi.rkt
-trusted compiler/core.rkt
-trusted compiler/compiler.rkt
+trusted compiler/kir-compile.rkt
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
@@ -115,6 +130,8 @@ support compiler/vc-scope.rkt 6
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt
 untrusted compiler/spec-compat.rkt
+untrusted compiler/compiler.rkt
+untrusted compiler/obligations-report.rkt
 untrusted checks/check-kir-lint.rkt
 untrusted checks/check-emitter-purity.rkt
 untrusted checks/purity-reserved-vocab.txt
@@ -134,6 +151,7 @@ out compiler/test-fixtures/pe-differential.rkt
 out compiler/test-fixtures/tv-test.rkt
 out compiler/test-fixtures/erl-lower-test.rkt
 out compiler/test-fixtures/pe-c-test.rkt
+out compiler/test-fixtures/residual-reader.rkt
 '
 
 rows=$(printf '%s\n' "$table" | awk 'NF')

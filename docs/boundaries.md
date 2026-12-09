@@ -6,7 +6,7 @@ Formal tools are only useful when their exact bounds and unverified assumptions 
 
 | Subsystem | Property checked | Proof or test method | Exact bound / assumption |
 | --- | --- | --- | --- |
-| `K-IR` (`core.rkt`) | Signed 64-bit arithmetic, array bounds, non-negativity, conservation | Rosette + Z3 SMT (`fresh-vc`) | `1 <= accounts <= 64`, 64-bit signed ints `[-2^63, 2^63 - 1]`, Z3 timeout `10,000 ms` |
+| `K-IR` (`kir-verify.rkt`) | Signed 64-bit arithmetic, array bounds, non-negativity, conservation | Rosette + Z3 SMT (`fresh-vc`) | `1 <= accounts <= 64`, 64-bit signed ints `[-2^63, 2^63 - 1]`, Z3 timeout `10,000 ms` |
 | `K-IR` policies (`sequent.rkt`) | Custom transition rules (`ledger-policy.rkt`, `kir-rules.rkt`) | Bounded sequent derivation + Z3 | Derivation depth fuel `128`; concrete ASTs only |
 | `K-IR` durability trace (`protocol-rules.rkt`) | Linear `begin → append → sync → commit` order | Linear type/state checker | Verifies declared trace per transition; host runtime implements actual I/O |
 | `Q-IR` equivalence (`q-core.rkt`) | Bag equivalence `eval(spec) == eval(opt)` | Rosette + Z3 K-relation proof | Bounded base tables `M = 3` (non-recursive), `M = 2` (fixpoint), `NOT NULL` only, Z3 timeout `15,000 ms` |

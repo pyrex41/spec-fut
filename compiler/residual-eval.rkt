@@ -14,30 +14,35 @@
       (eq? (type-of v) (if (eq? t 'i64) integer? boolean?))
       (if (eq? t 'i64) (and (exact-integer? v) (<= lo v hi)) (boolean? v))))
 
-;; (eval-res p args) -> flat list of root results; args are concrete or symbolic.
-;; wf runs first and concretely: under a symbolic `if`, Rosette would turn an error
-;; inside a branch into an assertion instead of an exception. wf also rejects any
-;; op outside residual-ops, so prim-apply only sees residual ops.
-(define (eval-res p args)
+;; (eval-res p args [on-prim]) -> flat list of root results; args are concrete or
+;; symbolic. wf runs first and concretely: under a symbolic `if`, Rosette would
+;; turn an error inside a branch into an assertion instead of an exception. wf
+;; also rejects any op outside residual-ops, so prim-apply only sees residual ops.
+;; Both arms of an `if` are evaluated and merged per result, under the path
+;; condition pc of the enclosing `if`s, so the optional hook
+;; (on-prim pc op value bind) sees every prim node exactly once (TV2, kir-tv.rkt).
+(define (eval-res p args [on-prim void])
   (residual-wf p)
   (define params (prog-params p))
   (unless (= (length args) (length params)) (error 'eval-res "arity ~a/~a" (length args) (length params)))
   (for ([pm params] [v args])
     (unless (arg-ok? (param-type pm) v) (error 'eval-res "bad-arg ~a ~s" (param-name pm) v)))
-  (eval-block (prog-body p) (for/fold ([e (hasheq)]) ([pm params] [v args]) (hash-set e (param-name pm) v))))
-
-(define (eval-atom a env)
-  (match a [(i64 n) n] [(bool b) b] [(? symbol? x) (hash-ref env x)]))
-
-(define (eval-block b env)
-  (define inner
-    (for/fold ([e env]) ([bd (block-binds b)])
-      (define vals
-        (match (bind-rhs bd)
-          [(prim-rhs op args) (list (apply prim-apply op (for/list ([a args]) (eval-atom a e))))]
-          [(if-rhs c then else) (if (eval-atom c e) (eval-block then e) (eval-block else e))]))
-      (for/fold ([e e]) ([v (bind-vars bd)] [x vals]) (hash-set e (param-name v) x))))
-  (for/list ([a (block-results b)]) (eval-atom a inner)))
+  (define (atom a env) (match a [(i64 n) n] [(bool b) b] [(? symbol? x) (hash-ref env x)]))
+  (define (walk b env pc)
+    (define inner
+      (for/fold ([e env]) ([bd (block-binds b)])
+        (define vals
+          (match (bind-rhs bd)
+            [(prim-rhs op args)
+             (define v (apply prim-apply op (for/list ([a args]) (atom a e))))
+             (on-prim pc op v bd)
+             (list v)]
+            [(if-rhs c then else)
+             (define cv (atom c e))
+             (for/list ([x (walk then e (&& pc cv))] [y (walk else e (&& pc (! cv)))]) (if cv x y))]))
+        (for/fold ([e e]) ([v (bind-vars bd)] [x vals]) (hash-set e (param-name v) x))))
+    (for/list ([a (block-results b)]) (atom a inner)))
+  (walk (prog-body p) (for/fold ([e (hasheq)]) ([pm params] [v args]) (hash-set e (param-name pm) v)) #t))
 
 (module+ test
   (require rackunit (only-in "prims.rkt" prim-names prim-table prim-entry-name prim-entry-args

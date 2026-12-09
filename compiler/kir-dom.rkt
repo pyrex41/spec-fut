@@ -13,8 +13,11 @@
 ;; under path /\ (not c), both outside any Rosette branch, and merges the two
 ;; results leaf by leaf with `ite`. The branch results must have the same static
 ;; shape (lists, kvecs and sorted terms over scalar leaves).
-(require "kir-interp.rkt" "prims.rkt" "sequent.rkt")
-(provide D-conc D-sym/check D-sym/no-check make-D-sym merge-shape)
+;;
+;; sig-domain / sig-model: the proof domain over a signature's cells and ports,
+;; and the counterexample model, shared by kir-verify.rkt and kir-tv.rkt.
+(require "kir-interp.rkt" "prims.rkt" "sequent.rkt" "kir-sig.rkt")
+(provide D-conc D-sym/check D-sym/no-check make-D-sym merge-shape sig-domain sig-model)
 
 (define (conc-if path c then else)
   (unless (and (concrete? c) (boolean? c))
@@ -56,6 +59,16 @@
 
 (define D-sym/check (make-D-sym #t))
 (define D-sym/no-check (make-D-sym #f))
+
+;; cells: per state field, one value per cell; xs: the values of `ports`. -> every
+;; cell within its field's min/max and every value within its port's bounds.
+(define (sig-domain s cells ports xs)
+  (apply && (append (for*/list ([(f cs) (in-parallel (sig-fields s) cells)] [c cs])
+                      (<= (sig-field-min f) c (sig-field-max f)))
+                    (for/list ([p ports] [x xs]) (<= (sig-port-min p) x (sig-port-max p))))))
+;; The signature's model keys -> the input values, then the cells, in order.
+(define (sig-model s cells inputs)
+  (for/hash ([key (sig-model-keys s)] [v (append inputs (append* cells))]) (values key v)))
 
 ;; ---- Tests (neutral names) ----------------------------------------------------
 (module+ test

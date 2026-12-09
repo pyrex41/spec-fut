@@ -13,10 +13,10 @@
         fileset = nixpkgs.lib.fileset.unions files;
       };
       core = [
-        ./compiler/compiler.rkt ./compiler/core.rkt ./compiler/sequent.rkt
+        ./compiler/compiler.rkt ./compiler/kir-compile.rkt ./compiler/obligations-report.rkt ./compiler/sequent.rkt
         ./compiler/protocol-rules.rkt ./compiler/vc-scope.rkt ./compiler/kir-rules.rkt
         ./compiler/diagnostics.rkt ./specs/ledger-policy.rkt ./specs/ledger.json ./specs/ledger-v2.json
-        ./compiler/residual.rkt ./compiler/residual-eval.rkt
+        ./compiler/residual.rkt ./compiler/residual-eval.rkt ./compiler/test-fixtures/residual-reader.rkt
         ./compiler/kir-sig.rkt ./compiler/test-fixtures/legacy-signature.rkt ./compiler/spec-compat.rkt
         ./compiler/prims.rkt ./compiler/kir-interp.rkt ./compiler/kir-dom.rkt
         ./compiler/kir-verify.rkt ./compiler/kir-pe.rkt ./compiler/kir-tv.rkt
@@ -167,6 +167,13 @@
         # checks/purity-fixture-state.json is its unit tests' `state` fixture.
         # G2-03: compiler/residual-eval.rkt (trusted: the residual semantics eval-res,
         # split out of residual.rkt so the emitters' import closure is syntax only).
+        # G2-04 (tier-1 TCB cuts): compiler/kir-compile.rkt (trusted: the pipeline
+        # split out of compiler.rkt, now the untrusted CLI driver),
+        # compiler/obligations-report.rkt (untrusted evidence formatting, out of
+        # kir-tv.rkt), compiler/test-fixtures/residual-reader.rkt (the residual
+        # reader, test-only, out of residual.rkt); compiler/core.rkt is folded
+        # into kir-verify.rkt and deleted. All three are in `core`: raco make
+        # compiles test submodules, which require the reader fixture.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
@@ -181,7 +188,7 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
           '';
@@ -208,7 +215,7 @@
           ./checks/mutants/P1.patch ./checks/mutants/L1.patch
         ]) [ p.beam27Packages.erlang ] [] "sh checks/check-interp-mutants.sh";
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
-          [ p.maude ] [] "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
+          [ p.maude ] [] "raco test compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
           [ p.maude ] [] "sh checks/check-rollout.sh";
         layout = check "layout-check" (layout ++ [ ./checks/check-layout.sh ./checks/check-layout.rkt ]) [] [] "sh checks/check-layout.sh";

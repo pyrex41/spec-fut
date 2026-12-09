@@ -1,6 +1,6 @@
 # Lean 4 BEAM Proofs (`lynx/`)
 
-The self-contained Mix project in `lynx/` adds **Tier 1.5 formal verification** on compiled Erlang/BEAM bytecode using [`josevalim/lynx`](https://github.com/josevalim/lynx). Where Tier 1 checks Racket ASTs (`compiler/core.rkt`) and finite Maude rollout thresholds (`K = 1, 2, 5`), Tier 1.5 lifts compiled `.beam` files directly into Lean 4—checking unbounded `K > 0` rollout invariants, generated `ledger_ref`/`ledger_ref_v2` translation validation, and exhaustive OTP message-passing interleavings in Lean's kernel with zero `sorry`, zero `native_decide`, and zero custom axioms.
+The self-contained Mix project in `lynx/` adds **Tier 1.5 formal verification** on compiled Erlang/BEAM bytecode using [`josevalim/lynx`](https://github.com/josevalim/lynx). Where Tier 1 checks Racket ASTs (`compiler/kir-verify.rkt`) and finite Maude rollout thresholds (`K = 1, 2, 5`), Tier 1.5 lifts compiled `.beam` files directly into Lean 4—checking unbounded `K > 0` rollout invariants, generated `ledger_ref`/`ledger_ref_v2` translation validation, and exhaustive OTP message-passing interleavings in Lean's kernel with zero `sorry`, zero `native_decide`, and zero custom axioms.
 
 ## Quick start
 
@@ -53,7 +53,7 @@ law no_early_promotion(active, remaining, persisted, evidence, threshold, mode, 
 
 ## Deliverable 2: Compiled `ledger_ref` translation validation
 
-`compiler/core.rkt` proves arithmetic and conservation on the Racket AST before emitting Erlang. `lynx/test/ledger_ref_proof_test.exs` closes the Erlang codegen gap by proving invariants directly on compiled `:ledger_ref.step/6` and `:ledger_ref_v2.step/6` for all valid 4-account balance tuples (`0 <= Bi <= INT64_MAX`), flag tuples (`Fi in {0, 1}`), and signed 64-bit inputs:
+`compiler/kir-verify.rkt` proves arithmetic and conservation on the Racket AST before emitting Erlang. `lynx/test/ledger_ref_proof_test.exs` closes the Erlang codegen gap by proving invariants directly on compiled `:ledger_ref.step/6` and `:ledger_ref_v2.step/6` for all valid 4-account balance tuples (`0 <= Bi <= INT64_MAX`), flag tuples (`Fi in {0, 1}`), and signed 64-bit inputs:
 
 | Law | Target module | Guarantee |
 | --- | --- | --- |

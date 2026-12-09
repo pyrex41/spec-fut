@@ -30,7 +30,7 @@
            (only-in "../compiler.rkt" kir-rules)
            (only-in "../sequent.rkt" hi)
            "../kir-sig.rkt" "../kir-interp.rkt" "../kir-dom.rkt" "../kir-verify.rkt"
-           "../residual.rkt" "../residual-eval.rkt" "../kir-pe.rkt" (submod "../kir-pe.rkt" test-hooks)
+           "../residual.rkt" "residual-reader.rkt" "../residual-eval.rkt" "../kir-pe.rkt" (submod "../kir-pe.rkt" test-hooks)
            (only-in "../../specs/ledger-policy.rkt" rules))
   (current-bitwidth #f)
 
