@@ -1,13 +1,13 @@
-G2S-03c mutant KX-6: assign/touch values resolve column-first (as where does): (assign (code code)) with an op input code becomes a self-assignment of the pre-row and types (upd-vshadow-fail).
+G2S-03c mutant KX-6: column-first restored (DECIDE 2026-12-10b forbids it): a bare name that is both a column of T and in scope reads the pre-row column, so (where (= id id)) with an input id is a tautology and types (upd-where-ambig-fail; also upd-vshadow-pass, upd-lshadow-pass, upd-shadow-pass).
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
---- a/lang/shen/kernel/forms.shen	2026-12-10 12:00:00
-+++ b/lang/shen/kernel/forms.shen	2026-12-10 12:00:00
-@@ -189,7 +189,7 @@
- (define g2s.dml-1 Env [X [K | Tt] P As Opt] ->
-   (let T (head (reverse Tt))
-        WEnv (append (g2s.cols T) Env)
--       VEnv (append Env (g2s.cols T))
-+       VEnv (append (g2s.cols T) Env)
-        Touch (let Tc (g2s.opt touch Opt) (if (= Tc []) [] (g2s.ivals VEnv (tail Tc))))
-        W (append [K | Tt] (append [g2s.pre [where (g2s.expr WEnv P)]]
-                                   (if (= K update) [[assign | (g2s.ivals VEnv As)] [touch | Touch]]
+--- a/lang/shen/kernel/forms.shen
++++ b/lang/shen/kernel/forms.shen
+@@ -185,7 +185,7 @@
+   (append (map (/. C [C | (g2s.dml-bare Env C)]) (g2s.cols T))
+           (append (map (/. C [[col C] dot g2s.pre C]) (g2s.cols T))
+                   (append (map (/. B [[arg (head B)] | (tail B)]) Env) Env))))
+-(define g2s.dml-bare Env C -> (if (= (g2s.assoc C Env) []) [dot g2s.pre C] [g2s.dml.ambiguous-name C]))
++(define g2s.dml-bare Env C -> [dot g2s.pre C])
+ (define g2s.dml-ref Env R -> (let V (g2s.assoc R Env) (if (= V []) [g2s.dml.unresolved R] V)))
+ (define g2s.dml-parse
+   [update-present X T [where P] [assign | As] | Opt] -> [X [update update-present T] P As Opt]

@@ -157,6 +157,13 @@
 # G2S-03c rev 2: forms.shen's DML macro resolves assign/touch values in-scope-first (op inputs and
 # body binders) and leaves a statement with unknown trailing clauses unexpanded; still `checked`
 # (KX twins upd-vshadow/upd-lshadow/upd-opt/del-touch; mutants KX-6/KX-7/KX-8 killed by the KX suite).
+# G2S-03c rev 3 (DECIDE ruling 2026-12-10b): forms.shen's DML macro REJECTs a bare name that is both a
+# column and in scope (g2s.dml.ambiguous-name, no rule), adds (col C)/(arg X), and respond accepts only
+# one headers and one serialize clause; g2s-decl.rkt emits (qpage T) only when (page (row T)) agrees
+# with the keyset's single `from`. Classes unchanged (forms/terms `checked`, g2s-decl support). KX
+# twins upd-where-ambig/upd-*shadow-col/arg/upd-colref/page-rowtable/page-respond; mutants KX-6
+# (rewritten: column-first restored), KX-9 (in-scope-first), KX-10 (read-page (qpage T)), KX-11 (map
+# (prow T)) killed by the KX suite. The new KX cases are `out`.
 #
 # G2S-02 (G2S-DESIGN §1.1, §1.2): the lint compiler/lang/g2s-lint.rkt is support, new at
 # G2S-02 (baseline 0), as G2S-DESIGN §1.1 classes it. It reads module bytes and the construct
@@ -354,6 +361,18 @@ out lang/shen/kx/cases/upd-lshadow-fail.kx.shen
 out lang/shen/kx/cases/upd-lshadow-pass.kx.shen
 out lang/shen/kx/cases/upd-opt-fail.kx.shen
 out lang/shen/kx/cases/del-touch-fail.kx.shen
+out lang/shen/kx/cases/upd-shadow-col-pass.kx.shen
+out lang/shen/kx/cases/upd-shadow-arg-pass.kx.shen
+out lang/shen/kx/cases/upd-colref-fail.kx.shen
+out lang/shen/kx/cases/upd-vshadow-col-pass.kx.shen
+out lang/shen/kx/cases/upd-vshadow-arg-pass.kx.shen
+out lang/shen/kx/cases/upd-lshadow-col-pass.kx.shen
+out lang/shen/kx/cases/upd-lshadow-arg-pass.kx.shen
+out lang/shen/kx/cases/upd-where-ambig-fail.kx.shen
+out lang/shen/kx/cases/upd-where-ambig1-fail.kx.shen
+out lang/shen/kx/cases/upd-where-ambig-pass.kx.shen
+out lang/shen/kx/cases/page-rowtable-fail.kx.shen
+out lang/shen/kx/cases/page-respond-fail.kx.shen
 support compiler/lang/g2s-lint.rkt 0
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt

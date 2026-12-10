@@ -326,7 +326,10 @@
     ;; G2S-03c: the DML assign typing, the page-query keyset requirement, the respond header typing
     ("KX-3" kx) ("KX-4" kx) ("KX-5" kx)
     ;; G2S-03c rev 2: DML value name resolution (input-first, body binders) and the trailing-clause check
-    ("KX-6" kx) ("KX-7" kx) ("KX-8" kx)))
+    ("KX-6" kx) ("KX-7" kx) ("KX-8" kx)
+    ;; G2S-03c rev 3 (DECIDE 2026-12-10b): KX-6 is now column-first restored, KX-9 in-scope-first; the
+    ;; read-page (qpage T) premise and the map (prow T) binding
+    ("KX-9" kx) ("KX-10" kx) ("KX-11" kx)))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))

@@ -1,0 +1,13 @@
+G2S-03c mutant KX-11: map binds a page row as (row T), not (prow T): a nullable column no longer crosses the option<->nl boundary at the binding (page-pass and page-c5-pass, which map a nullable column into an option field, no longer type).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen
++++ b/lang/shen/kernel/terms.shen
+@@ -834,7 +834,7 @@
+ 
+   \\ (map PAGE.rows (row R E)): row by row; R is a page row of T, whose columns cross the
+   \\ option<->nl boundary at the binding (generated (prow T) rules: a nullable column is an option)
+-  Rs : (page-rows T); R : (prow T) >> E : (expr A nn);
++  Rs : (page-rows T); R : (row T) >> E : (expr A nn);
+   ____________________________________________________
+   [map Rs [row R E]] : (expr (array A) nn);
+ 

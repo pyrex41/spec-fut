@@ -1,0 +1,13 @@
+G2S-03c mutant KX-9: in-scope-first (DECIDE 2026-12-10b forbids it): a bare name that is both a column of T and in scope reads the in-scope binding, so (where (= id id)) with an input id types (upd-where-ambig-fail; also upd-vshadow-pass, upd-lshadow-pass).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/forms.shen
++++ b/lang/shen/kernel/forms.shen
+@@ -185,7 +185,7 @@
+   (append (map (/. C [C | (g2s.dml-bare Env C)]) (g2s.cols T))
+           (append (map (/. C [[col C] dot g2s.pre C]) (g2s.cols T))
+                   (append (map (/. B [[arg (head B)] | (tail B)]) Env) Env))))
+-(define g2s.dml-bare Env C -> (if (= (g2s.assoc C Env) []) [dot g2s.pre C] [g2s.dml.ambiguous-name C]))
++(define g2s.dml-bare Env C -> (if (= (g2s.assoc C Env) []) [dot g2s.pre C] (g2s.assoc C Env)))
+ (define g2s.dml-ref Env R -> (let V (g2s.assoc R Env) (if (= V []) [g2s.dml.unresolved R] V)))
+ (define g2s.dml-parse
+   [update-present X T [where P] [assign | As] | Opt] -> [X [update update-present T] P As Opt]

@@ -1,0 +1,13 @@
+G2S-03c mutant KX-10: read-page without the (qpage T) premise: a read-page of a non-page query, or of a page query with no row-table facts, types (page-readpage-fail, page-rowtable-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen
++++ b/lang/shen/kernel/terms.shen
+@@ -521,7 +521,7 @@
+ 
+   \\ read-page (G2S-03c; K9, L§8.3): only a page query (result (page ...)), whose generated call fact
+   \\ is (qpage T) with T the row table; binds X : (page T) (g2s-page below)
+-  I : live; QC : (qpage T); X : (page T) >> Ss : (stmts I K);
++  I : live; X : (page T) >> Ss : (stmts I K);
+   ___________________________________________________________
+   [[read-page X QC] | Ss] : (stmts I K);
+ 

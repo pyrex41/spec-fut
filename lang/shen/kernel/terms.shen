@@ -2,7 +2,7 @@
 \\ tcb-report class: checked. Differentials: the KX corpus (compiler/lang/g2s-kx.rkt, Shen
 \\ verdicts equal the hand labels in both directions) and compiler/lang/kernel-sound.rkt. Mutant:
 \\ checks/mutants/KX-1.patch (is-null granted on nn); also KX-2.patch, EM-LP1.patch; G2S-03c (DML
-\\ writes, pages, respond headers): KX-3.patch, KX-4.patch, KX-5.patch.
+\\ writes, pages, respond headers): KX-3.patch, KX-4.patch, KX-5.patch, KX-10.patch, KX-11.patch.
 \\
 \\ The S-IR terms typed here are produced from DSL source by forms.shen. Indexed families:
 \\   (expr T N)   T a value type, N in {nn, nl}: derived nullability (left-join lifts to nl)
