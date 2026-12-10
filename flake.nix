@@ -219,6 +219,10 @@
         # tcb-report mutant, applied by g2s-coverage.rkt's tests to a scratch copy.
         # The coverage CLI exits 1 when coverage is red; the generator then runs
         # twice in separate processes and the outputs must be byte-identical.
+        # G2S-02: compiler/lang/g2s-lint.rkt (support; in the .rkt fileFilter), the byte-level,
+        # grammar-directed lint of *.g2s.shen modules. Its test submodule carries the must-fail
+        # snippet per ban, the allowed-form corpus and the DSL-KERNEL K12 excerpt as here-strings
+        # (no .shen file lands), so raco test above is its only kir step.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -239,7 +243,7 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
             racket compiler/lang/g2s-coverage.rkt

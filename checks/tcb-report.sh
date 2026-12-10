@@ -150,6 +150,11 @@
 # 0). The KX corpus, its labels and the closed K12 fixture are test data (`out`). Nothing here
 # is counted in TCB-K or TCB-Q.
 #
+# G2S-02 (G2S-DESIGN §1.1, §1.2): the lint compiler/lang/g2s-lint.rkt is support, new at
+# G2S-02 (baseline 0), as G2S-DESIGN §1.1 classes it. It reads module bytes and the construct
+# table and reports findings; it carries no meaning (dsl-read and the Racket judgments decide),
+# so it counts in neither TCB-K nor TCB-Q. Its fixtures live in its test submodule.
+#
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
 #                              rendering. Until G2-05 it also held both Q-IR
@@ -303,6 +308,7 @@ out lang/shen/kx/cases/call-arity-pass.kx.shen
 out lang/shen/kx/cases/call-argtype-pass.kx.shen
 out lang/shen/kx/cases/g1-pass.kx.shen
 out lang/shen/kx/cases/em-lp1-pass.kx.shen
+support compiler/lang/g2s-lint.rkt 0
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt
 untrusted compiler/spec-compat.rkt
