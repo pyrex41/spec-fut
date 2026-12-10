@@ -31,6 +31,8 @@
 ;; ill-typed dead branch is still caught); outcomes are values, NULL, a declared range error, or
 ;; `bad` (stuck: a type error). Statements run on an abstract phase machine
 ;; out / (in D) / (err D) / done with the effect discipline of EM-01/07/10 and EM-LP1.
+;; G2S-03c adds the meanings of the DML writes (update/soft-delete/delete), read-page, order keys,
+;; keyset, page fields, map, link-header and respond headers (DECIDE ruling 2026-12-10).
 ;;
 ;;   racket compiler/lang/kernel-sound.rkt [--report FILE] KERNEL.shen ... [-- GEN.shen ...]
 (require racket/list racket/string racket/match racket/file racket/port racket/runtime-path "g2s-table.rkt" "g2s-decl.rkt" "g2s-gen.rkt")
@@ -174,6 +176,10 @@
 (define (wf-type? t)
   (match t
     [(or 'i64 'boolean 'date 'datetime 'instant 'unit 'lock01 'rnil) #t]
+    ;; G2S-03c: opaque page cursors, the reference cursor type cur1 (a declared (cursor ...) type),
+    ;; link header values, and the response-only array of a page map
+    [(or 'page-cursor 'cur1 'link-value) #t]
+    [(list 'array a) (wf-type? a)]
     [(? symbol?) (hash-has-key? range-types t)]
     [(list 'text c) (and (memq c colls) #t)]
     [(list 'option a) (wf-type? a)]
@@ -261,6 +267,19 @@
     [(list* 'record (list f e) fs) (for*/list ([x (outcomes e)] [r (outcomes (cons 'record fs))])
                                      (cond [(or (eq? x 'bad) (eq? r 'bad) (not (symbol? f))) 'bad] [(or (eq? x 'rerr) (eq? r 'rerr)) 'rerr]
                                            [(and (val? x) (pair? r) (eq? (car r) 'rec)) `(rec ((,f . ,x) . ,(cadr r)))] [else 'bad]))]
+    ;; G2S-03c. A field of a bound result name: a page's next/prev (an opaque cursor or none) and
+    ;; has_more, a DML result's affected (changed rows) and last-id. Any other field is stuck.
+    [(list 'dot (? symbol?) f)
+     (case f [(next prev) '((opt #f) (opt (cur)))] [(has_more) '((bool true) (bool false))]
+       [(affected last-id) `((int 0) (int ,i64-hi))] [else (o1 'bad)])]
+    ;; (map rs (row r e)): rs must be a page's rows; each element is an outcome of e, never NULL
+    [(list 'map rs (list 'row (? symbol?) e))
+     (if (page-rows-term? rs)
+         (cons '(arr) (for/list ([x (outcomes e)]) (cond [(memq x '(bad null)) 'bad] [(eq? x 'rerr) 'rerr] [else `(arr ,x)])))
+         (o1 'bad))]
+    [(list 'link-header n p)
+     (for*/list ([x (outcomes n)] [y (outcomes p)])
+       (cond [(or (not (cursor-opt? x)) (not (cursor-opt? y))) (if (or (eq? x 'rerr) (eq? y 'rerr)) 'rerr 'bad)] [else '(lnk)]))]
     [(list 'today-of e) (for/list ([x (outcomes e)]) (cond [(eq? x 'rerr) 'rerr] [(and (pair? x) (eq? (car x) 'instant)) '(date 0)] [else 'bad]))]
     [(list* (and op (or 'and 'or)) es)
      (if (null? es) (o1 'bad) (let ([os (append-map outcomes es)]) (if (andmap (lambda (x) (or (bool? x) (eq? x 'rerr))) os) (o1 '(bool true)) (o1 'bad))))]
@@ -303,7 +322,9 @@
     [(list 'none) '(opt #f)]
     [(list 'some w) (let ([x (shen->val w)]) (if (val? x) `(opt ,x) 'bad))]
     [_ 'bad]))
-(define (val? x) (or (eq? x 'unit) (and (pair? x) (memq (car x) '(int bool txt opt date instant rec rowsv)) #t)))
+(define (val? x) (or (eq? x 'unit) (and (pair? x) (memq (car x) '(int bool txt opt date instant rec rowsv cur arr lnk)) #t)))
+(define (page-rows-term? t) (match t [(list 'dot (? symbol?) 'rows) #t] [_ #f]))
+(define (cursor-opt? x) (or (equal? x '(opt #f)) (equal? x '(opt (cur)))))
 (define (int? x) (and (pair? x) (eq? (car x) 'int)))
 (define (bool? x) (and (pair? x) (eq? (car x) 'bool)))
 (define (txt? x) (and (pair? x) (eq? (car x) 'txt)))
@@ -333,6 +354,9 @@
     ['date (and (pair? x) (eq? (car x) 'date))]
     [(list 'rows tb) (equal? x `(rowsv ,tb))]
     ['instant (and (pair? x) (eq? (car x) 'instant))]
+    [(or 'page-cursor 'cur1) (equal? x '(cur))]
+    ['link-value (equal? x '(lnk))]
+    [(list 'array a) (and (pair? x) (eq? (car x) 'arr) (andmap (lambda (v) (val-in? v a)) (cdr x)))]
     [_ #f]))
 ;; in-(expr T N)?: every outcome is a value of T, a declared range error, or NULL when N = nl
 (define (in-expr? e t n)
@@ -426,7 +450,7 @@
                              (let ([a (run s1 i)] [b (run s2 i)]) (and a b (remove-duplicates (append a b)))))]
     [(list* 'fail e _) (and (open? i) (memq e http-errs) '(done))]
     [(list* 'abort _) (and (open? i) '(done))]
-    [(list* 'respond st b _) (and (open? i) (in-expr? st 'i64 'nn) (expr-ok? b) '(done))]
+    [(list 'respond st b (list* 'headers hs)) (and (open? i) (in-expr? st 'i64 'nn) (expr-ok? b) (headers-ok? hs) '(done))]
     [(list 'emit p _ a (list 'phase 'post-commit))
      (and (expr-ok? a) (port-has? p 'port-post-commit)
           (or (eq? i 'out) (and (equal? i '(in (s dz))) (port-has? p 'port-dry-suppress))) (list i))]
@@ -434,12 +458,49 @@
      (and (expr-ok? a) (port-has? p 'port-legacy-in-tx) (match i [(list 'in _) #t] [_ #f]) (list i))]
     [(list 'hook c) (and (in-prop? c) (list i))]
     [(list 'read-one (? symbol?) qc) (and (live? i) (qcall-ok? qc) (list i))]
+    ;; G2S-03c: read-page anywhere a read is (a page query call); the DML writes only at (in D),
+    ;; their on-arm from (err D) to done or back to (in D)
+    [(list 'read-page (? symbol?) qc) (and (live? i) (qcall-ok? qc) (list i))]
+    [(list 'dml (? symbol?) w) (and (match i [(list 'in _) #t] [_ #f]) (dml-write-ok? w) (list i))]
+    [(list 'dml (? symbol?) w (list* 'on (? symbol?) arm))
+     (and (match i [(list 'in _) #t] [_ #f]) (dml-write-ok? w) (only? (run arm `(err ,(cadr i))) (list 'done i)) (list i))]
     [(list 'read-one (? symbol?) qc (list* 'or ss)) (and (live? i) (qcall-ok? qc) (only? (run ss i) '(done)) (list i))]
     [(list* 'decode-vocab (? symbol?) _ l qc _) (and (live? i) (qcall-ok? qc) (for/and ([x (outcomes l)]) (or (txt? x) (eq? x 'rerr))) (list i))]
     ;; helper encodings used by the rules
     [_ #f]))
 (define (qcall-ok? qc) (match qc [(list* 'qcall (? symbol?) args) (andmap expr-ok? args)] [_ #f]))
 (define (ivals-ok? vs) (andmap (lambda (v) (match v [(list (? symbol?) e) (expr-ok? e)] [_ #f])) vs))
+;; G2S-03c reference meanings (DECIDE ruling 2026-12-10; DSL-KERNEL K8, L§8.3, L§11)
+;; a DML write: a declared table, a pre-row name, a WHERE predicate that is not stuck (3VL: any
+;; N), at least one assign for an update, and column writes that are not stuck
+(define (dml-write-ok? w)
+  (match w
+    [(list 'update k tb (? symbol?) (list 'where p) (list* 'assign as) (list* 'touch vs))
+     (and (memq k '(update-present update-dirty)) (assq tb tables) (in-pred? p 'nl) (list? as) (pair? as) (ivals-ok? as)
+          (list? vs) (ivals-ok? vs) #t)]
+    [(list 'soft-delete tb (? symbol?) (list 'where p) (list* 'touch vs)) (and (assq tb tables) (in-pred? p 'nl) (list? vs) (ivals-ok? vs) #t)]
+    [(list 'delete tb (? symbol?) (list 'where p)) (and (assq tb tables) (in-pred? p 'nl) #t)]
+    [_ #f]))
+;; an order key: a comparable scalar (equality-comparable with itself; NULL allowed), optionally
+;; under nulls-low / nulls-high
+(define (key-ok? k)
+  (match k
+    [(list (or 'nulls-low 'nulls-high) e) (sortable? e)]
+    [_ (sortable? k)]))
+(define (sortable? e)
+  (and (expr-ok? e) (for/and ([x (outcomes e)]) (or (memq x '(null rerr)) (and (val? x) (cmp-ok? 'eq x x))))))
+;; a keyset: relation, a non-empty key list, an (option cursor) parameter, an integer limit and probe
+(define (keyset-ok? t d)
+  (match t
+    [(list 'keyset r (list* 'order ks) (list 'cursor c) (list 'limit l) (list 'probe p))
+     (and (in-rel? r d) (list? ks) (pair? ks) (andmap key-ok? ks)
+          (for/and ([x (outcomes c)]) (or (eq? x 'rerr) (cursor-opt? x)))
+          (for/and ([x (outcomes l)]) (or (eq? x 'rerr) (int? x)))
+          (for/and ([x (outcomes p)]) (or (eq? x 'rerr) (int? x))))]
+    [_ #f]))
+;; respond headers: named nn values
+(define (headers-ok? hs)
+  (and (list? hs) (andmap (lambda (h) (match h [(list (? symbol?) e) (and (expr-ok? e) (not (memq 'null (outcomes e))))] [_ #f])) hs)))
 ;; whole-list encodings that only appear as rule conclusions
 (define (run* t i)
   (match t
@@ -472,6 +533,7 @@
     [(list 'left-join a (list 'from tb al) p) (and (in-rel? a d) (in-rel? `(from ,tb ,al) d) (not (memq 'bad (pouts p))))]
     [(list* 'select r fs) (and (in-rel? r d) (andmap (lambda (f) (match f [(list _ e) (expr-ok? e)] [_ #f])) fs))]
     [(list 'distinct r) (in-rel? r d)]
+    [(list* 'order r ks) (and (in-rel? r d) (list? ks) (pair? ks) (andmap key-ok? ks))]
     [(list 'group r (list* 'keys ks) (list* 'aggs as)) (and (in-rel? r d) (andmap expr-ok? ks) (aggs-ok? as))]
     [_ #f]))
 (define (aggs-ok? as)
@@ -512,6 +574,14 @@
     [(list 'exprs-nn a) (and (list? t) (pair? t) (andmap (lambda (e) (in-expr? e a 'nn)) t))]
     [(list (or 'row 'row-nl) tb) (and (symbol? t) (assq tb tables) #t)]
     [(list 'ins-res tb) (and (symbol? t) (assq tb tables) #t)]
+    ;; G2S-03c
+    ['dml-res (symbol? t)] ['dml-write (dml-write-ok? t)] ['cursor-ty (eq? t 'cur1)]
+    [(list (or 'page 'prow) tb) (and (symbol? t) (assq tb tables) #t)]
+    [(list 'page-rows tb) (and (page-rows-term? t) (assq tb tables) #t)]
+    [(list 'qpage tb) (and (assq tb tables) (qcall-ok? t))]
+    [(list 'keyset-rel d) (keyset-ok? t d)]
+    ['order-key (key-ok? t)] ['order-keys (and (list? t) (pair? t) (andmap key-ok? t))]
+    ['resp-headers (headers-ok? t)]
     [(list 'res q) (symbol? t)]
     [(list 'ivals tb) (and (list? t) (assq tb tables) (ivals-ok? t))]
     [(list 'qres q) (match t [(list* 'qcall (== q) args) (andmap expr-ok? args)] [_ #f])]
@@ -570,7 +640,7 @@
       [(list (or 'pred 'preds 'cmp-eq 'cmp-ord) n) (note-n! n)]
       [(list (or 'stmt 'stmts) i j) (walk-ph i) (walk-ph j)]
       [(list (or 'in 'err) d) (walk-ph ty)]
-      [(list (or 'rel 'table) d) (note! d 'db)]
+      [(list (or 'rel 'table 'keyset-rel) d) (note! d 'db)]
       [(list 'texts c) (note! c 'coll)]
       [(list 'port-phase p) (void)]
       [_ (walk-ty ty)]))
@@ -582,7 +652,7 @@
       [(? mvar?) (note! a 'type)]
       [(list 'text c) (when (mvar? c) (note! c 'coll))]
       [(list (or 'option 'patch) x) (walk-ty x)]
-      [(list (or 'rows 'row 'row-nl 'ivals 'ins-res) x) (when (mvar? x) (note! x 'table))]
+      [(list (or 'rows 'row 'row-nl 'ivals 'ins-res 'page 'prow 'page-rows 'qpage) x) (when (mvar? x) (note! x 'table))]
       [(list 'rcons f x y) (when (mvar? f) (note! f 'field)) (walk-ty x) (walk-ty y)]
       [(list (or 'qres 'res) q) (when (mvar? q) (note! q 'name))]
       [(list 'fsig (list as ...) b) (for-each walk-ty as) (walk-ty b)]
@@ -598,13 +668,14 @@
   (define (elt-of ty)
     (match ty
       [(list 'preds n) `(pred ,n)] [(list 'exprs-nn a) `(expr ,a nn)] [(list 'texts c) `(expr (text ,c) nn)] ['bools '(expr boolean nn)]
-      ['props 'prop] [(list 'exprs a) `(expr ,a nl)] [(list 'stmts i j) '(stmt out out)] ['(exprs-any) '(expr i64 nn)]
+      ['props 'prop] [(list 'exprs a) `(expr ,a nl)] ['order-keys 'order-key] [(list 'stmts i j) '(stmt out out)] ['(exprs-any) '(expr i64 nn)]
       [_ #f]))
   (define (term-sort! t0 ty)
     (define t (strip-type t0))
     (match ty
       [(or 'int-ty 'eqable 'ordable) (walk-ty t)]
       [(or 'live 'open) (walk-ph t)]
+      ['cursor-ty (when (mvar? t) (note! t 'ctype))]
       [_ (cond [(mvar? t) (note! t (list 'term ty))]
                [(and (pair? t) (elt-of ty) (not (and (symbol? (car t)) (not (mvar? (car t))))))
                 ;; a list pattern [E | Es] at a list type: element and tail sorts
@@ -614,6 +685,8 @@
                         [(pair? x) (when (mvar? (car x)) (note! (car x) (list 'term (elt-of ty)))) (loop (cdr x))]
                         [else (void)]))]
                [else (void)])]))
+  ;; a metavariable judged `: cursor-ty` ranges over cursor types (G2S-03c), wherever it first occurs
+  (for ([p (rule-premises r)]) (match p [(list 'j (? mvar? v) 'cursor-ty) (note! v 'ctype)] [_ (void)]))
   (for ([p (rule-premises r)]) (judg p))
   (judg (rule-concl r))
   (for ([p (rule-premises r)]) (match p [(list 'if c) (for ([v (vars-of c)]) (unless (hash-ref h v #f) (hash-set! h v 'side)))] [_ (void)]))
@@ -626,7 +699,7 @@
         [(member s '("O")) 'phase]
         [(member s '("S")) '(term (stmt out out))]
         [(member s '("Es" "Ps" "As" "Fs" "Vs" "Ks" "Cs" "Ds" "Args")) 'list]
-        [(member s '("X" "N" "F" "Tag" "L" "G" "K" "W" "Op" "Q" "V")) 'name]
+        [(member s '("X" "N" "F" "Tag" "L" "G" "K" "W" "Op" "Q" "V" "H")) 'name]
         [else 'term]))
 
 (define (side-vars r) (remove-duplicates (append-map (lambda (p) (match p [(list 'if c) (vars-of c)] [_ '()])) (rule-premises r))))
@@ -638,6 +711,7 @@
     ['null '(nn nl)]
     ['phase '(out (in z) (in (s z)) (in (s dz)) (err z) done)]
     ['depth '(z (s z) dz)]
+    ['ctype '(cur1 i64 boolean)]
     ['db '(tenant cfg)]
     ['coll (if side? (append colls '(bogus_ci)) colls)]
     ['type (if side? (append base-types '(bogus (text bogus_ci))) base-types)]
@@ -652,7 +726,7 @@
 (define (pred-pool) '((= (lit 1) (lit 2)) (= (div (lit 1) (lit 0)) (lit 1)) (is-null (lit 1)) (is-null (div (lit 1) (lit 0)))
                       (= (lit 1) (lit-text "a")) (true? (= (lit 1) (lit 1))) (zork)))
 (define stmt-atom-list
-  '((let x (lit 1)) (let x (zork)) (insert x issue (values (c (lit 1)))) (respond (lit 201) (lit 1))
+  '((let x (lit 1)) (let x (zork)) (insert x issue (values (c (lit 1)))) (respond (lit 201) (lit 1) (headers))
     (fail lock-busy) (emit ppost op (unit) (phase post-commit)) (emit plegacy op (unit) (phase legacy-in-tx))
     (emit pdry op (unit) (phase post-commit)) (lock g lk (lit 1)) (tx (envs) ()) (rollback-to sp)
     (let-port x pin op (unit)) (let-port x peff op (unit)) (hook (true? (= (lit 1) (lit 1))))))
@@ -660,8 +734,8 @@
 (define (stmt-pool)
   (define atoms stmt-atom-list)
   (append (list '()) (map list atoms)
-          '(((let x (lit 1)) (respond (lit 201) (lit 1))) ((insert x issue (values)) (fail lock-busy))
-            ((rollback-to sp) (let x (lit 1))) ((fail lock-busy) (respond (lit 201) (lit 1))) ((tx (envs) ((insert x issue (values)))) (respond (lit 201) (lit 1))))))
+          '(((let x (lit 1)) (respond (lit 201) (lit 1) (headers))) ((insert x issue (values)) (fail lock-busy))
+            ((rollback-to sp) (let x (lit 1))) ((fail lock-busy) (respond (lit 201) (lit 1) (headers))) ((tx (envs) ((insert x issue (values)))) (respond (lit 201) (lit 1) (headers))))))
 (define (rel-pool) '((from issue i) (from cfgt c) (where (from issue i) (zork)) (where (from issue i) (= (lit 1) (lit 1)))))
 (define (prop-pool) (append (pred-pool) '((responds (lit 201)) (responds (lit true)) (responds-error lock-busy) (responds-error nope))))
 
@@ -671,7 +745,16 @@
     [(list 'term (list (or 'pred) _)) (pred-pool)]
     [(list 'term (list 'stmt _ _)) (stmt-atoms)]
     [(list 'term (list 'stmts _ _)) (stmt-pool)]
-    [(list 'term (list 'qres _)) '((qcall x (lit 1)) (qcall x (zork)) (qcall y) (lit 1))]
+    [(list 'term (list (or 'qres 'qpage) _)) '((qcall x (lit 1)) (qcall x (zork)) (qcall y) (lit 1))]
+    [(list 'term 'dml-write)
+     '((delete issue x (where (= (lit 1) (lit 1)))) (delete nott x (where (= (lit 1) (lit 1)))) (delete issue x (where (zork)))
+       (soft-delete issue x (where (= (lit 1) (lit 1))) (touch)) (soft-delete issue x (where (= (lit 1) (lit 1))) (touch (c (zork))))
+       (update update-present issue x (where (= (lit 1) (lit 1))) (assign (c (lit 1))) (touch))
+       (update update-present issue x (where (= (lit 1) (lit 1))) (assign) (touch)) (lit 1))]
+    [(list 'term (list 'page-rows _)) '((dot x rows) (dot x next) (dot (lit 1) rows) (lit 1))]
+    [(list 'term 'order-key) '((lit 1) (nulls-low (lit 1)) (nulls-mid (lit 1)) (record (f (lit 1))) (zork))]
+    [(list 'term 'order-keys) '(((lit 1)) ((nulls-low (lit 1)) (lit 2)) () ((zork)) ((nulls-mid (lit 1))))]
+    [(list 'term 'resp-headers) '(() ((link (lit 1))) ((link (zork))) ((link (div (lit 1) (lit 0)))) ((lit 1)))]
     [(list 'term (list 'ivals _)) '(() ((c (lit 1))) ((c (zork))) ((lit 1)))]
     [(list 'term (list 'pres _)) '((pcall ppost x (unit)) (pcall nope x (unit)) (pcall ppost x (zork)))]
     [(list 'term (list 'rel _)) (rel-pool)]

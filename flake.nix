@@ -73,9 +73,12 @@
       shenFor = p: import ./nix/shen-jit.nix { pkgs = p; };
       g2sToolchainSrc = [ ./checks/check-g2s-toolchain.sh ];
       g2sThornSrc = [ ./checks/check-g2s-thorn.sh ];
+      # G2S-03c: the DML / page-query / respond-header mutants of the Shen kernel extension, applied
+      # by g2s-kx.rkt --suite mutants like the G2S-03 ones (so in g2sKxMutants, which g2s and kir take).
+      g2sKxMutants03c = map (m: ./checks/mutants + "/${m}.patch") [ "KX-3" "KX-4" "KX-5" ];
       # G2S-03: the Shen kernel, the KX corpus and its runner. g2s-kx.rkt applies the mutant patches
       # below to a scratch copy (lang/, compiler/, checks/), so each must be in this fileset.
-      g2sKxMutants = map (m: ./checks/mutants + "/${m}.patch")
+      g2sKxMutants = g2sKxMutants03c ++ map (m: ./checks/mutants + "/${m}.patch")
         [ "KX-1" "KX-2" "EM-LP1" "SG-1" "DF-1" "SM-0" "TXT-1" "PR-1" "KS-1" "KS-2" ];
       g2sKxSrc = [
         ./lang

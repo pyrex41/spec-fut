@@ -1,0 +1,13 @@
+G2S-03c mutant KX-5: respond headers untyped (the Hs : resp-headers premise dropped): a bad link-header argument types (page-link-fail, page-header-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen	2026-12-10 06:16:01
++++ b/lang/shen/kernel/terms.shen	2026-12-10 06:16:01
+@@ -638,7 +638,7 @@
+ 
+   \\ the macro always gives respond a headers slot, (headers) when absent; serialize is codec-only
+   \\ (Racket) and is not part of the term. Every header value is typed (G2S-03c: link-header)
+-  I : open; S : (expr i64 nn); B : (expr T nn); Hs : resp-headers;
++  I : open; S : (expr i64 nn); B : (expr T nn);
+   _________________________________________________________________
+   [respond S B [headers | Hs]] : (stmt I done);
+ 

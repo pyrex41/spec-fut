@@ -149,6 +149,11 @@
 # rule-soundness enumerator, the declaration generator and the KX runner are support (baseline
 # 0). The KX corpus, its labels and the closed K12 fixture are test data (`out`). Nothing here
 # is counted in TCB-K or TCB-Q.
+# G2S-03c (DECIDE ruling 2026-12-10): terms.shen gains the DML-write, read-page, page/keyset/order,
+# map, link-header and respond-header rules and forms.shen their macros; both stay `checked` with
+# the same rows (kernel-sound obligations + KS-1 over every new rule; the KX twins; the mutants
+# KX-3/KX-4/KX-5 killed by the KX suite). g2s-decl.rkt (column lists, page-row and page-query facts,
+# cursor-ty) and kernel-sound.rkt (the reference meanings) stay support. The new KX cases are `out`.
 #
 # G2S-02 (G2S-DESIGN §1.1, §1.2): the lint compiler/lang/g2s-lint.rkt is support, new at
 # G2S-02 (baseline 0), as G2S-DESIGN §1.1 classes it. It reads module bytes and the construct
@@ -308,6 +313,36 @@ out lang/shen/kx/cases/call-arity-pass.kx.shen
 out lang/shen/kx/cases/call-argtype-pass.kx.shen
 out lang/shen/kx/cases/g1-pass.kx.shen
 out lang/shen/kx/cases/em-lp1-pass.kx.shen
+out lang/shen/kx/cases/del-fail.kx.shen
+out lang/shen/kx/cases/del-pass.kx.shen
+out lang/shen/kx/cases/ord-fail.kx.shen
+out lang/shen/kx/cases/ord-pass.kx.shen
+out lang/shen/kx/cases/page-c5-pass.kx.shen
+out lang/shen/kx/cases/page-cursor-fail.kx.shen
+out lang/shen/kx/cases/page-header-fail.kx.shen
+out lang/shen/kx/cases/page-key-fail.kx.shen
+out lang/shen/kx/cases/page-limit-fail.kx.shen
+out lang/shen/kx/cases/page-link-fail.kx.shen
+out lang/shen/kx/cases/page-map-fail.kx.shen
+out lang/shen/kx/cases/page-noclause-fail.kx.shen
+out lang/shen/kx/cases/page-noorder-fail.kx.shen
+out lang/shen/kx/cases/page-nulls-fail.kx.shen
+out lang/shen/kx/cases/page-pass.kx.shen
+out lang/shen/kx/cases/page-readpage-fail.kx.shen
+out lang/shen/kx/cases/page-rowopt-fail.kx.shen
+out lang/shen/kx/cases/sdel-fail.kx.shen
+out lang/shen/kx/cases/sdel-pass.kx.shen
+out lang/shen/kx/cases/upd-arm-fail.kx.shen
+out lang/shen/kx/cases/upd-arm-pass.kx.shen
+out lang/shen/kx/cases/upd-col-fail.kx.shen
+out lang/shen/kx/cases/upd-out-fail.kx.shen
+out lang/shen/kx/cases/upd-pass.kx.shen
+out lang/shen/kx/cases/upd-res-fail.kx.shen
+out lang/shen/kx/cases/upd-shadow-fail.kx.shen
+out lang/shen/kx/cases/upd-shadow-pass.kx.shen
+out lang/shen/kx/cases/upd-swallow-pass.kx.shen
+out lang/shen/kx/cases/upd-type-fail.kx.shen
+out lang/shen/kx/cases/upd-where-fail.kx.shen
 support compiler/lang/g2s-lint.rkt 0
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt

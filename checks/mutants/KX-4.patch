@@ -1,0 +1,15 @@
+G2S-03c mutant KX-4: any relation is a keyset-rel: a page query with no keyset/order types (page-noorder-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen	2026-12-10 06:16:01
++++ b/lang/shen/kernel/terms.shen	2026-12-10 06:16:01
+@@ -813,6 +813,10 @@
+   R : (rel D); Ks : order-keys; C : (expr (option Cur) nn); Cur : cursor-ty; L : (expr T nn); T : int-ty; P : (expr i64 nn);
+   ___________________________________________________________________________________________________________________
+   [keyset R [order | Ks] [cursor C] [limit L] [probe P]] : (keyset-rel D);
++
++  R : (rel D);
++  ______________________
++  R : (keyset-rel D);
+ 
+   \\ the page result {rows, has_more, next, prev} (L§8.3); next/prev are opaque cursors or none
+   X : (page T);

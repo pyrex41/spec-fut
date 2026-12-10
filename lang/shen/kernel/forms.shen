@@ -15,6 +15,8 @@
 \\                 (in (s dz)) when the pipeline has (dry-run ... (outer-tx))
 \\   invariant  -> the op's term with (hook claim) before every respond (shapes step, inductive)
 \\   syntax     -> stored; uses are substituted (pure template substitution, K5)
+\\ G2S-03c: update-present/update-dirty/soft-delete/delete -> [dml X W ...] (g2s.dml), read-page,
+\\ respond always with a headers slot, and a query with (result (page ...)) typed at (keyset-rel Db).
 \\ Declarations (type, table, port, http-error, ...) are typed through the instances that
 \\ compiler/lang/g2s-decl.rkt generates; here they expand to nothing. The macros are active only
 \\ while g2s.active is true (the loader sets it just before the module), so kernel and generated
@@ -114,6 +116,7 @@
   Env [let-port X P Op A] -> [[let-port X P Op (g2s.expr Env A)]]
   Env [read-one X Q As] -> [[read-one X [qcall Q | (map (g2s.expr Env) As)]]]
   Env [read-one X Q As [or | Ss]] -> [[read-one X [qcall Q | (map (g2s.expr Env) As)] [or | (g2s.stmts Env Ss)]]]
+  Env [read-page X Q As] -> [[read-page X [qcall Q | (map (g2s.expr Env) As)]]]
   Env [decode-vocab X T L [Q | As] | Opts] -> [[decode-vocab X T (g2s.expr Env L) [qcall Q | (map (g2s.expr Env) As)] | Opts]]
   Env [tx | Ss] -> [[tx [envs | (g2s.on-envs Ss)] (g2s.stmts Env (g2s.after-on-envs Ss))]]
   Env [when C | Ss] -> [[when (g2s.expr Env C) (g2s.stmts Env Ss)]]
@@ -124,7 +127,11 @@
   Env [insert X T [values | Vs] [on [sql-err C] | Arm]] -> [[insert X T [values | (g2s.ivals Env Vs)] [on C | (g2s.stmts Env Arm)]]]
   Env [emit P Op A Ph] -> [[emit P Op (g2s.expr Env A) Ph]]
   Env [fail E | As] -> [[fail E | (map (g2s.expr Env) As)]]
-  Env [respond S B | Rest] -> [[respond (g2s.expr Env S) (g2s.expr Env B) | Rest]]
+  Env [respond S B | Rest] -> [[respond (g2s.expr Env S) (g2s.expr Env B) [headers | (g2s.headers Env Rest)]]]
+  Env [update-present X T [where P] [assign | As] | Opt] -> [(g2s.dml Env X [update update-present T] P As Opt)]
+  Env [update-dirty X T [where P] [assign | As] | Opt] -> [(g2s.dml Env X [update update-dirty T] P As Opt)]
+  Env [soft-delete X T [where P] | Opt] -> [(g2s.dml Env X [soft-delete T] P [] Opt)]
+  Env [delete X T [where P] | Opt] -> [(g2s.dml Env X [delete T] P [] Opt)]
   Env [swallow [as Tag] [catches C] | Rest] ->
     [[swallow [as Tag] [catches C]
               [defaults | (map (/. D [default (head (tail D)) (g2s.expr Env (head (tail (tail D))))]) (g2s.defaults Rest))]
@@ -133,6 +140,38 @@
   Env S -> [S])
 
 (define g2s.ivals Env Vs -> (map (/. V [(head V) (g2s.expr Env (head (tail V)))]) Vs))
+
+\\ respond: the (headers (NAME E) ...) clause, its values read as expressions; other clauses
+\\ (serialize) are codec-only and are not part of the term
+(define g2s.headers
+  _ [] -> []
+  Env [[headers | Hs] | _] -> (g2s.ivals Env Hs)
+  Env [_ | Rest] -> (g2s.headers Env Rest))
+
+\\ DML writes other than insert (G2S-03c; DECIDE ruling 2026-12-10). The pre-row is the symbol
+\\ g2s.pre (typed (row T) by the g2s-dml rules); in where/assign/touch a bare column name of T reads
+\\ it. SQL scoping: the target table is the innermost scope, so a column shadows an op input or a
+\\ let name of the same spelling, which is reached through a let alias ((let pid project_id) ...
+\\ (where (= project_id pid))); KX twin upd-shadow-*. Column lists come from the props file
+\\ ((put T g2s.columns [...]), compiler/lang/g2s-decl.rkt).
+(define g2s.opt
+  _ [] -> []
+  K [[K | V] | _] -> [K | V]
+  K [_ | Os] -> (g2s.opt K Os))
+(define g2s.col-env T Env ->
+  (append (map (/. C [C dot g2s.pre C]) (trap-error (get T g2s.columns) (/. E []))) Env))
+(define g2s.dml Env X [K | Tt] P As Opt ->
+  (let T (head (reverse Tt))
+       CEnv (g2s.col-env T Env)
+       Touch (let Tc (g2s.opt touch Opt) (if (= Tc []) [] (g2s.ivals CEnv (tail Tc))))
+       W (append [K | Tt] (append [g2s.pre [where (g2s.expr CEnv P)]]
+                                  (if (= K update) [[assign | (g2s.ivals CEnv As)] [touch | Touch]]
+                                      (if (= K soft-delete) [[touch | Touch]] []))))
+       On (g2s.opt on Opt)
+    (if (= On [])
+        [dml X W]
+        (let C (head (tail (head (tail On))))
+          [dml X W [on C | (g2s.stmts Env (tail (tail On)))]]))))
 (define g2s.check
   Env [check F | Ss] -> [check F | (g2s.stmts Env Ss)]
   Env [then | Ss] -> [then | (g2s.stmts Env Ss)]
@@ -198,8 +237,13 @@
        As (g2s.aliases Body)
        Env (append (map (/. A [(head A) | (g2s.var (head A))]) As) (map (/. P [(head P) | (g2s.var (head P))]) Ps))
     (g2s.def (g2s.name "g2s.q." Name)
-             (append (map (/. A (head (tail A))) As) (map (/. P (g2s.exprt (head (tail P)))) Ps)) [rel Db]
+             (append (map (/. A (head (tail A))) As) (map (/. P (g2s.exprt (head (tail P)))) Ps))
+             (if (g2s.page-result? (g2s.field result Fs)) [keyset-rel Db] [rel Db])
              (map (/. E (tail E)) Env) (g2s.expr Env Body))))
+
+\\ a query with (result (page ...)) is a page query: its body must be a keyset (G2S-03c)
+(define g2s.page-result? [[page | _] | _] -> true
+  _ -> false)
 
 (define g2s.dry? [] -> false
   [[dry-run | Opts] | _] -> (element? [outer-tx] Opts)

@@ -16,6 +16,9 @@
 ;;     copied from the form's own signature), port ops and phase facts (K6: only for a ratified
 ;;     kind, with `delivery` where required; port-input only for readable kinds), http-errors, locks,
 ;;     tenant-params.
+;;   G2S-03c: the column lists in the props file (bare columns in DML where/assign/touch), page-row
+;;   column rules ((prow T): a nullable column is an option), page-query call facts ((qpage T), T the
+;;   row table, instead of (qres Q)), and `cursor-ty` for a declared cursor type.
 ;; Generated files are never committed: the g2s check regenerates them per run (SG-1 is a mutant of
 ;; this module). Output is byte-stable: declaration order, no hashing of unordered structures.
 ;;
@@ -167,7 +170,12 @@
                 (let-values ([(l h) (int-bounds t w s lo hi)])
                   (format "(put ~a g2s.range [~a ~a])\n" (car ty) l h)))))
    (apply string-append
-          (for/list ([tb (decls-tables d)]) (format "(put ~a g2s.kind table)\n" (cadr tb))))))
+          (for/list ([tb (decls-tables d)]) (format "(put ~a g2s.kind table)\n" (cadr tb))))
+   ;; G2S-03c: the column names, for bare column references in DML where/assign/touch (forms.shen)
+   (apply string-append
+          (for/list ([tb (decls-tables d)])
+            (format "(put ~a g2s.columns [~a])\n" (cadr tb)
+                    (string-join (for/list ([c (or (field 'columns (cddr tb)) '())]) (symbol->string (car c))) " "))))))
 
 (define (type-instances t d)
   (for/list ([ty (decls-types d)])
@@ -204,6 +212,8 @@
                   (if (and storage (eq? (car storage) 'mysql-enum)) '() (list (fact name "ordable")))))]
       [(text bool date datetime timestamp instant)
        (format "(synonyms ~a ~a)\n" name (type-def->shen def))]
+      ;; G2S-03c: a declared keyset cursor type is opaque; it may be a keyset's (cursor C) parameter
+      [(cursor) (datatype (string-append name "-facts") (list (fact name "cursor-ty")))]
       [else (format "\\\\ ~a: no Shen schema (Racket-only)\n" name)])))
 
 (define (type-def->shen def)
@@ -239,6 +249,8 @@
           (list
            (rule (list (format "X : (row ~a);" name)) (format "[dot X ~a] : (expr ~a ~a);" (car c) st (if nl "nl" "nn")))
            (rule (list (format "X : (row-nl ~a);" name)) (format "[dot X ~a] : (expr ~a nl);" (car c) st))
+           ;; G2S-03c: a page row (map's binder) crosses the option<->nl boundary at the binding
+           (rule (list (format "X : (prow ~a);" name)) (format "[dot X ~a] : (expr ~a nn);" (car c) (if nl (format "(option ~a)" st) st)))
            (rule (list (cond [(and int? nl) "E : (expr (option T2) nn); T2 : int-ty;"]
                              [int? "E : (expr T2 nn); T2 : int-ty;"]
                              [nl (format "E : (expr (option ~a) nn);" st)]
@@ -260,12 +272,40 @@
     (define ps (or (field 'params (cddr q)) '()))
     (define res (let ([r (field 'result (cddr q))]) (if (and r (pair? (car r)) (eq? (caar r) 'record)) (cdar r) '())))
     (define vs (vars (length ps)))
+    (define call (format "[qcall ~a~a]" name (string-append* (map (lambda (v) (string-append " " v)) vs))))
+    (define arg-premises (for/list ([p ps] [v vs]) (format "~a : (expr ~a nn);" v (shen-type (cadr p)))))
+    (cond
+      ;; G2S-03c: a page query (result (page ...)) is called only by read-page: (qpage T), T its row
+      ;; table; no (qres Q), so read-one cannot read it. No row table, no facts (read-page rejects)
+      [(page-query? q)
+       (define tb (page-row-table q))
+       (if tb
+           (datatype (string-append "g2s-q-" name) (list (rule arg-premises (format "~a : (qpage ~a);" call tb))))
+           (format "\\\\ query ~a: a page whose rows are not one table's (no single unselected `from`, no (page (row T))): no facts\n" name))]
+      [else (query-facts name call arg-premises res)])))
+
+;; (result (page X)): a page query
+(define (page-query? q)
+  (let ([r (field 'result (cddr q))]) (and r (pair? (car r)) (eq? (caar r) 'page))))
+;; its row table: T of (page (row T)), else the one table of a body with a single `from` and no
+;; select/group/join/left-join/distinct (its rows are that table's rows)
+(define (page-row-table q)
+  (define x (cadr (car (field 'result (cddr q)))))
+  (define body (let ([b (field 'body (cddr q))]) (and b (car b))))
+  (define (walk t) (cond [(and (pair? t) (eq? (car t) 'from) (pair? (cdr t))) (list (cadr t))]
+                         [(list? t) (append-map walk t)] [else '()]))
+  (define (heads t) (cond [(and (list? t) (pair? t)) (append (if (symbol? (car t)) (list (car t)) '()) (append-map heads t))] [else '()]))
+  (cond [(and (pair? x) (eq? (car x) 'row) (pair? (cdr x))) (cadr x)]
+        [else (define fs (remove-duplicates (walk body)))
+              (and (= (length fs) 1) (null? (filter (lambda (h) (memq h '(select group join left-join distinct))) (heads body)))
+                   (car fs))]))
+
+(define (query-facts name call arg-premises res)
     (datatype (string-append "g2s-q-" name)
-              (cons (rule (for/list ([p ps] [v vs]) (format "~a : (expr ~a nn);" v (shen-type (cadr p))))
-                          (format "[qcall ~a~a] : (qres ~a);" name (string-append* (map (lambda (v) (string-append " " v)) vs)) name))
+              (cons (rule arg-premises (format "~a : (qres ~a);" call name))
                     (for/list ([f res])
                       (define ty (if (eq? (caddr f) 'nullable) (format "(option ~a)" (shen-type (strip-option (cadr f)))) (shen-type (cadr f))))
-                      (rule (list (format "X : (res ~a);" name)) (format "[dot X ~a] : (expr ~a nn);" (car f) ty)))))))
+                      (rule (list (format "X : (res ~a);" name)) (format "[dot X ~a] : (expr ~a nn);" (car f) ty))))))
 (define (strip-option t) (if (and (pair? t) (eq? (car t) 'option)) (cadr t) t))
 
 (define (qfn-instances d)
@@ -425,4 +465,27 @@
   (check-true (string-contains? pt "(put issue g2s.kind table)"))
   (check-true (string-contains? pt "(set g2s.sir-ctors [none some])"))
   ;; byte-stable
-  (check-equal? (decl-text t (module-decls (read-shen-forms src))) txt))
+  (check-equal? (decl-text t (module-decls (read-shen-forms src))) txt)
+  ;; G2S-03c: page rows cross the option<->nl boundary; page queries get (qpage T) and no (qres Q);
+  ;; a declared cursor type is a cursor-ty
+  (has "X : (prow issue);")
+  (has "[dot X pseq] : (expr (option seq-num) nn);")
+  (has "[dot X seq_num] : (expr seq-num nn);")
+  (let ([txt3 (decl-text t (module-decls (read-shen-forms
+                                           #"(type uid (newtype (int 32 signed (min 1))))
+(type icur (cursor qp (keys (id f8-cursor)) (scope uid)))
+(type irow (record (id uid always)))
+(table tb (db tenant) (columns (id uid not-null)))
+(table tc (db tenant) (columns (id uid not-null)))
+(query qp (db tenant) (params (p uid)) (body (keyset (where (from tb i) (= i.id p)) (order i.id) (cursor c) (limit l) (probe 1))) (result (page irow)) (cardinality many))
+(query qr (db tenant) (params (p uid)) (body (keyset (from tb i) (order i.id))) (result (page (row tc))) (cardinality many))
+(query qj (db tenant) (params (p uid)) (body (keyset (join (from tb i) (from tc j) (= i.id j.id)) (order i.id))) (result (page irow)) (cardinality many))
+(query qs (db tenant) (params (p uid)) (body (select (from tb i) (x i.id))) (result (record (x uid always))) (cardinality one))")))])
+    (check-true (string-contains? txt3 "icur : cursor-ty;"))
+    (check-true (string-contains? txt3 "[qcall qp A1] : (qpage tb);") "rows of the body's one table")
+    (check-false (string-contains? txt3 "(qres qp)") "a page query is not read-one readable")
+    (check-true (string-contains? txt3 "[qcall qr A1] : (qpage tc);") "(page (row T)) names the row table")
+    (check-false (string-contains? txt3 "[qcall qj") "a joined page has no row table: no facts")
+    (check-true (string-contains? txt3 "query qj: a page whose rows are not one table's"))
+    (check-true (string-contains? txt3 "[qcall qs A1] : (qres qs);")))
+  (check-true (string-contains? (props-text t d) "(put issue g2s.columns [id seq_num pseq name])")))

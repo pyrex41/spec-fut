@@ -312,7 +312,9 @@
 ;; each patch must turn the named suite red on a scratch copy of the tree
 (define mutants
   '(("KX-1" kx) ("KX-2" kx) ("EM-LP1" kx) ("SG-1" kx) ("DF-1" kx) ("SM-0" int64) ("TXT-1" text)
-    ("PR-1" printer) ("KS-1" sound) ("KS-2" sound)))
+    ("PR-1" printer) ("KS-1" sound) ("KS-2" sound)
+    ;; G2S-03c: the DML assign typing, the page-query keyset requirement, the respond header typing
+    ("KX-3" kx) ("KX-4" kx) ("KX-5" kx)))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))

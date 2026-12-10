@@ -1,0 +1,13 @@
+G2S-03c mutant KX-3: update-present/update-dirty without the assign typing (the [A | As] : (ivals T) premise dropped): an assign to a missing column or of the wrong type types (upd-col-fail, upd-type-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen	2026-12-10 06:16:01
++++ b/lang/shen/kernel/terms.shen	2026-12-10 06:16:01
+@@ -756,7 +756,7 @@
+ \\ (G2-23/G2-39); soft-delete's state column is the table's (Racket).
+ (datatype g2s-dml
+   if (element? K [update-present update-dirty])
+-  R : (row T) >> P : (pred N); R : (row T) >> [A | As] : (ivals T); R : (row T) >> Vs : (ivals T);
++  R : (row T) >> P : (pred N); R : (row T) >> Vs : (ivals T);
+   ________________________________________________________________________________________________
+   [update K T R [where P] [assign A | As] [touch | Vs]] : dml-write;
+ 

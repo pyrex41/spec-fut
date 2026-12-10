@@ -1,7 +1,8 @@
 \\ G2S term kernel (G2S-03; G2S-DESIGN §1.3 "Term kernel", §1.6, §2.4; DSL-KERNEL K7-K9, K11).
 \\ tcb-report class: checked. Differentials: the KX corpus (compiler/lang/g2s-kx.rkt, Shen
 \\ verdicts equal the hand labels in both directions) and compiler/lang/kernel-sound.rkt. Mutant:
-\\ checks/mutants/KX-1.patch (is-null granted on nn); also KX-2.patch, EM-LP1.patch.
+\\ checks/mutants/KX-1.patch (is-null granted on nn); also KX-2.patch, EM-LP1.patch; G2S-03c (DML
+\\ writes, pages, respond headers): KX-3.patch, KX-4.patch, KX-5.patch.
 \\
 \\ The S-IR terms typed here are produced from DSL source by forms.shen. Indexed families:
 \\   (expr T N)   T a value type, N in {nn, nl}: derived nullability (left-join lifts to nl)
@@ -503,6 +504,27 @@
   _________________________________________________________________________________________________________________
   [[insert X T [values | Vs] [on C | Arm]] | Ss] : (stmts (in D) K);
 
+  \\ the other DML writes (G2S-03c; DECIDE ruling 2026-12-10, K8, A6, A7): update-present,
+  \\ update-dirty, soft-delete, delete, shaped as W : dml-write (g2s-dml below). Only at (in D); the
+  \\ on-arm starts at (err D); NAME binds Ok(affected, last-id) as X : dml-res
+  W : dml-write; X : dml-res >> Ss : (stmts (in D) K);
+  ____________________________________________________
+  [[dml X W] | Ss] : (stmts (in D) K);
+
+  W : dml-write; C : (expr sql-err nn) >> Arm : (stmts (err D) done); X : dml-res >> Ss : (stmts (in D) K);
+  _________________________________________________________________________________________________________
+  [[dml X W [on C | Arm]] | Ss] : (stmts (in D) K);
+
+  W : dml-write; C : (expr sql-err nn) >> Arm : (stmts (err D) (in D)); X : dml-res >> Ss : (stmts (in D) K);
+  ___________________________________________________________________________________________________________
+  [[dml X W [on C | Arm]] | Ss] : (stmts (in D) K);
+
+  \\ read-page (G2S-03c; K9, L§8.3): only a page query (result (page ...)), whose generated call fact
+  \\ is (qpage T) with T the row table; binds X : (page T) (g2s-page below)
+  I : live; QC : (qpage T); X : (page T) >> Ss : (stmts I K);
+  ___________________________________________________________
+  [[read-page X QC] | Ss] : (stmts I K);
+
   \\ swallow (A6 + erratum E5): the body is scoped; after it only (default v e) names are bound (SW-2)
   if (element? Ca [sql throwable])
   I : live; Ss : (stmts I I); [bind-defaults Ds Rest] : (stmts I K);
@@ -615,9 +637,11 @@
   _______________________________
   [abort | Args] : (stmt I done);
 
-  I : open; S : (expr i64 nn); B : (expr T nn);
-  _____________________________________________
-  [respond S B | Rest] : (stmt I done);
+  \\ the macro always gives respond a headers slot, (headers) when absent; serialize is codec-only
+  \\ (Racket) and is not part of the term. Every header value is typed (G2S-03c: link-header)
+  I : open; S : (expr i64 nn); B : (expr T nn); Hs : resp-headers;
+  _________________________________________________________________
+  [respond S B [headers | Hs]] : (stmt I done);
 
   \\ effects (A4, C11, EM-01/07): post-commit only outside every transaction
   [pcall P Op A] : (pres T); P : port-post-commit;
@@ -719,3 +743,109 @@
   T : (table D);
   _________________________
   [unique T G K W] : prop;)
+
+\\ ---------------------------------------------------------------- DML writes (G2S-03c, K8)
+\\ The DECIDE ruling of 2026-12-10 fixes the spelling (forms.shen reads it):
+\\   (update-present NAME TABLE (where P) (assign (COL E) ...) [(touch (COL E) ...)] [(on (sql-err S) BODY)])
+\\   update-dirty: the same shape; (soft-delete NAME TABLE (where P) [(touch ...)] [(on ...)]);
+\\   (delete NAME TABLE (where P) [(on ...)]).
+\\ R is the pre-row: a bare column name in P, in an assign value or in a touch value reads it
+\\ ([dot R c], typed by the generated (row T) column rules). assign and touch are column writes,
+\\ typed exactly as insert values (ivals T): a column the table does not have, or a value of the
+\\ wrong type, has no rule. P is a 3VL WHERE predicate (any N: only T selects a row).
+\\ Typing only: changed-rows `affected`, the update-dirty no-op and the touch bump are q-interp's
+\\ (G2-23/G2-39); soft-delete's state column is the table's (Racket).
+(datatype g2s-dml
+  if (element? K [update-present update-dirty])
+  R : (row T) >> P : (pred N); R : (row T) >> [A | As] : (ivals T); R : (row T) >> Vs : (ivals T);
+  ________________________________________________________________________________________________
+  [update K T R [where P] [assign A | As] [touch | Vs]] : dml-write;
+
+  R : (row T) >> P : (pred N); R : (row T) >> Vs : (ivals T);
+  ____________________________________________________________
+  [soft-delete T R [where P] [touch | Vs]] : dml-write;
+
+  T : (table Db); R : (row T) >> P : (pred N);
+  _____________________________________________
+  [delete T R [where P]] : dml-write;
+
+  \\ Ok(affected, last-id): affected = MySQL changed rows (A7); last-id is LAST_INSERT_ID(), an i64
+  \\ (not the table's id type: an UPDATE does not set it)
+  X : dml-res;
+  _________________________________
+  [dot X affected] : (expr i64 nn);
+
+  X : dml-res;
+  ________________________________
+  [dot X last-id] : (expr i64 nn);)
+
+\\ ---------------------------------------------------------------- pages (G2S-03c, K8, L§8.3, L§11)
+\\ Typing only. The order-totality and keyset lemmas (4 NULL cases, A10) are Racket-only
+\\ judgments (DSL-KERNEL K8) and land at M1b; here only shape and types are checked.
+\\ No asc/desc: the construct table has no direction row (G2S-LANGUAGE NG-3).
+(datatype g2s-page
+  \\ an order key is any comparable scalar column or expression: enums order by declaration index
+  \\ (G2-24 corpus 7b), so mysql-enum keys are allowed (A9 bans only MIN/MAX/range on them)
+  E : (expr T N); T : eqable;
+  ___________________________
+  E : order-key;
+
+  if (element? W [nulls-low nulls-high])
+  E : (expr T N); T : eqable;
+  ______________________________________
+  [W E] : order-key;
+
+  K : order-key;
+  ________________
+  [K] : order-keys;
+
+  K : order-key; [K2 | Ks] : order-keys;
+  ______________________________________
+  [K K2 | Ks] : order-keys;
+
+  \\ (order REL KEY ...): an ordered relation is still a relation of its database
+  R : (rel D); Ks : order-keys;
+  _____________________________
+  [order R | Ks] : (rel D);
+
+  \\ (keyset REL (order KEY ...) (cursor C) (limit L) (probe P)): the only body of a page query
+  \\ (forms.shen types a query with (result (page ...)) at (keyset-rel Db)), so a page without an
+  \\ order clause has no rule. C is the query's (option CURSOR) parameter, CURSOR a declared cursor type
+  R : (rel D); Ks : order-keys; C : (expr (option Cur) nn); Cur : cursor-ty; L : (expr T nn); T : int-ty; P : (expr i64 nn);
+  ___________________________________________________________________________________________________________________
+  [keyset R [order | Ks] [cursor C] [limit L] [probe P]] : (keyset-rel D);
+
+  \\ the page result {rows, has_more, next, prev} (L§8.3); next/prev are opaque cursors or none
+  X : (page T);
+  ______________________________
+  [dot X rows] : (page-rows T);
+
+  X : (page T);
+  ____________________________________________
+  [dot X next] : (expr (option page-cursor) nn);
+
+  X : (page T);
+  ____________________________________________
+  [dot X prev] : (expr (option page-cursor) nn);
+
+  X : (page T);
+  _____________________________________
+  [dot X has_more] : (expr boolean nn);
+
+  \\ (map PAGE.rows (row R E)): row by row; R is a page row of T, whose columns cross the
+  \\ option<->nl boundary at the binding (generated (prow T) rules: a nullable column is an option)
+  Rs : (page-rows T); R : (prow T) >> E : (expr A nn);
+  ____________________________________________________
+  [map Rs [row R E]] : (expr (array A) nn);
+
+  N : (expr (option page-cursor) nn); P : (expr (option page-cursor) nn);
+  ______________________________________________________________________
+  [link-header N P] : (expr link-value nn);
+
+  \\ respond headers: (headers (NAME E) ...), every value an nn expression
+  _________________
+  [] : resp-headers;
+
+  E : (expr T nn); Hs : resp-headers;
+  ___________________________________
+  [[H E] | Hs] : resp-headers;)
