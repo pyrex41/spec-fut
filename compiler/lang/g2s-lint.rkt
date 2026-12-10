@@ -13,7 +13,8 @@
 ;;   numeric-token  a token Shen reads as a number other than -?[0-9]+ (1e3 .5 +5 1.0); K0, C14
 ;;   int-bound      an integer token beyond +-(2^61-1), anywhere (defn bodies included); K0, §1.2
 ;;   string-escape  c# inside a string literal; K0, C14
-;;   lexical        unterminated string/comment, unbalanced brackets, invalid UTF-8
+;;   lexical        unterminated string/comment, unbalanced brackets, invalid UTF-8, U+0000;
+;;                  and the reader-fidelity rules below (Shen 43.7 reader.shen)
 ;;   name-dunder    a name containing __ (L§0; row lexical:name)
 ;;   bracket        [ ] { } | outside a defn, or { } / | misplaced inside one; K0, K13 #5
 ;;   banned-head    a Shen form head anywhere (K13 #1-3, §1.2 list) or a canonical-sir not-head
@@ -37,6 +38,14 @@
 ;; (in path))` are recognised by the small form map below (each key is a table row, tested), so
 ;; a binder name is never taken for a call. The Shen denylist is K13/§1.2 text, deliberately
 ;; not a table section (G2S-01 RECORD, decision 4).
+;; Reader fidelity (pinned kernel 43.7, sources/reader.shen): the token boundaries are Shen's, so
+;; the tree linted is the tree Shen reads. whitespace? is {9 10 13 32} (FF, VT, NBSP are not
+;; whitespace); a \\ comment ends at the first return? byte {9 10 13}; ; : , are tokens of their
+;; own and are reported lexical (the grammar never needs them; K0); a symbol byte is
+;; [a-zA-Z0-9] or misc? (reader.shen:300-302), any other byte outside a string or comment is
+;; lexical (Shen cannot read it); <> (read as [vector 0]) is lexical; ($ X) (spliced by
+;; add-sexpr) is a banned head; U+0000 is lexical anywhere (read-loop drops byte 0); a \* or \\
+;; inside a \* comment is lexical (Shen nests comments there).
 (require racket/list racket/string racket/file "g2s-table.rkt")
 (provide (struct-out diag) lint-text lint-file module-callables shen-denylist
          clause-forms binder-heads)
@@ -47,8 +56,14 @@
 (define shen-denylist
   '(datatype defmacro defprolog defcc package define declare tc eval eval-kl set value load
     read-file write-to-file open pr output error simple-error trap-error freeze thaw gensym
-    get-time random preclude include synonyms cases cond do))
+    get-time random preclude include synonyms cases cond do $))
 (define raw-arith '(+ - * /))
+(define shen-ws '(#\space #\tab #\newline #\return))
+(define comment-end '(#\newline #\tab #\return))
+(define shen-punct '(#\; #\: #\,))
+(define shen-misc (string->list "=-*/+_?$!@~.><&%'#`"))
+(define (sym-char? c)
+  (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9) (memv c shen-misc)))
 
 ;; Clause forms: every list child after the positional slots must be a row whose ctx is the
 ;; form's ctx (spec-module clauses use ctx `module`). (head ctx positional-slots)
@@ -95,19 +110,23 @@
   (define toks '())
   (define (emit! k v) (set! toks (cons (vector k line v) toks)))
   (when (regexp-match? #rx"\uFFFD" text) (bad 'lexical 1 "invalid UTF-8 (or U+FFFD) in the module"))
+  (when (regexp-match? #rx"\u0000" text) (bad 'lexical 1 "U+0000 in the module (Shen's read-loop drops it)"))
   (let loop ([i 0])
     (when (< i n)
       (define c (string-ref text i))
       (cond
         [(char=? c #\newline) (set! line (add1 line)) (loop (add1 i))]
-        [(char-whitespace? c) (loop (add1 i))]
+        [(memv c shen-ws) (loop (add1 i))]
         [(and (char=? c #\\) (char=? (peek (add1 i)) #\\))
-         (let skip ([j i]) (if (or (>= j n) (char=? (string-ref text j) #\newline)) (loop j) (skip (add1 j))))]
+         (let skip ([j i]) (if (or (>= j n) (memv (string-ref text j) comment-end)) (loop j) (skip (add1 j))))]
         [(and (char=? c #\\) (char=? (peek (add1 i)) #\*))
          (define start line)
          (let skip ([j (+ i 2)])
            (cond [(>= j n) (bad 'lexical start "unterminated \\* comment")]
                  [(and (char=? (string-ref text j) #\*) (char=? (peek (add1 j)) #\\)) (loop (+ j 2))]
+                 [(and (char=? (string-ref text j) #\\) (memv (peek (add1 j)) '(#\* #\\)))
+                  (bad 'lexical line "\\~a inside a \\* comment (Shen nests comments)" (peek (add1 j)))
+                  (skip (+ j 2))]
                  [else (when (char=? (string-ref text j) #\newline) (set! line (add1 line)))
                        (skip (add1 j))]))]
         [(char=? c #\")
@@ -122,11 +141,10 @@
                   (loop (add1 j))]
                  [else (scan (add1 j))]))]
         [(memv c '(#\( #\) #\[ #\] #\{ #\} #\|)) (emit! 'delim c) (loop (add1 i))]
+        [(memv c shen-punct) (bad 'lexical line "~a is a Shen reader token; not admitted (K0)" c) (loop (add1 i))]
+        [(not (sym-char? c)) (bad 'lexical line "~s is no Shen symbol byte (reader.shen alpha?)" c) (loop (add1 i))]
         [else
-         (define j (let scan ([j i])
-                     (if (or (>= j n) (char-whitespace? (string-ref text j))
-                             (memv (string-ref text j) '(#\( #\) #\[ #\] #\{ #\} #\| #\")))
-                         j (scan (add1 j)))))
+         (define j (let scan ([j i]) (if (or (>= j n) (not (sym-char? (string-ref text j)))) j (scan (add1 j)))))
          (emit! 'atom (substring text i j))
          (loop j)])))
   (define (atom-node tok)
@@ -141,7 +159,8 @@
                    (when (> (abs v) bound)
                      (bad 'int-bound l "integer ~a beyond +-(2^61-1); write (i64 \"~a\")" s s))
                    (vector 'int l v)])]
-      [else (when (regexp-match? #rx"__" s) (bad 'name-dunder l "name ~a contains __ (L§0)" s))
+      [else (when (equal? s "<>") (bad 'lexical l "<> reads as [vector 0] in Shen; not admitted"))
+            (when (regexp-match? #rx"__" s) (bad 'name-dunder l "name ~a contains __ (L§0)" s))
             (when (regexp-match? #rx"[.]lab[.]shen" s) (bad 'lab-ref l "reference to a lab file: ~a" s))
             (vector 'sym l (string->symbol s))]))
   (define closer #hash((#\( . #\)) (#\[ . #\]) (#\{ . #\})))
@@ -848,6 +867,26 @@ END-OF-K12
   (check-equal? (codes (body "(let x \"\uFFFD\")")) '(lexical) "invalid UTF-8 decodes to U+FFFD")
   (check-equal? (codes (body "(let x \"[0-9]+ {} | \\\\ not a comment\")")) '() "brackets inside a string")
   (check-equal? (codes (m "\\\\ (define x 1) [ 1e3 \"c#34;\"\n\\* (eval y) *\\\n")) '() "comments are skipped")
+  ;; ---- reader fidelity (Shen 43.7 reader.shen): the lint splits tokens where Shen does
+  (pair "comma splits a float" '(lexical numeric-token) (body "(let x a,1e19)") (body "(let x a)"))
+  (pair "semicolon splits an int64" '(int-bound lexical) (body "(let x a;9223372036854775807)") (body "(let x a)"))
+  (pair "semicolon hides eval in a binder" '(banned-head lexical)
+        (body "(insert i t (values (eval;q y)))") (body "(insert i t (values (q y)))"))
+  (pair "semicolon hides define in a data clause" '(banned-head lexical)
+        (m "(port p (kind (define;f X -> X)))\n") (m "(port p (kind enqueue))\n"))
+  (pair "colon splits a head" '(banned-head lexical) (body "(let x (eval:y))") (body "(let x (trim y))"))
+  (pair "line comment ends at TAB" '(banned-head not-top)
+        (m "\\\\ note\t(define f X -> X)\n") (m "\\\\ note (define f X -> X)\n"))
+  (pair "line comment ends at CR" '(banned-head not-top)
+        (m "\\\\ note\r(datatype foo)\n") (m "\\\\ note (datatype foo)\n"))
+  (pair "vector literal" '(lexical) (body "(let x <>)") (body "(let x a)"))
+  (pair "dollar splice" '(banned-head) (body "(let x ($ abc))") (body "(let x (trim abc))"))
+  (pair "caret" '(lexical) (body "(let x a^b)") (body "(let x a-b)"))
+  (pair "lone backslash" '(lexical) (body "(let x a\\b)") (body "(let x a/b)"))
+  (pair "form feed is no whitespace" '(lexical) (body "(let x\fa)") (body "(let x a)"))
+  (pair "non-ASCII outside a string" '(lexical) (body "(let x caf\u00e9)") (body "(let x \"caf\u00e9\")"))
+  (pair "NUL in a string" '(lexical) (body "(let x \"c\u0000#34;\")") (body "(let x \"c34;\")"))
+  (check-not-false (memq 'lexical (codes (m "\\* a \\* b *\\ c *\\\n"))) "nested comment opener")
   ;; binding positions are not calls: an unknown binder name is fine, the same name as a call is not
   (check-equal? (codes (body "(insert ins issue (values (frobnicate 1)))")) '() "binding: values names are not calls")
   (check-equal? (codes (body "(insert ins issue (values (a (frobnicate 1))))")) '(unknown-head))
@@ -885,7 +924,7 @@ END-OF-K12
                       string<?)
                 '("empty" "from-instant" "issue-response-v3" "pipeline-actor" "q-priority-list" "q-status-workflow" "val"))
   ;; The accepted form: the stub declares the names K12 elides plus the N3 gap placeholders,
-  ;; and five textual deltas apply the ratified bans. Each delta matches exactly once.
+  ;; and six textual deltas apply the ratified bans. Each delta matches exactly once.
   (define (replace-once s from to)
     (check-equal? (length (regexp-match-positions* (regexp-quote from) s)) 1 (format "delta matches once: ~a" from))
     (string-replace s from to #:all? #f))
