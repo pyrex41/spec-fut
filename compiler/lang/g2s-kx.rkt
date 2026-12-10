@@ -5,7 +5,8 @@
 ;; Suites (all run by default; `--suite NAME` runs one):
 ;;   kx        every case of lang/shen/kx/cases/ (prepended with lang/shen/kx/prelude.kx.shen) is
 ;;             typed by the pinned Shen under (tc +) with (maxinferences 3000000); the verdict must
-;;             equal its hand label in lang/shen/kx/labels.rktd, in both directions. Labels also
+;;             equal its hand label in lang/shen/kx/labels.rktd, in both directions: `pass` needs
+;;             PASS, `(NAME fail F)` needs REJECT with F the rejecting definition. Labels also
 ;;             carry the disposition of every QM/KM/EM id of G2-DAG (twin case, value differential
 ;;             or no Shen schema, with the reason); the disposition list must cover exactly the id
 ;;             set recorded there, and every twin must name existing pass/fail cases.
@@ -20,15 +21,22 @@
 ;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red
 ;;
 ;; Verdict mapping (G2S-R1): PASS iff exit 0, this run's sentinel nonce printed, and no
-;; "type error" / "maximum inferences" text; "maximum inferences" or a g2s.unknown-guard is
-;; UNKNOWN; anything else is FAIL. UNKNOWN equals no label but `unknown`, so it is KX red.
+;; "type error" / "maximum inferences" text; "maximum inferences", a g2s.unknown-guard or a
+;; timeout (the process is killed) is UNKNOWN; REJECT iff the output carries Shen's typing
+;; rejection "type error in rule N of F" (F, the rejecting definition, is reported); anything else
+;; (a crash, an undefined function, a malformed case, no sentinel) is ERROR. A KX `pass` label
+;; needs PASS, a `fail` label needs REJECT by the definition recorded with the label; UNKNOWN and
+;; ERROR match no KX label, so they are KX red.
+;; Handoff (G2S-04a): G2S-R1 puts every Shen leg through shen-bridge.rkt; until that lands this
+;; file carries its own copy of the mapping. When it lands, g2s-kx.rkt must switch to it and the
+;; verdict-of unit tests below (SB-1..3 shapes, timeout) move there.
 ;; The shen binary: $SHEN_BIN, else shen-jit on PATH (the flake's g2s check puts the pinned one
 ;; there). The stale local 43.4 build is never evidence (G2S-R3): (version) must be 43.7.
 ;;
 ;;   racket compiler/lang/g2s-kx.rkt [--suite S] [--root DIR] [--keep DIR]
 (require racket/list racket/string racket/file racket/port racket/system racket/runtime-path racket/match
          "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt")
-(provide verdict-of int64-cases text-cases racket-print)
+(provide verdict-of run-bounded int64-cases text-cases racket-print)
 
 (define-runtime-path here-dir ".")
 (define root (make-parameter (simplify-path (build-path here-dir 'up 'up))))
@@ -41,23 +49,35 @@
       (let ([p (find-executable-path "shen-jit")]) (and p (path->string p)))
       (error 'g2s-kx "no shen-jit: set SHEN_BIN or run inside the g2s check (UNKNOWN, never PASS)")))
 
-;; run shen-jit eval with arguments; -> (values exit-code output)
-(define (run-shen args #:timeout [secs 120])
-  (define-values (sp out in err) (apply subprocess #f #f 'stdout (shen-bin) "eval" args))
+;; run a program with a wall-clock bound; -> (values exit-code-or-'timeout output). stdout (with
+;; stderr merged) is drained on a thread so a process that never exits is still killed at `secs`.
+(define (run-bounded exe args secs)
+  (define-values (sp out in err) (apply subprocess #f #f 'stdout exe args))
   (close-output-port in)
-  (define o (port->string out))
-  (unless (sync/timeout secs sp) (subprocess-kill sp #t))
+  (define o-box (box ""))
+  (define reader (thread (lambda () (set-box! o-box (port->string out)))))
+  (define done (sync/timeout secs sp))
+  (unless done (subprocess-kill sp #t))
   (subprocess-wait sp)
+  ;; a descendant still holding the pipe must not hang the check either
+  (unless (sync/timeout 10 reader) (kill-thread reader))
   (close-input-port out)
-  (values (subprocess-status sp) o))
+  (values (if done (subprocess-status sp) 'timeout) (unbox o-box)))
+;; run shen-jit eval with arguments. Bounds (generous for a loaded builder): a KX module types in
+;; seconds, the closed C7 excerpt and the int64 differential in well under a minute here.
+(define (run-shen args #:timeout [secs 600]) (run-bounded (shen-bin) (cons "eval" args) secs))
 
 (define (nonce) (format "g2s-sentinel-~a-~a" (current-milliseconds) (random 1000000000)))
 
+;; -> (values verdict rejector): verdict pass | reject | error | unknown; rejector is the
+;; definition named by the type error (a symbol) for reject, else #f
 (define (verdict-of code out sentinel)
+  (define te (regexp-match #rx"type error in rule [0-9]+ of ([^ \n\r]+)" out))
   (cond
-    [(regexp-match? #rx"maximum inferences|g2s[.]unknown-guard" out) 'unknown]
-    [(and (eqv? code 0) (string-contains? out sentinel) (not (regexp-match? #rx"type error" out))) 'pass]
-    [else 'fail]))
+    [(or (eq? code 'timeout) (regexp-match? #rx"maximum inferences|g2s[.]unknown-guard" out)) (values 'unknown #f)]
+    [(and (eqv? code 0) (string-contains? out sentinel) (not (regexp-match? #rx"type error" out))) (values 'pass #f)]
+    [te (values 'reject (string->symbol (cadr te)))]
+    [else (values 'error #f)]))
 
 (define (inferences out)
   (define ms (regexp-match* #rx"typechecked in ([0-9]+) inferences" out #:match-select cadr))
@@ -79,7 +99,8 @@
                   "-e" "(tc -)" "-e" "(set g2s.active true)" "-e" "(tc +)"
                   "-l" (path->string module-path) "-e" (format "(print ~a)" s))))
   (define-values (code out) (run-shen args))
-  (values (verdict-of code out s) (inferences out) out))
+  (define-values (v who) (verdict-of code out s))
+  (values v who (inferences out) out))
 
 (define (read-labels) (call-with-input-file (R "lang" "shen" "kx" "labels.rktd") read))
 
@@ -106,15 +127,22 @@
   (for ([c cases])
     (define name (symbol->string (car c)))
     (define want (cadr c))
-    (define-values (v n out) (if (member name files) (type-module (case-module name gen) gen) (values 'missing 0 "")))
+    (define want-who (and (eq? want 'fail) (pair? (cddr c)) (caddr c)))
+    (define-values (v who n out) (if (member name files) (type-module (case-module name gen) gen) (values 'missing #f 0 "")))
     (set! max-inf (max max-inf n))
-    (printf "KX ~a label=~a shen=~a inferences=~a\n" name want v n)
-    (unless (memq want '(pass fail)) (bad! "~a: KX label must be pass or fail, not ~a" name want))
-    (unless (eq? v want) (bad! "~a: label ~a, Shen ~a" name want v)))
+    (printf "KX ~a label=~a~a shen=~a~a inferences=~a\n" name want (if want-who (format "/~a" want-who) "")
+            v (if who (format "/~a" who) "") n)
+    (match c
+      [(list _ 'pass) (unless (eq? v 'pass) (bad! "~a: label pass, Shen ~a~a" name v (detail v out)))]
+      [(list _ 'fail (? symbol? f))
+       (cond [(eq? v 'pass) (bad! "~a: label fail, Shen pass" name)]
+             [(not (eq? v 'reject)) (bad! "~a: label fail, Shen ~a (not a typing rejection)~a" name v (detail v out))]
+             [(not (eq? who f)) (bad! "~a: label fail by ~a, Shen rejected in ~a" name f who)])]
+      [_ (bad! "~a: KX label must be pass or (fail REJECTING-DEFINITION), not ~s" name (cdr c))]))
   ;; known-behaviour assertions (outside KX): the verdict must be exactly the recorded one
   (for ([c (cdr (assq 'known L))])
     (define name (symbol->string (car c)))
-    (define-values (v n out) (type-module (case-module name gen "known") gen))
+    (define-values (v who n out) (type-module (case-module name gen "known") gen))
     (printf "KNOWN ~a expect=~a shen=~a\n" name (cadr c) v)
     (unless (eq? v (cadr c)) (bad! "known ~a: expected ~a, Shen ~a" name (cadr c) v)))
   ;; dispositions: exactly the recorded G2-DAG id set; twins name existing cases
@@ -133,8 +161,9 @@
           (length (filter (lambda (d) (eq? (cadr d) 'twin)) disp)) max-inf)
   (reverse problems))
 
+(define (detail v out) (if (eq? v 'pass) "" (string-append "\n" (tail-lines out 6))))
 (define (suite-c7 gen)
-  (define-values (v n out) (type-module (R "lang" "shen" "kx" "c7-k12.kx.shen") gen))
+  (define-values (v who n out) (type-module (R "lang" "shen" "kx" "c7-k12.kx.shen") gen))
   (printf "C7 K12-closed verdict=~a inferences=~a (maxinferences 3000000)\n" v n)
   (append (if (eq? v 'pass) '() (list (format "c7: Shen ~a\n~a" v (tail-lines out 15))))
           (if (<= n 3000000) '() (list (format "c7: ~a inferences > 3M" n)))))
@@ -267,7 +296,7 @@
       (list (format "kernel-sound red: wf=~a fail=~a skip=~a vacuous=~a ks1-survivors=~a generated-wf=~a" wf fails skips vac (length live) (length gwf)))))
 
 (define (suite-version)
-  (define-values (code out) (run-shen (list "-e" "(version)")))
+  (define-values (code out) (run-shen (list "-e" "(version)") #:timeout 120))
   (if (regexp-match? #rx"43[.]7" out) '() (list (format "shen (version) is not 43.7: ~a (G2S-R3: never evidence)" (string-trim out)))))
 
 ;; ---------------------------------------------------------------- mutants
@@ -331,12 +360,25 @@
 (module+ test
   (require rackunit)
   ;; G2S-R1 verdict mapping (no Shen needed)
-  (check-eq? (verdict-of 0 "ok\nS1\n" "S1") 'pass)
-  (check-eq? (verdict-of 0 "type error in rule 1 of f\nS1" "S1") 'fail)          ; SB-1 shape
-  (check-eq? (verdict-of 0 "ok\n" "S1") 'fail)                                    ; SB-3: no sentinel
-  (check-eq? (verdict-of 1 "maximum inferences exceeded" "S1") 'unknown)          ; SB-2
-  (check-eq? (verdict-of 1 "g2s.unknown-guard: t255" "S1") 'unknown)
-  (check-eq? (verdict-of 1 "S1" "S1") 'fail)
+  (define (v* . a) (call-with-values (lambda () (apply verdict-of a)) list))
+  (check-equal? (v* 0 "ok\nS1\n" "S1") '(pass #f))
+  (check-equal? (v* 0 "type error in rule 1 of f\nS1" "S1") '(reject f))                 ; SB-1 shape
+  (check-equal? (v* 1 "shen-jit: uncaught error: type error in rule 2 of g2s.op.o\n" "S1") '(reject g2s.op.o))
+  (check-equal? (v* 0 "ok\n" "S1") '(error #f))                                          ; SB-3: no sentinel
+  (check-equal? (v* 1 "maximum inferences exceeded" "S1") '(unknown #f))                ; SB-2
+  (check-equal? (v* 1 "g2s.unknown-guard: t255" "S1") '(unknown #f))
+  (check-equal? (v* 'timeout "type error in rule 1 of f" "S1") '(unknown #f))            ; killed: never a rejection
+  (check-equal? (v* 1 "S1" "S1") '(error #f))
+  (check-equal? (v* 1 "uncaught error: undefined function zork\n" "S1") '(error #f))      ; a crash is not a rejection
+  ;; the bound kills a process that never exits (and is not fooled by its open stdout)
+  (let ([sh (find-executable-path "sh")])
+    (when sh
+      (define t0 (current-inexact-milliseconds))
+      (define-values (code out) (run-bounded sh (list "-c" "echo started; exec sleep 30") 1))
+      (check-eq? code 'timeout)
+      (check-true (< (- (current-inexact-milliseconds) t0) 15000))
+      (define-values (code2 out2) (run-bounded sh (list "-c" "echo hi") 10))
+      (check-equal? (list code2 out2) '(0 "hi\n"))))
   ;; the differential case generators include the boundaries
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) (number->string (- (expt 2 63))))))
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) "RANGE")))

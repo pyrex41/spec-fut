@@ -15,7 +15,13 @@
 ;;      bound of the construct table and bound +-1, 0, +-(2^61-1) and +-2^61 (KS-2). Type-level
 ;;      metavariables range over well-formed types, except those a side condition mentions,
 ;;      which also range over ill-formed values (the side condition is what filters them).
-;;      Left rules get the reverse obligation (in-C-hypothesis? => in-P-hypotheses?).
+;;      Left rules get the reverse obligation (in-C-hypothesis? => in-P-hypotheses?). Double-line
+;;      (====) rules get both: the introduction obligation and, for each premise Pi, the
+;;      elimination obligation in-C? => in-Pi?.
+;;      Rules under test: the kernel files, the generated T-RANGE/T-NEW instances of every admitted
+;;      width x signedness, and the G2S-01 n-ary call schemata (arity 1..call-max-arity) against a
+;;      reference signature table. The other per-module generated instances (tables, queries, qfn,
+;;      fsig facts, ports, errors, locks) are WF-checked only (g2s-kx.rkt suite sound).
 ;; KS-1 for every rule with premises, each one-premise-dropped mutant must FAIL its obligation
 ;;      (a premise no enumeration needs is reported as vacuous: the rule is over-constrained or
 ;;      the pools are too small, and either is a finding).
@@ -27,7 +33,7 @@
 ;; out / (in D) / (err D) / done with the effect discipline of EM-01/07/10 and EM-LP1.
 ;;
 ;;   racket compiler/lang/kernel-sound.rkt [--report FILE] KERNEL.shen ... [-- GEN.shen ...]
-(require racket/list racket/string racket/match racket/file racket/port racket/runtime-path "g2s-table.rkt" "g2s-decl.rkt")
+(require racket/list racket/string racket/match racket/file racket/port racket/runtime-path "g2s-table.rkt" "g2s-decl.rkt" "g2s-gen.rkt")
 (provide parse-datatypes wf-check obligation-holds? check-files boundary-ints
          (struct-out rule) range-bounds-ref)
 
@@ -178,8 +184,13 @@
 (define tables '((issue tenant) (cfgt cfg)))
 (define locks '(lk))
 (define http-errs '(lock-busy))
-(define ports '((pin (port-phase out) (port-phase in)) (ppost port-post-commit)
-                (pdry port-post-commit port-dry-suppress) (plegacy port-legacy-in-tx) (psupp port-dry-suppress)))
+(define ports '((pin port-input (port-phase out) (port-phase in)) (ppost port-input port-post-commit)
+                (pdry port-post-commit port-dry-suppress) (plegacy port-legacy-in-tx) (psupp port-dry-suppress)
+                ;; an enqueue/append/consume-decide port in readable phases: no port-input (K6, EM-03/09)
+                (peff (port-phase out) (port-phase in))))
+;; reference function signatures for the n-ary call schemata (G2S-01, arity 1..call-max-arity)
+(define fsigs '((f1 (i64) i64) (f2 (i64 (text utf8mb4_bin)) boolean) (f3 (i64 boolean r8s) (option i64))
+                (f4 (i64 i64 i64 i64) r8s)))
 (define (port-has? p f) (let ([e (assq p ports)]) (and e (member f (cdr e)) #t)))
 
 ;; Shen-level values (value kernel): X : i64 means a Shen integer within the lint bound or a
@@ -254,7 +265,34 @@
     [(list* (and op (or 'and 'or)) es)
      (if (null? es) (o1 'bad) (let ([os (append-map outcomes es)]) (if (andmap (lambda (x) (or (bool? x) (eq? x 'rerr))) os) (o1 '(bool true)) (o1 'bad))))]
     [(list 'not e) (for/list ([x (outcomes e)]) (if (or (bool? x) (eq? x 'rerr)) x 'bad))]
+    ;; a call of a reference function: stuck unless the arity matches and every argument outcome is
+    ;; a value of its declared type (or a range error); a result is any value of the declared result
+    ;; type, represented by its boundary values
+    [(list* 'call f xs)
+     (match (assq f fsigs)
+       [(list _ as b)
+        #:when (= (length as) (length xs))
+        (define os (for/list ([x xs] [a as]) (for/list ([o (outcomes x)]) (cond [(eq? o 'rerr) 'rerr] [(and (val? o) (val-in? o a)) 'ok] [else 'bad]))))
+        (remove-duplicates
+         (append (if (ormap (lambda (l) (memq 'bad l)) os) '(bad) '())
+                 (if (ormap (lambda (l) (memq 'rerr l)) os) '(rerr) '())
+                 (if (andmap (lambda (l) (memq 'ok l)) os) (reps b) '())))]
+       [_ (o1 'bad)])]
     [_ (o1 'bad)]))
+;; boundary values of a type (the result of a reference call)
+(define (reps t)
+  (match t
+    [(? int-ty?) (let ([b (hash-ref range-types t #f)])
+                   (cond [b (list `(int ,(car b)) `(int ,(cdr b)))] [(eq? t 'lock01) '((int 0) (int 1))]
+                         [else `((int ,i64-lo) (int ,i64-hi))]))]
+    ['boolean '((bool true) (bool false))]
+    ['unit '(unit)]
+    [(list 'text c) '((txt ""))]
+    [(list 'option a) (cons '(opt #f) (for/list ([v (reps a)]) `(opt ,v)))]
+    ['rnil '((rec ()))]
+    [(list 'rcons f a r) (for*/list ([v (reps a)] [m (reps r)]) `(rec ((,f . ,v) . ,(cadr m))))]
+    ['date '((date 0))] ['instant '((instant 0))] [(list 'rows tb) `((rowsv ,tb))]
+    [_ '(bad)]))
 (define (shen->val v)
   (match v
     [(? exact-integer?) `(int ,v)]
@@ -364,7 +402,7 @@
 (define (step s i)
   (match s
     [(list 'let (? symbol?) e) (and (live? i) (expr-ok? e) (list i))]
-    [(list 'let-port (? symbol?) p _ a) (and (expr-ok? a)
+    [(list 'let-port (? symbol?) p _ a) (and (expr-ok? a) (port-has? p 'port-input)
                                             (or (and (eq? i 'out) (port-has? p '(port-phase out)))
                                                 (and (live? i) (not (eq? i 'out)) (port-has? p '(port-phase in)))
                                                 (and (equal? i '(in (s dz))) (port-has? p '(port-phase out))))
@@ -453,6 +491,8 @@
     ['http-err (and (memq t http-errs) #t)] ['tenant-param (and (memq t '(tp)) #t)] ['lock-name (and (memq t locks) #t)]
     ['port-post-commit (port-has? t 'port-post-commit)] ['port-dry-suppress (port-has? t 'port-dry-suppress)]
     ['port-legacy-in-tx (port-has? t 'port-legacy-in-tx)] [(list 'port-phase ph) (port-has? t ty)]
+    ['port-input (port-has? t 'port-input)]
+    [(list 'fsig as b) (and (member (list t as b) fsigs) #t)]
     [(list 'table d) (equal? (cadr (or (assq t tables) '(_ #f))) d)]
     [(list 'expr a n) (in-expr? t a n)]
     [(list (and k (or 'cmp-eq 'cmp-ord)) n)
@@ -545,6 +585,7 @@
       [(list (or 'rows 'row 'row-nl 'ivals 'ins-res) x) (when (mvar? x) (note! x 'table))]
       [(list 'rcons f x y) (when (mvar? f) (note! f 'field)) (walk-ty x) (walk-ty y)]
       [(list (or 'qres 'res) q) (when (mvar? q) (note! q 'name))]
+      [(list 'fsig (list as ...) b) (for-each walk-ty as) (walk-ty b)]
       [(list (? symbol?) args ...) (for-each walk-ty args)]
       [_ (void)]))
   (define (judg j)
@@ -610,12 +651,14 @@
     (div (lit 1) (lit 0)) (if (lit true) (lit 1) (lit-text "a")) (record (f (lit 1))) (zork)))
 (define (pred-pool) '((= (lit 1) (lit 2)) (= (div (lit 1) (lit 0)) (lit 1)) (is-null (lit 1)) (is-null (div (lit 1) (lit 0)))
                       (= (lit 1) (lit-text "a")) (true? (= (lit 1) (lit 1))) (zork)))
-(define (stmt-atoms) (cdr (map (lambda (l) (if (pair? l) (car l) l)) (take (stmt-pool) 14))))
+(define stmt-atom-list
+  '((let x (lit 1)) (let x (zork)) (insert x issue (values (c (lit 1)))) (respond (lit 201) (lit 1))
+    (fail lock-busy) (emit ppost op (unit) (phase post-commit)) (emit plegacy op (unit) (phase legacy-in-tx))
+    (emit pdry op (unit) (phase post-commit)) (lock g lk (lit 1)) (tx (envs) ()) (rollback-to sp)
+    (let-port x pin op (unit)) (let-port x peff op (unit)) (hook (true? (= (lit 1) (lit 1))))))
+(define (stmt-atoms) stmt-atom-list)
 (define (stmt-pool)
-  (define atoms '((let x (lit 1)) (let x (zork)) (insert x issue (values (c (lit 1)))) (respond (lit 201) (lit 1))
-                  (fail lock-busy) (emit ppost op (unit) (phase post-commit)) (emit plegacy op (unit) (phase legacy-in-tx))
-                  (emit pdry op (unit) (phase post-commit)) (lock g lk (lit 1)) (tx (envs) ()) (rollback-to sp)
-                  (let-port x pin op (unit)) (hook (true? (= (lit 1) (lit 1))))))
+  (define atoms stmt-atom-list)
   (append (list '()) (map list atoms)
           '(((let x (lit 1)) (respond (lit 201) (lit 1))) ((insert x issue (values)) (fail lock-busy))
             ((rollback-to sp) (let x (lit 1))) ((fail lock-busy) (respond (lit 201) (lit 1))) ((tx (envs) ((insert x issue (values)))) (respond (lit 201) (lit 1))))))
@@ -636,8 +679,9 @@
     [(list 'term (list (or 'preds 'texts 'exprs 'exprs-nn) _)) (append (map list (pred-pool)) (map list (expr-pool '(1))) '(()))]
     [(list 'term (or 'bools 'props 'aggs 'sel-fields '(exprs-any)))
      (append '(() ((lit true)) ((lit 1)) ((f (count))) ((f (max (lit true)))) ((f (lit 1)))) (map list (prop-pool)))]
-    [(list 'term (list (or 'table 'port-phase) _)) '(issue cfgt pin ppost)]
-    [(list 'term (or 'http-err 'lock-name 'port-post-commit 'port-dry-suppress 'port-legacy-in-tx 'tenant-param)) '(lock-busy nope lk pin ppost pdry plegacy psupp tp)]
+    [(list 'term (list (or 'table 'port-phase) _)) '(issue cfgt pin ppost peff)]
+    [(list 'term (or 'http-err 'lock-name 'port-post-commit 'port-dry-suppress 'port-legacy-in-tx 'port-input 'tenant-param)) '(lock-busy nope lk pin ppost pdry plegacy psupp peff tp)]
+    [(list 'term (list 'fsig _ _)) '(f1 f2 f3 f4 nope)]
     [(list 'term (or 'string)) '("a" "" "9" 1 true)]
     [(list 'term ty) (append ints (list "a" 'true 'false '(none) '(some 1) '(some "a") '(k.i64 536870912 0) '(k.i64 -1 0) '(k.i64 0 5) '(k.i64 0 1) '(txt utf8mb4_bin "a") '(txt bogus_ci "a")))]
     ['stmts (stmt-pool)]
@@ -771,12 +815,28 @@
      (list '(type uidr (newtype (int 32 signed (min 1)))))))
   (hash-set! range-types 'uidr (cons 1 (sub1 (expt 2 31))))
   (define gen-text (string->bytes/utf-8 (decl-text t (module-decls ref-forms))))
-  (define rules (append* (parse-datatypes gen-text)
-                         (for/list ([f (append kernel-files gen-files)]) (parse-datatypes (file->bytes f)))))
-  (define ints (boundary-ints t rules))
-  (define wf (wf-check rules))
+  ;; and the G2S-01 n-ary call schemata (arity 1..call-max-arity), through the real generator,
+  ;; against the reference signature table fsigs
+  (define schemata-text (string->bytes/utf-8 (shen-schemata t)))
+  (define rules0 (append* (parse-datatypes gen-text) (parse-datatypes schemata-text)
+                          (for/list ([f (append kernel-files gen-files)]) (parse-datatypes (file->bytes f)))))
+  (define ints (boundary-ints t rules0))
+  (define wf (wf-check rules0))
+  ;; a double-line rule P1..Pn ==== C is also an elimination: from C every Pi; each direction is
+  ;; an obligation (and gets KS-1). A premise that is not a plain judgment has no reverse
+  ;; obligation and is reported as a skip (red).
+  (define rev-skips '())
+  (define rules
+    (append rules0
+            (append*
+             (for/list ([r rules0] #:when (eq? (rule-kind r) 'double))
+               (for/list ([p (rule-premises r)] [k (in-naturals)]
+                          #:when (or (eq? (car p) 'j) (begin (set! rev-skips (cons (format "~a premise ~a" (rule-text r) k) rev-skips)) #f)))
+                 (struct-copy rule r [premises (list (rule-concl r))] [concl p] [kind 'right]
+                              [text (format "~a<=elim#~a" (rule-text r) k)]))))))
   (for ([e wf]) (fprintf out "WF-FAIL ~a\n" e))
-  (define fails 0) (define skips 0) (define vac 0) (define ks1-killed 0) (define ks1-live '())
+  (define fails 0) (define skips (length rev-skips)) (define vac 0) (define ks1-killed 0) (define ks1-live '())
+  (for ([s rev-skips]) (fprintf out "OBL-SKIP ~a: no reverse obligation for a double-line rule\n" s))
   (for ([r rules])
     (define-values (st cx n) (obligation-holds? r ints))
     (case st
@@ -819,6 +879,20 @@
     (check-files (list (build-path kdir "values.shen") (build-path kdir "terms.shen")) '() #:out o))
   (check-equal? (list wf fails skips vac (length live)) '(0 0 0 0 0) (get-output-string o))
   (check-true (> killed 300))
+  ;; the call schemata of every arity are among the enumerated rules, and the double-line rules
+  ;; are checked in the elimination direction too
+  (check-true (>= n (+ 242 4 2)) "kernel + generated + 4 call schemata + 2 double-rule eliminations")
+  (define (sound-of txt)
+    (define f (make-temporary-file "ks-~a.shen"))
+    (call-with-output-file f #:exists 'truncate (lambda (p) (void (write-string txt p))))
+    (define-values (n* wf* fails* skips* vac* killed* live*) (check-files (list f) '() #:out (open-output-nowhere)))
+    (list fails* skips* vac* (length live*)))
+  ;; the shipped call schemata alone (the generated text is always added): green
+  (check-equal? (sound-of "") '(0 0 0 0))
+  ;; a call schema admitting a nullable argument is unsound
+  (check-true (positive? (car (sound-of "(datatype bad-call\n  F : (fsig (A1) B); X1 : (expr A1 nl);\n  ______\n  [call F X1] : (expr B nn);)"))))
+  ;; sound as an introduction, unsound as an elimination: some 200 is an (option i64), 200 is no r8s
+  (check-true (positive? (car (sound-of "(datatype bad-double\n  X : r8s;\n  =====\n  [some X] : (option i64);)"))))
   (define tmp (make-temporary-file "ks2-~a.shen"))
   (call-with-output-file tmp #:exists 'truncate
     (lambda (p) (void (write-string "(datatype r32s\n  if (k.lit-in? X -2147483648 2147483648)\n  ________\n  X : r32s;)" p))))

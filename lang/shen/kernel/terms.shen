@@ -452,22 +452,24 @@
 
 \\ ---------------------------------------------------------------- statements (K9, §1.6)
 (datatype g2s-stmt
-  \\ binding statements: the bound name is a hypothesis for the rest of the list
+  \\ binding statements: the bound name is a hypothesis for the rest of the list. A port read
+  \\ (let-port) needs P : port-input, generated only for kinds whose result may be eliminated
+  \\ (K6: not append/enqueue, EM-03; not consume-decide, which has no input-word rule, EM-09)
   I : live; E : (expr T N); X : (expr T N) >> Ss : (stmts I K);
   ______________________________________________________________
   [[let X E] | Ss] : (stmts I K);
 
-  [pcall P Op A] : (pres T); P : (port-phase out); X : (expr T nn) >> Ss : (stmts out K);
+  [pcall P Op A] : (pres T); P : port-input; P : (port-phase out); X : (expr T nn) >> Ss : (stmts out K);
   ______________________________________________________________________________________
   [[let-port X P Op A] | Ss] : (stmts out K);
 
-  [pcall P Op A] : (pres T); P : (port-phase in); X : (expr T nn) >> Ss : (stmts (in D) K);
+  [pcall P Op A] : (pres T); P : port-input; P : (port-phase in); X : (expr T nn) >> Ss : (stmts (in D) K);
   ________________________________________________________________________________________
   [[let-port X P Op A] | Ss] : (stmts (in D) K);
 
   \\ the dry-run outer transaction (in (s dz)) stands where the op body starts: pre-tx ports are
   \\ readable there (G2S-DESIGN §1.6; the dry-run body is the op body run inside a rolled-back tx)
-  [pcall P Op A] : (pres T); P : (port-phase out); X : (expr T nn) >> Ss : (stmts (in (s dz)) K);
+  [pcall P Op A] : (pres T); P : port-input; P : (port-phase out); X : (expr T nn) >> Ss : (stmts (in (s dz)) K);
   _______________________________________________________________________________________________
   [[let-port X P Op A] | Ss] : (stmts (in (s dz)) K);
 

@@ -1,0 +1,5 @@
+(port ev-nodel (kind enqueue) (op created (in (record (issue-id uid))) (out unit)) (phase post-commit))
+(op o (route post "/x") (pipeline) (input (p uid (in path)))
+  (body (tx (insert ins issue (values (project_id p))))
+        (emit ev-nodel created (record (issue-id p)) (phase post-commit))
+        (respond 201 1)))
