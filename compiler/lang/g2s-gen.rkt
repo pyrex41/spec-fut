@@ -4,7 +4,8 @@
 ;; and are byte-stable (sorted, no timestamps, no hashing of unordered structures).
 ;;
 ;;   shen-schemata   Shen kernel schema text: the n-ary call schemata, arity 1..call-max-arity
-;;                   (Rev1 C5), and T-RANGE guard datatypes with literal k.in? bounds.
+;;                   (Rev1 C5), and T-RANGE guard datatypes with literal k.in? bounds (G2S-03: plus
+;;                   the literal-introduction rule under the side condition k.lit-in?).
 ;;   reader-table    a sorted .rktd the readers (G2S-04a) consume: one entry per row.
 ;;
 ;;   racket compiler/lang/g2s-gen.rkt OUT-DIR [TABLE]
@@ -52,9 +53,14 @@
     [(or (> h lb) (< l (- lb))) 'unknown]
     [else
      (define in (format "(k.in? X ~a ~a) : verified" l h))
+     (define p0 (format "if (k.lit-in? X ~a ~a)" l h))
      (define p1 (format "X : i64; ~a;" in))
      (define p2 (format "X : i64, ~a >> P;" in))
+     ;; G2S-03: a literal integer token in range types directly (side condition k.lit-in?)
      (string-append (format "(datatype ~a\n" name)
+                    "  " p0 "\n"
+                    "  " (rule-line (string-length p0)) "\n"
+                    (format "  X : ~a;\n\n" name)
                     "  " p1 "\n"
                     "  " (rule-line (string-length p1)) "\n"
                     (format "  X : ~a;\n\n" name)
@@ -127,6 +133,9 @@
   (check-equal? (range-guard t "seq-num" 32 'signed)
                 (string-append
                  "(datatype seq-num\n"
+                 "  if (k.lit-in? X -2147483648 2147483647)\n"
+                 "  " (make-string 39 #\_) "\n"
+                 "  X : seq-num;\n\n"
                  "  X : i64; (k.in? X -2147483648 2147483647) : verified;\n"
                  "  " (make-string 53 #\_) "\n"
                  "  X : seq-num;\n\n"

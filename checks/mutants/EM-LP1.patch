@@ -1,0 +1,13 @@
+G2S-03 mutant EM-LP1: an in-tx emit no longer needs (legacy-phase in-tx) on its port.
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen	2026-12-09 23:15:25
++++ b/lang/shen/kernel/terms.shen	2026-12-09 23:15:25
+@@ -628,7 +628,7 @@
+   [emit P Op A [phase post-commit]] : (stmt (in (s dz)) (in (s dz)));
+ 
+   \\ the as-is in-transaction emit: iff the port declares (legacy-phase in-tx) (L§6, EM-LP1)
+-  [pcall P Op A] : (pres T); P : port-legacy-in-tx;
++  [pcall P Op A] : (pres T);
+   ___________________________________________________________
+   [emit P Op A [phase legacy-in-tx]] : (stmt (in D) (in D));
+ 

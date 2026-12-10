@@ -1,0 +1,395 @@
+#lang racket/base
+;; G2S declaration-instance generator (G2S-03; G2S-DESIGN §1.1 "Generated instances", §1.3, §2.4
+;; item 2). tcb-report class: support.
+;;
+;; Reads a .g2s.shen module (a byte-level Shen S-expression reader; no Shen involved) and writes
+;; the per-module instances of the closed kernel schemata that the Shen typing leg loads before the
+;; module:
+;;   <m>.props.gen.shen   loaded with (tc -): data the form macros need at read time
+;;                        (T-RANGE literal bounds for k.fits?, table names, the canonical-S-IR heads)
+;;   <m>.decl.gen.shen    loaded with (tc +): datatype instances only, one per declared name:
+;;     T-RANGE guard (g2s-gen.rkt range-guard: literal, guard and canonical elimination rules),
+;;     T-NEW (canonical elimination only: nominal), T-ENUM, T-TEXT/bool/date synonyms,
+;;     table columns ((row T) and (row-nl T) field rules, insert value rules, insert result),
+;;     query signatures and result fields (the option<->nl boundary: a nullable result field is
+;;     bound as (expr (option T) nn)), qfn and defn/formatter signatures ([fsig f] : (fsig (A..) B),
+;;     copied from the form's own signature), port ops and phase facts, http-errors, locks,
+;;     tenant-params.
+;; Generated files are never committed: the g2s check regenerates them per run (SG-1 is a mutant of
+;; this module). Output is byte-stable: declaration order, no hashing of unordered structures.
+;;
+;; M1a provision: column facts come from a (columns (c T null|not-null) ...) field on the table
+;; form until q-import (G2-19) emits them from the hash-pinned schema (K4: "imported, never authored").
+;;
+;;   racket compiler/lang/g2s-decl.rkt MODULE OUT-DIR   -> OUT-DIR/<m>.props.gen.shen, <m>.decl.gen.shen
+(require racket/list racket/string racket/file racket/port racket/path "g2s-table.rkt" "g2s-gen.rkt")
+(provide read-shen-forms (struct-out bracket) module-decls props-text decl-text write-decls
+         shen-type type-shen-name)
+
+;; ---------------------------------------------------------------- Shen S-expression reader
+(struct bracket (items) #:transparent)          ; [ ... ]
+
+(define (read-shen-forms in)
+  (define bs (if (bytes? in) in (port->bytes in)))
+  (define n (bytes-length bs))
+  (define i 0)
+  (define (peek [k 0]) (if (< (+ i k) n) (bytes-ref bs (+ i k)) #f))
+  (define (ws? b) (memv b '(32 9 10 13 12)))
+  (define (delim? b) (or (not b) (ws? b) (memv b (map char->integer (string->list "()[]{}\"")))))
+  (define (skip)
+    (let loop ()
+      (define b (peek))
+      (cond
+        [(not b) (void)]
+        [(ws? b) (set! i (add1 i)) (loop)]
+        [(and (eqv? b 92) (eqv? (peek 1) 92))            ; \\ line comment
+         (let l () (when (and (peek) (not (eqv? (peek) 10))) (set! i (add1 i)) (l))) (loop)]
+        [(and (eqv? b 92) (eqv? (peek 1) 42))            ; \* ... *\
+         (set! i (+ i 2))
+         (let l () (cond [(not (peek)) (error 'read-shen "unterminated block comment")]
+                         [(and (eqv? (peek) 42) (eqv? (peek 1) 92)) (set! i (+ i 2))]
+                         [else (set! i (add1 i)) (l)]))
+         (loop)]
+        [else (void)])))
+  (define (read-item)
+    (skip)
+    (define b (peek))
+    (cond
+      [(not b) eof]
+      [(eqv? b 40) (set! i (add1 i)) (read-seq 41)]
+      [(eqv? b 91) (set! i (add1 i)) (bracket (read-seq 93))]
+      [(memv b '(41 93)) (error 'read-shen "unexpected ~a at byte ~a" (integer->char b) i)]
+      [(memv b '(123 125)) (set! i (add1 i)) (if (eqv? b 123) '|{| '|}|)]
+      [(eqv? b 34)
+       (set! i (add1 i))
+       (define start i)
+       (let l () (cond [(not (peek)) (error 'read-shen "unterminated string")]
+                       [(eqv? (peek) 34) (void)]
+                       [else (set! i (add1 i)) (l)]))
+       (begin0 (bytes->string/utf-8 (subbytes bs start i)) (set! i (add1 i)))]
+      [else
+       (define start i)
+       (let l () (unless (delim? (peek)) (set! i (add1 i)) (l)))
+       (define tok (bytes->string/utf-8 (subbytes bs start i)))
+       (if (regexp-match? #rx"^-?[0-9]+$" tok) (string->number tok) (string->symbol tok))]))
+  (define (read-seq close)
+    (let loop ([acc '()])
+      (skip)
+      (define b (peek))
+      (cond
+        [(not b) (error 'read-shen "unterminated list")]
+        [(eqv? b close) (set! i (add1 i)) (reverse acc)]
+        [else (loop (cons (read-item) acc))])))
+  (let loop ([acc '()])
+    (define f (read-item))
+    (if (eof-object? f) (reverse acc) (loop (cons f acc)))))
+
+;; ---------------------------------------------------------------- declarations
+(define (field k fs) (let ([e (assq k (filter pair? fs))]) (and e (cdr e))))
+(define (top-forms forms head) (filter (lambda (f) (and (pair? f) (eq? (car f) head))) forms))
+
+;; Shen type text for a DSL type expression
+(define (shen-type t)
+  (cond
+    [(eq? t 'bool) "boolean"]
+    [(symbol? t) (symbol->string t)]
+    [(and (pair? t) (eq? (car t) 'record))       ; (rcons f T (rcons ... rnil)): types never use [..]
+     (let loop ([fs (cdr t)])
+       (if (null? fs) "rnil" (format "(rcons ~a ~a ~a)" (caar fs) (shen-type (cadar fs)) (loop (cdr fs)))))]
+    [(pair? t) (format "(~a)" (string-join (map shen-type t) " "))]
+    [else (format "~a" t)]))
+(define (type-shen-name t) (shen-type t))
+
+(define (int-family? types t)
+  (define d (and (symbol? t) (assq t types)))
+  (or (eq? t 'i64) (and d (pair? (cadr d)) (eq? (car (cadr d)) 'int))))
+
+;; (int W s (min a) (max b)) -> (values W s lo hi)
+(define (int-spec def)
+  (define w (cadr def)) (define s (caddr def))
+  (define mn (field 'min (cdddr def))) (define mx (field 'max (cdddr def)))
+  (values w s (and mn (car mn)) (and mx (car mx))))
+
+(define (rule premises concl)
+  (define p (string-join premises " "))
+  (string-append (if (string=? p "") "" (string-append "  " p "\n"))
+                 "  " (make-string (max 3 (string-length p) (string-length concl)) #\_) "\n"
+                 "  " concl))
+(define (datatype name rules) (string-append (format "(datatype ~a\n" name) (string-join rules "\n\n") ")\n"))
+(define (fact term type) (rule '() (format "~a : ~a;" term type)))
+
+(struct decls (types tables queries qfns fsigs ports errors locks tparams) #:transparent)
+
+(define (module-decls forms)
+  (define types (for/list ([f (top-forms forms 'type)]) (list (cadr f) (caddr f))))
+  (decls types
+         (top-forms forms 'table) (top-forms forms 'query) (top-forms forms 'qfn)
+         (append (top-forms forms 'defn) (top-forms forms 'formatter))
+         (top-forms forms 'port) (top-forms forms 'http-error) (top-forms forms 'lock-decl)
+         (top-forms forms 'tenant-param)))
+
+;; defn signature {A --> B --> C} as written: -> (values (A B) C)
+(define (defn-sig f)
+  (define toks (let loop ([xs (cddr f)] [in #f] [acc '()])
+                 (cond [(null? xs) (reverse acc)]
+                       [(eq? (car xs) '|{|) (loop (cdr xs) #t acc)]
+                       [(eq? (car xs) '|}|) (reverse acc)]
+                       [in (loop (cdr xs) #t (cons (car xs) acc))]
+                       [else (loop (cdr xs) #f acc)])))
+  (define parts (let loop ([xs toks] [cur '()] [acc '()])
+                  (cond [(null? xs) (reverse (cons (reverse cur) acc))]
+                        [(eq? (car xs) '-->) (loop (cdr xs) '() (cons (reverse cur) acc))]
+                        [else (loop (cdr xs) (cons (car xs) cur) acc)])))
+  (define ts (map (lambda (p) (if (= (length p) 1) (car p) p)) (filter pair? parts)))
+  (values (drop-right ts 1) (last ts)))
+
+(define (fsig-args+result f)
+  (case (car f)
+    [(defn) (defn-sig f)]
+    [(formatter) (values (map cadr (caddr f)) (cadddr f))]))
+
+(define (props-text t d)
+  (define cs (table-canonical t))
+  (define ctors (map row-head (filter row-ctor? (table-rows t))))
+  (define (lst xs) (string-join (map symbol->string xs) " "))
+  (string-append
+   "\\* generated by compiler/lang/g2s-decl.rkt; do not edit *\\\n"
+   (format "(set g2s.sir-flat [~a])\n" (lst (cdr (assq 'flat-nary cs))))
+   (format "(set g2s.sir-lets [~a])\n" (lst (cdr (assq 'nested-let cs))))
+   (format "(set g2s.sir-ctors [~a])\n" (lst ctors))
+   (apply string-append
+          (for/list ([ty (decls-types d)] #:when (and (pair? (cadr ty)) (eq? (car (cadr ty)) 'int)))
+            (define-values (w s lo hi) (int-spec (cadr ty)))
+            (define g (range-guard t (symbol->string (car ty)) w s lo hi))
+            (if (eq? g 'unknown)
+                (format "(put ~a g2s.range unknown)\n" (car ty))
+                (let-values ([(l h) (int-bounds t w s lo hi)])
+                  (format "(put ~a g2s.range [~a ~a])\n" (car ty) l h)))))
+   (apply string-append
+          (for/list ([tb (decls-tables d)]) (format "(put ~a g2s.kind table)\n" (cadr tb))))))
+
+(define (type-instances t d)
+  (for/list ([ty (decls-types d)])
+    (define name (symbol->string (car ty)))
+    (define def (cadr ty))
+    (define k (and (pair? def) (car def)))
+    (case k
+      [(int)
+       (define-values (w s lo hi) (int-spec def))
+       (define g (range-guard t name w s lo hi))
+       (string-append
+        (if (eq? g 'unknown) (format "\\\\ ~a: a bound beyond +-(2^61-1): no Shen guard; its Shen leg is UNKNOWN\n" name) g)
+        (datatype (string-append name "-facts")
+                  (list (fact name "int-ty") (fact name "eqable") (fact name "ordable"))))]
+      [(newtype)
+       (define base (cadr def))
+       (cond
+         [(and (pair? base) (eq? (car base) 'int))
+          (define-values (w s lo hi) (int-spec base))
+          (define-values (l h) (int-bounds t w s lo hi))
+          (define p (format "X : i64, (k.in? X ~a ~a) : verified >> P;" l h))
+          (datatype name (list (rule (list p) (format "X : ~a >> P;" name))
+                               (fact name "eqable") (fact name "ordable")))]
+         [else (format "(synonyms ~a ~a)\n" name (shen-type (if (pair? base) (type-def->shen base) base)))])]
+      [(enum enum-open)
+       (define storage (field 'storage (cdr def)))
+       (define tags (for/list ([c (cdr def)] #:when (and (pair? c) (not (eq? (car c) 'storage)))) (car c)))
+       (define tags* (if (eq? k 'enum-open) (filter symbol? (cdr def)) tags))
+       (datatype name
+                 (append
+                  (list (rule (list (format "if (element? Tag [~a])" (string-join (map symbol->string tags*) " ")))
+                              (format "[enum ~a Tag] : (expr ~a nn);" name name))
+                        (fact name "eqable"))
+                  (if (and storage (eq? (car storage) 'mysql-enum)) '() (list (fact name "ordable")))))]
+      [(text bool date datetime timestamp instant)
+       (format "(synonyms ~a ~a)\n" name (type-def->shen def))]
+      [else (format "\\\\ ~a: no Shen schema (Racket-only)\n" name)])))
+
+(define (type-def->shen def)
+  (case (car def)
+    [(text) (format "(text ~a)" (list-ref def 3))]
+    [(bool) "boolean"]
+    [(date) "date"]
+    [(datetime timestamp) "datetime"]
+    [(instant) "instant"]
+    [else (shen-type def)]))
+
+;; columns: (c T null|not-null); refine (c T') narrows; (option T') on a nullable column
+(define (table-instances d)
+  (for/list ([tb (decls-tables d)])
+    (define name (symbol->string (cadr tb)))
+    (define db (car (or (field 'db (cddr tb)) '(tenant))))
+    (define cols (or (field 'columns (cddr tb)) '()))
+    (define refs (or (field 'refine (cddr tb)) '()))
+    (define (eff c)
+      (define r (assq (car c) refs))
+      (define nullable (eq? (caddr c) 'null))
+      (define rt (and r (cadr r)))
+      (define base (cond [(and rt (pair? rt) (eq? (car rt) 'option)) (cadr rt)] [rt rt] [else (cadr c)]))
+      (values base nullable))
+    (define rules
+      (append
+       (list (fact name (format "(table ~a)" db)))
+       (append*
+        (for/list ([c cols])
+          (define-values (ty nl) (eff c))
+          (define st (shen-type ty))
+          (define int? (int-family? (decls-types d) ty))
+          (list
+           (rule (list (format "X : (row ~a);" name)) (format "[dot X ~a] : (expr ~a ~a);" (car c) st (if nl "nl" "nn")))
+           (rule (list (format "X : (row-nl ~a);" name)) (format "[dot X ~a] : (expr ~a nl);" (car c) st))
+           (rule (list (cond [(and int? nl) "E : (expr (option T2) nn); T2 : int-ty;"]
+                             [int? "E : (expr T2 nn); T2 : int-ty;"]
+                             [nl (format "E : (expr (option ~a) nn);" st)]
+                             [else (format "E : (expr ~a nn);" st)])
+                       (format "Vs : (ivals ~a);" name))
+                 (format "[[~a E] | Vs] : (ivals ~a);" (car c) name)))))
+       (list (fact "[]" (format "(ivals ~a)" name))
+             (rule (list (format "X : (ins-res ~a);" name))
+                   (format "[dot X last-id] : (expr ~a nn);"
+                           (let ([id (assq 'id cols)]) (if id (let-values ([(ty _n) (eff id)]) (shen-type ty)) "i64"))))
+             (rule (list (format "X : (ins-res ~a);" name)) "[dot X affected] : (expr i64 nn);"))))
+    (datatype (string-append "g2s-table-" name) rules)))
+
+(define (vars n) (for/list ([i (in-range 1 (add1 n))]) (format "A~a" i)))
+
+(define (query-instances d)
+  (for/list ([q (decls-queries d)])
+    (define name (symbol->string (cadr q)))
+    (define ps (or (field 'params (cddr q)) '()))
+    (define res (let ([r (field 'result (cddr q))]) (if (and r (pair? (car r)) (eq? (caar r) 'record)) (cdar r) '())))
+    (define vs (vars (length ps)))
+    (datatype (string-append "g2s-q-" name)
+              (cons (rule (for/list ([p ps] [v vs]) (format "~a : (expr ~a nn);" v (shen-type (cadr p))))
+                          (format "[qcall ~a~a] : (qres ~a);" name (string-append* (map (lambda (v) (string-append " " v)) vs)) name))
+                    (for/list ([f res])
+                      (define ty (if (eq? (caddr f) 'nullable) (format "(option ~a)" (shen-type (strip-option (cadr f)))) (shen-type (cadr f))))
+                      (rule (list (format "X : (res ~a);" name)) (format "[dot X ~a] : (expr ~a nn);" (car f) ty)))))))
+(define (strip-option t) (if (and (pair? t) (eq? (car t) 'option)) (cadr t) t))
+
+(define (qfn-instances d)
+  (for/list ([q (decls-qfns d)])
+    (define name (symbol->string (cadr q)))
+    (define ps (caddr q))
+    (define vs (vars (length ps)))
+    (define tables (map (lambda (tb) (cadr tb)) (decls-tables d)))
+    (datatype (string-append "g2s-qfn-" name)
+              (list (rule (for/list ([p ps] [v vs])
+                            (if (memq (cadr p) tables) (format "~a : (row ~a);" v (cadr p)) (format "~a : (expr ~a nn);" v (shen-type (cadr p)))))
+                          (format "[qfn-call ~a~a] : (pred nl);" name (string-append* (map (lambda (v) (string-append " " v)) vs))))))))
+
+;; one signature instance per defn/formatter, copied from its own signature (SG-1)
+(define (fsig-instances d)
+  (for/list ([f (decls-fsigs d)])
+    (define-values (args res) (fsig-args+result f))
+    (datatype (format "g2s-fsig-~a" (cadr f))
+              (list (fact (format "[fsig ~a]" (cadr f))
+                          (format "(fsig (~a) ~a)" (string-join (map shen-type args) " ") (shen-type res)))))))
+
+(define (port-instances d)
+  (for/list ([p (decls-ports d)])
+    (define name (symbol->string (cadr p)))
+    (define fs (cddr p))
+    (define phases (or (field 'phase fs) '()))
+    (define legacy (or (field 'legacy-phase fs) '()))
+    (define dry (or (field 'dry-run fs) '()))
+    (define ops (filter (lambda (x) (and (pair? x) (eq? (car x) 'op))) fs))
+    (datatype (string-append "g2s-port-" name)
+              (append
+               (for/list ([o ops])
+                 (define in (car (or (field 'in (cddr o)) '(unit))))
+                 (define out (car (or (field 'out (cddr o)) '(unit))))
+                 (rule (list (format "A : (expr ~a nn);" (shen-type in)))
+                       (format "[pcall ~a ~a A] : (pres ~a);" name (cadr o) (shen-type out))))
+               (if (memq 'pre-tx phases) (list (fact name "(port-phase out)")) '())
+               (if (memq 'in-tx phases) (list (fact name "(port-phase in)")) '())
+               (if (memq 'post-commit phases) (list (fact name "port-post-commit")) '())
+               (if (memq 'in-tx legacy) (list (fact name "port-legacy-in-tx")) '())
+               (if (memq 'suppress dry) (list (fact name "port-dry-suppress")) '())))))
+
+(define (simple-facts xs type prefix)
+  (if (null? xs) '()
+      (list (datatype prefix (for/list ([x xs]) (fact (cadr x) type))))))
+
+(define (decl-text t d)
+  (string-append
+   "\\* generated by compiler/lang/g2s-decl.rkt; do not edit *\\\n\n"
+   (string-join
+    (append (type-instances t d) (table-instances d) (query-instances d) (qfn-instances d)
+            (fsig-instances d) (port-instances d)
+            (simple-facts (decls-errors d) "http-err" "g2s-http-errors")
+            (simple-facts (decls-locks d) "lock-name" "g2s-locks")
+            (simple-facts (decls-tparams d) "tenant-param" "g2s-tenant-params"))
+    "\n")))
+
+(define (write-decls t module-path dir)
+  (define forms (call-with-input-file module-path read-shen-forms))
+  (define d (module-decls forms))
+  (define base (regexp-replace #rx"[.]g2s[.]shen$|[.]kx[.]shen$|[.]shen$" (path->string (file-name-from-path module-path)) ""))
+  (make-directory* dir)
+  (define pp (build-path dir (string-append base ".props.gen.shen")))
+  (define dp (build-path dir (string-append base ".decl.gen.shen")))
+  (call-with-output-file pp #:exists 'truncate (lambda (o) (write-string (props-text t d) o)))
+  (call-with-output-file dp #:exists 'truncate (lambda (o) (write-string (decl-text t d) o)))
+  (values pp dp))
+
+(module+ main
+  (define args (current-command-line-arguments))
+  (unless (= (vector-length args) 2)
+    (eprintf "usage: racket compiler/lang/g2s-decl.rkt MODULE OUT-DIR\n") (exit 2))
+  (let-values ([(pp dp) (write-decls (read-table) (vector-ref args 0) (vector-ref args 1))]) (void)))
+
+(module+ test
+  (require rackunit)
+  (define t (read-table))
+  ;; reader: comments, strings, brackets, numeric tokens, braces as symbols
+  (check-equal? (read-shen-forms #"\\\\ c\n(a \"x y\" -7 [some X] { A --> B }) \\* b *\\ (c)")
+                (list (list 'a "x y" -7 (bracket '(some X)) '|{| 'A '--> 'B '|}|) '(c)))
+  (check-equal? (read-shen-forms #"(t \"\xc3\xa9\")") (list (list 't "é")))
+  (check-exn exn:fail? (lambda () (read-shen-forms #"(a")))
+  ;; a small module
+  (define src #"(type seq-num (int 32 signed))
+(type uid (newtype (int 32 signed (min 1))))
+(type st (enum (storage int) (on 1) (off 0)))
+(type t255 (text (len 255 char) utf8mb4 utf8mb4_bin))
+(table issue (db tenant) (columns (id uid not-null) (seq_num (int 32 signed) not-null) (pseq (int 32 signed) null) (name t255 null))
+  (refine (seq_num seq-num) (pseq (option seq-num))))
+(query q1 (db tenant) (params (p uid)) (body (from issue i)) (result (record (m (option seq-num) nullable) (c t255 always))) (cardinality one))
+(defn next {(option seq-num) --> i64} [none] -> 1 [some M] -> (add M 1))
+(formatter nm ((code t255) (seq i64)) t255 (concat code \"-\") (max-chars 31))
+(port ev (kind enqueue) (op created (in (record (issue-id uid))) (out unit)) (phase post-commit) (legacy-phase in-tx) (dry-run suppress))
+(http-error lock-busy (status 422))")
+  (define d (module-decls (read-shen-forms src)))
+  (define txt (decl-text t d))
+  (define (has s) (check-true (string-contains? txt s) s))
+  (has "(k.in? X -2147483648 2147483647) : verified")
+  (has "if (k.lit-in? X -2147483648 2147483647)")
+  (has "X : uid >> P;")
+  (check-false (string-contains? txt "X : uid;") "T-NEW has no introduction rule (nominal)")
+  (has "if (element? Tag [on off])")
+  (has "(synonyms t255 (text utf8mb4_bin))")
+  (has "issue : (table tenant);")
+  (has "[dot X seq_num] : (expr seq-num nn);")
+  (has "[dot X pseq] : (expr seq-num nl);")
+  (has "[dot X name] : (expr t255 nl);")
+  (has "[dot X pseq] : (expr seq-num nl);")
+  (has "E : (expr (option T2) nn); T2 : int-ty; Vs : (ivals issue);")
+  (has "[dot X last-id] : (expr uid nn);")
+  (has "A1 : (expr uid nn);")
+  (has "[qcall q1 A1] : (qres q1);")
+  (has "[dot X m] : (expr (option seq-num) nn);")
+  (has "[dot X c] : (expr t255 nn);")
+  (has "[fsig next] : (fsig ((option seq-num)) i64);")
+  (has "[fsig nm] : (fsig (t255 i64) t255);")
+  (has "A : (expr (rcons issue-id uid rnil) nn);")
+  (has "[pcall ev created A] : (pres unit);")
+  (has "ev : port-post-commit;")
+  (has "ev : port-legacy-in-tx;")
+  (has "ev : port-dry-suppress;")
+  (has "lock-busy : http-err;")
+  (define pt (props-text t d))
+  (check-true (string-contains? pt "(put seq-num g2s.range [-2147483648 2147483647])"))
+  (check-true (string-contains? pt "(put issue g2s.kind table)"))
+  (check-true (string-contains? pt "(set g2s.sir-ctors [none some])"))
+  ;; byte-stable
+  (check-equal? (decl-text t (module-decls (read-shen-forms src))) txt))

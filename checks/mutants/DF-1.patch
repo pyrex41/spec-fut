@@ -1,0 +1,17 @@
+G2S-03 mutant DF-1: the defn macro drops the k.fits? guard expansion.
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/forms.shen	2026-12-09 23:15:33
++++ b/lang/shen/kernel/forms.shen	2026-12-09 23:15:33
+@@ -167,12 +167,10 @@
+ (define g2s.defn Name [{ | Rest] -> [define Name { | (g2s.defn-body Rest)])
+ (define g2s.defn-body
+   [] -> []
+-  [[k.fits? X T] | Rest] -> (let B (g2s.range-of T) [[k.in? (g2s.defn-body-1 X) (head B) (head (tail B))] | (g2s.defn-body Rest)])
+   [X | Rest] -> [(g2s.defn-body-1 X) | (g2s.defn-body Rest)])
+ (define g2s.defn-op add -> k.add  sub -> k.sub  eq -> k.eq  ne -> k.ne  le -> k.le  lt -> k.lt
+   ge -> k.ge  gt -> k.gt  min2 -> k.min2  max2 -> k.max2  some-is -> k.some-is  X -> X)
+ (define g2s.defn-body-1
+-  [k.fits? X T] -> (let B (g2s.range-of T) [k.in? (g2s.defn-body-1 X) (head B) (head (tail B))])
+   [F | As] -> [(g2s.defn-op F) | (map (/. A (g2s.defn-body-1 A)) As)] where (symbol? F)
+   [F | As] -> [(g2s.defn-body-1 F) | (map (/. A (g2s.defn-body-1 A)) As)]
+   X -> X)

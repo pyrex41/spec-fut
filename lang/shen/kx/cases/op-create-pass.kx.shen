@@ -1,0 +1,10 @@
+(op create (route post "/x") (pipeline (dry-run (header "X") (outer-tx)))
+  (input (project_id uid (in path)) (code t255 (in body)))
+  (body
+    (tx (on-env deadlock)
+      (read-one mp q-max (project_id))
+      (let pseq (inc1 1))
+      (insert ins issue (values (project_id project_id) (seq_num 1) (pseq (some 2)) (name (some (nm code pseq))) (code code) (state (enum st on)))
+        (on (sql-err s) (fail db-rejected (cause s))))
+      (emit ev-legacy created (record (issue-id ins.last-id)) (phase legacy-in-tx)))
+    (respond 201 pseq)))

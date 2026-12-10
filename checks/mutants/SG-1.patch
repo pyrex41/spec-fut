@@ -1,0 +1,13 @@
+G2S-03 mutant SG-1: the signature generator copies the last argument type as the result type.
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/compiler/lang/g2s-decl.rkt	2026-12-09 23:15:25
++++ b/compiler/lang/g2s-decl.rkt	2026-12-09 23:15:25
+@@ -284,7 +284,7 @@
+     (define-values (args res) (fsig-args+result f))
+     (datatype (format "g2s-fsig-~a" (cadr f))
+               (list (fact (format "[fsig ~a]" (cadr f))
+-                          (format "(fsig (~a) ~a)" (string-join (map shen-type args) " ") (shen-type res)))))))
++                          (format "(fsig (~a) ~a)" (string-join (map shen-type args) " ") (shen-type (if (pair? args) (last args) res))))))))
+ 
+ (define (port-instances d)
+   (for/list ([p (decls-ports d)])

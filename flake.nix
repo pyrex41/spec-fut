@@ -73,6 +73,14 @@
       shenFor = p: import ./nix/shen-jit.nix { pkgs = p; };
       g2sToolchainSrc = [ ./checks/check-g2s-toolchain.sh ];
       g2sThornSrc = [ ./checks/check-g2s-thorn.sh ];
+      # G2S-03: the Shen kernel, the KX corpus and its runner. g2s-kx.rkt applies the mutant patches
+      # below to a scratch copy (lang/, compiler/, checks/), so each must be in this fileset.
+      g2sKxMutants = map (m: ./checks/mutants + "/${m}.patch")
+        [ "KX-1" "KX-2" "EM-LP1" "SG-1" "DF-1" "SM-0" "TXT-1" "PR-1" "KS-1" "KS-2" ];
+      g2sKxSrc = [
+        ./lang
+        (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler/lang)
+      ] ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         # G2S-00: nix build .#shen -> bin/{shen-jit,shen-jit-stlib,thorn-run}, share/shen/kernel.
@@ -220,6 +228,7 @@
           ./checks/check-ledger.sh ./checks/mutants/M8.patch
           ./checks/check-kir-lint.rkt
           ./checks/mutants/CV-1.patch
+        ] ++ g2sKxMutants ++ [
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
           ./compiler/test-fixtures/tv-test.rkt ./checks/tv-time.rkt
@@ -230,7 +239,7 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
             racket compiler/lang/g2s-coverage.rkt
@@ -337,6 +346,15 @@
         # and thorn-run's verdict mapping (PROVED, UNKNOWN unproved/timeout, ERROR). See the scripts.
         g2s-toolchain = g2sCheck "g2s-toolchain-check" g2sToolchainSrc "sh checks/check-g2s-toolchain.sh";
         g2s-thorn = g2sCheck "g2s-thorn-check" g2sThornSrc "sh checks/check-g2s-thorn.sh";
+        # G2S-03 (G2S-DAG row G2S-03): the pinned shen-jit (on PATH, (version) asserted 43.7) types
+        # the KX corpus against its hand labels in both directions, types the closed K12 C7 excerpt
+        # and records its inference count (<= maxinferences 3M), runs the int64/text/printer
+        # differentials and kernel-sound (WF, in-T? obligations to depth 3 over the T-RANGE boundary
+        # domain, KS-1), and kills KX-1, KX-2, EM-LP1, SG-1, DF-1, SM-0, TXT-1, PR-1, KS-1, KS-2.
+        # The unit tests of the three new support modules run in kir (no Shen needed there).
+        g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch ] [] ''
+          racket compiler/lang/g2s-kx.rkt
+        '';
       });
       devShells = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         # G2S-00: nix develop .#shen -> the pinned shen-jit, shen-jit-stlib and thorn-run on PATH,

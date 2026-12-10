@@ -1,0 +1,13 @@
+G2S-03 mutant KX-1: is-null granted on an nn operand (the nl premise widened to N).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen	2026-12-09 23:15:25
++++ b/lang/shen/kernel/terms.shen	2026-12-09 23:15:25
+@@ -293,7 +293,7 @@
+   [null-safe-eq A B] : (pred nn);
+ 
+   \\ is-null / not-null need derived nullability nl (A9, C18; KX-1)
+-  A : (expr T nl);
++  A : (expr T N);
+   ________________________
+   [is-null A] : (pred nn);
+ 

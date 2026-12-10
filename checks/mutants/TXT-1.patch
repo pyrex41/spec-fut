@@ -1,0 +1,13 @@
+G2S-03 mutant TXT-1: k.char-len counts bytes, not characters (QM-46 shape).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/text.shen	2026-12-09 23:15:25
++++ b/lang/shen/kernel/text.shen	2026-12-09 23:15:25
+@@ -13,7 +13,7 @@
+ (define k.bytes S -> (map (/. C (string->n C)) (explode S)))
+ 
+ (define k.byte-len S -> (length (explode S)))
+-(define k.char-len S -> (k.count-lead (k.bytes S)))
++(define k.char-len S -> (length (k.bytes S)))
+ (define k.count-lead [] -> 0
+   [B | Bs] -> (k.count-lead Bs) where (and (>= B 128) (< B 192))
+   [_ | Bs] -> (+ 1 (k.count-lead Bs)))

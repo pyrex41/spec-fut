@@ -138,6 +138,18 @@
 # (g2s-table.rkt), the coverage report and the generators (g2s-gen.rkt) are
 # support, new at G2S-01 (baseline 0): none is counted in TCB-K or TCB-Q.
 #
+# G2S-03 (G2S-DESIGN §1.1 table, §2.4): the Shen kernel lang/shen/kernel/*.shen is `checked`
+# (Shen typing is an early filter, never evidence). Each row's differential runs in the `g2s`
+# flake check and its mutant is killed there (g2s-kx.rkt --suite mutants, which applies every
+# G2S-03 patch to a scratch copy): values.shen by kernel-sound.rkt (KS-1; KS-2 targets the
+# generator), terms.shen by the KX corpus (KX-1; also KX-2, EM-LP1), int64.shen by the limb
+# differential against Racket exact integers (SM-0), text.shen by the UTF-8 differential (TXT-1),
+# printer.shen by the canonical-printer differential against sir-canonical (PR-1), forms.shen
+# (the form macros, incl. defn) by the KX corpus (DF-1; SG-1 targets g2s-decl.rkt). The
+# rule-soundness enumerator, the declaration generator and the KX runner are support (baseline
+# 0). The KX corpus, its labels and the closed K12 fixture are test data (`out`). Nothing here
+# is counted in TCB-K or TCB-Q.
+#
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
 #                              rendering. Until G2-05 it also held both Q-IR
@@ -216,6 +228,64 @@ support compiler/kir-contracts.rkt 0
 support compiler/lang/g2s-table.rkt 0
 support compiler/lang/g2s-coverage.rkt 0
 support compiler/lang/g2s-gen.rkt 0
+support compiler/lang/kernel-sound.rkt 0
+support compiler/lang/g2s-decl.rkt 0
+support compiler/lang/g2s-kx.rkt 0
+checked lang/shen/kernel/values.shen compiler/lang/kernel-sound.rkt checks/mutants/KS-1.patch
+checked lang/shen/kernel/terms.shen compiler/lang/g2s-kx.rkt checks/mutants/KX-1.patch
+checked lang/shen/kernel/int64.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-0.patch
+checked lang/shen/kernel/text.shen compiler/lang/g2s-kx.rkt checks/mutants/TXT-1.patch
+checked lang/shen/kernel/printer.shen compiler/lang/g2s-kx.rkt checks/mutants/PR-1.patch
+checked lang/shen/kernel/forms.shen compiler/lang/g2s-kx.rkt checks/mutants/DF-1.patch
+out lang/shen/kx/prelude.kx.shen
+out lang/shen/kx/c7-k12.kx.shen
+out lang/shen/kx/labels.rktd
+out lang/shen/kx/cases/bad-coll-fail.kx.shen
+out lang/shen/kx/cases/call-argtype-fail.kx.shen
+out lang/shen/kx/cases/call-arity-fail.kx.shen
+out lang/shen/kx/cases/call-nary-pass.kx.shen
+out lang/shen/kx/cases/call-result-fail.kx.shen
+out lang/shen/kx/cases/defn-fits-pass.kx.shen
+out lang/shen/kx/cases/defn-plus-fail.kx.shen
+out lang/shen/kx/cases/defn-unknown.kx.shen
+out lang/shen/kx/cases/dml-out-fail.kx.shen
+out lang/shen/kx/cases/em-lp1-fail.kx.shen
+out lang/shen/kx/cases/em01-fail.kx.shen
+out lang/shen/kx/cases/em01-pass.kx.shen
+out lang/shen/kx/cases/em05-fail.kx.shen
+out lang/shen/kx/cases/em05-pass.kx.shen
+out lang/shen/kx/cases/em07-fail.kx.shen
+out lang/shen/kx/cases/em10-fail.kx.shen
+out lang/shen/kx/cases/em10-pass.kx.shen
+out lang/shen/kx/cases/g1-fail.kx.shen
+out lang/shen/kx/cases/kx1-fail.kx.shen
+out lang/shen/kx/cases/kx1-pass.kx.shen
+out lang/shen/kx/cases/kx2-antijoin-pass.kx.shen
+out lang/shen/kx/cases/lock-out-fail.kx.shen
+out lang/shen/kx/cases/lock-tx-pass.kx.shen
+out lang/shen/kx/cases/op-create-pass.kx.shen
+out lang/shen/kx/cases/optnl-cmp-fail.kx.shen
+out lang/shen/kx/cases/optnl-cmp-pass.kx.shen
+out lang/shen/kx/cases/optnl-insert-fail.kx.shen
+out lang/shen/kx/cases/optnl-insert-pass.kx.shen
+out lang/shen/kx/cases/optnl-res-pass.kx.shen
+out lang/shen/kx/cases/qm00-fail.kx.shen
+out lang/shen/kx/cases/qm00-pass.kx.shen
+out lang/shen/kx/cases/qm01-fail.kx.shen
+out lang/shen/kx/cases/qm01-pass.kx.shen
+out lang/shen/kx/cases/qm02-fail.kx.shen
+out lang/shen/kx/cases/qm02-pass.kx.shen
+out lang/shen/kx/cases/qm11-fail.kx.shen
+out lang/shen/kx/cases/qm11-pass.kx.shen
+out lang/shen/kx/cases/qm28-fail.kx.shen
+out lang/shen/kx/cases/qm29-fail.kx.shen
+out lang/shen/kx/cases/qm29-pass.kx.shen
+out lang/shen/kx/cases/qm36-fail.kx.shen
+out lang/shen/kx/cases/qm36-pass.kx.shen
+out lang/shen/kx/cases/qm40-fail.kx.shen
+out lang/shen/kx/cases/qm40-pass.kx.shen
+out lang/shen/kx/cases/sw-catch-pass.kx.shen
+out lang/shen/kx/cases/sw2-fail.kx.shen
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt
 untrusted compiler/spec-compat.rkt

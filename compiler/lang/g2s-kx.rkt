@@ -1,0 +1,328 @@
+#lang racket/base
+;; KX-lite runner and the Shen-kernel differentials (G2S-03; G2S-DESIGN §2.4 items 3-4, §2.6;
+;; G2S-R1 verdict mapping). tcb-report class: support.
+;;
+;; Suites (all run by default; `--suite NAME` runs one):
+;;   kx        every case of lang/shen/kx/cases/ (prepended with lang/shen/kx/prelude.kx.shen) is
+;;             typed by the pinned Shen under (tc +) with (maxinferences 3000000); the verdict must
+;;             equal its hand label in lang/shen/kx/labels.rktd, in both directions. Labels also
+;;             carry the disposition of every QM/KM/EM id of G2-DAG (twin case, value differential
+;;             or no Shen schema, with the reason); the disposition list must cover exactly the id
+;;             set recorded there, and every twin must name existing pass/fail cases.
+;;   c7        the closed K12 excerpt lang/shen/kx/c7-k12.kx.shen must type, its inference count
+;;             is recorded and must be <= 3000000 (the completed module is G2S-11's to re-measure)
+;;   int64     limb arithmetic (lang/shen/kernel/int64.shen) against Racket exact integers over
+;;             the boundary decimals (+-2^63, +-2^61, +-2^31 ...): parse, print, add, sub, compare
+;;   text      k.txt-attrs / pad / trim (lang/shen/kernel/text.shen) against Racket over UTF-8
+;;   printer   the Shen canonical printer (printer.shen) against sir-canonical (g2s-table.rkt)
+;;             printed here, over every form of the corpus
+;;   sound     compiler/lang/kernel-sound.rkt over the kernel files
+;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red
+;;
+;; Verdict mapping (G2S-R1): PASS iff exit 0, this run's sentinel nonce printed, and no
+;; "type error" / "maximum inferences" text; "maximum inferences" or a g2s.unknown-guard is
+;; UNKNOWN; anything else is FAIL. UNKNOWN equals no label but `unknown`, so it is KX red.
+;; The shen binary: $SHEN_BIN, else shen-jit on PATH (the flake's g2s check puts the pinned one
+;; there). The stale local 43.4 build is never evidence (G2S-R3): (version) must be 43.7.
+;;
+;;   racket compiler/lang/g2s-kx.rkt [--suite S] [--root DIR] [--keep DIR]
+(require racket/list racket/string racket/file racket/port racket/system racket/runtime-path racket/match
+         "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt")
+(provide verdict-of int64-cases text-cases racket-print)
+
+(define-runtime-path here-dir ".")
+(define root (make-parameter (simplify-path (build-path here-dir 'up 'up))))
+(define (R . ps) (apply build-path (root) ps))
+(define kernel-files '("int64.shen" "text.shen" "values.shen" "terms.shen" "printer.shen" "forms.shen"))
+(define (kernel-path f) (R "lang" "shen" "kernel" f))
+
+(define (shen-bin)
+  (or (getenv "SHEN_BIN")
+      (let ([p (find-executable-path "shen-jit")]) (and p (path->string p)))
+      (error 'g2s-kx "no shen-jit: set SHEN_BIN or run inside the g2s check (UNKNOWN, never PASS)")))
+
+;; run shen-jit eval with arguments; -> (values exit-code output)
+(define (run-shen args #:timeout [secs 120])
+  (define-values (sp out in err) (apply subprocess #f #f 'stdout (shen-bin) "eval" args))
+  (close-output-port in)
+  (define o (port->string out))
+  (unless (sync/timeout secs sp) (subprocess-kill sp #t))
+  (subprocess-wait sp)
+  (close-input-port out)
+  (values (subprocess-status sp) o))
+
+(define (nonce) (format "g2s-sentinel-~a-~a" (current-milliseconds) (random 1000000000)))
+
+(define (verdict-of code out sentinel)
+  (cond
+    [(regexp-match? #rx"maximum inferences|g2s[.]unknown-guard" out) 'unknown]
+    [(and (eqv? code 0) (string-contains? out sentinel) (not (regexp-match? #rx"type error" out))) 'pass]
+    [else 'fail]))
+
+(define (inferences out)
+  (define ms (regexp-match* #rx"typechecked in ([0-9]+) inferences" out #:match-select cadr))
+  (if (null? ms) 0 (string->number (last ms))))
+
+;; ---------------------------------------------------------------- typing one module
+(define (gen-dir!)
+  (define d (make-temporary-directory "g2s-kx-~a"))
+  (write-outputs (read-table) d)
+  d)
+
+(define (type-module module-path gen)
+  (define-values (pp dp) (write-decls (read-table) module-path gen))
+  (define s (nonce))
+  (define args
+    (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) kernel-files)
+            (list "-l" (path->string pp) "-e" "(tc +)" "-e" "(maxinferences 3000000)"
+                  "-l" (path->string (build-path gen "g2s-kernel-schemata.shen")) "-l" (path->string dp)
+                  "-e" "(tc -)" "-e" "(set g2s.active true)" "-e" "(tc +)"
+                  "-l" (path->string module-path) "-e" (format "(print ~a)" s))))
+  (define-values (code out) (run-shen args))
+  (values (verdict-of code out s) (inferences out) out))
+
+(define (read-labels) (call-with-input-file (R "lang" "shen" "kx" "labels.rktd") read))
+
+(define (case-module name gen)
+  (define p (build-path gen (string-append name ".kx.shen")))
+  (call-with-output-file p #:exists 'truncate
+    (lambda (o)
+      (write-bytes (file->bytes (R "lang" "shen" "kx" "prelude.kx.shen")) o)
+      (write-bytes (file->bytes (R "lang" "shen" "kx" "cases" (string-append name ".kx.shen"))) o)))
+  p)
+
+(define (suite-kx gen)
+  (define L (read-labels))
+  (define cases (cdr (assq 'cases L)))
+  (define files (sort (for/list ([f (directory-list (R "lang" "shen" "kx" "cases"))]
+                                 #:when (regexp-match? #rx"[.]kx[.]shen$" (path->string f)))
+                        (regexp-replace #rx"[.]kx[.]shen$" (path->string f) ""))
+                      string<?))
+  (define problems '())
+  (define (bad! fmt . xs) (set! problems (cons (apply format fmt xs) problems)))
+  (unless (equal? (sort (map (lambda (c) (symbol->string (car c))) cases) string<?) files)
+    (bad! "labels and case files differ: ~a" (remove* (map (lambda (c) (symbol->string (car c))) cases) files)))
+  (define max-inf 0)
+  (for ([c cases])
+    (define name (symbol->string (car c)))
+    (define want (cadr c))
+    (define-values (v n out) (if (member name files) (type-module (case-module name gen) gen) (values 'missing 0 "")))
+    (set! max-inf (max max-inf n))
+    (printf "KX ~a label=~a shen=~a inferences=~a\n" name want v n)
+    (unless (eq? v want) (bad! "~a: label ~a, Shen ~a" name want v)))
+  ;; dispositions: exactly the recorded G2-DAG id set; twins name existing cases
+  (define ids (cdr (assq 'g2-dag-ids L)))
+  (define disp (cdr (assq 'dispositions L)))
+  (unless (equal? (sort (map car disp) symbol<?) (sort ids symbol<?))
+    (bad! "dispositions ~a do not equal the G2-DAG id set" (remove* ids (map car disp))))
+  (for ([d disp])
+    (match d
+      [(list id 'twin cs ...) (for ([c cs]) (unless (assq c cases) (bad! "~a: twin ~a has no case" id c)))
+                              (unless (and (ormap (lambda (c) (eq? (cadr (assq c cases)) 'fail)) (filter (lambda (c) (assq c cases)) cs))) (bad! "~a: no fail twin" id))]
+      [(list id 'differential suite (? string?)) (void)]
+      [(list id 'no-schema (? string?)) (void)]
+      [_ (bad! "malformed disposition ~s" d)]))
+  (printf "KX cases=~a dispositions=~a twins=~a max-inferences=~a\n" (length cases) (length disp)
+          (length (filter (lambda (d) (eq? (cadr d) 'twin)) disp)) max-inf)
+  (reverse problems))
+
+(define (suite-c7 gen)
+  (define-values (v n out) (type-module (R "lang" "shen" "kx" "c7-k12.kx.shen") gen))
+  (printf "C7 K12-closed verdict=~a inferences=~a (maxinferences 3000000)\n" v n)
+  (append (if (eq? v 'pass) '() (list (format "c7: Shen ~a\n~a" v (tail-lines out 15))))
+          (if (<= n 3000000) '() (list (format "c7: ~a inferences > 3M" n)))))
+(define (tail-lines s k) (let ([ls (string-split s "\n")]) (string-join (take-right ls (min k (length ls))) "\n")))
+
+;; ---------------------------------------------------------------- value differentials
+(define i64-lo (- (expt 2 63))) (define i64-hi (sub1 (expt 2 63)))
+(define (int64-values)
+  (remove-duplicates
+   (append* (for/list ([b (list 0 1 2 31 32 52 53 60 61 62 63)])
+              (define x (expt 2 b))
+              (list x (sub1 x) (add1 x) (- x) (- (sub1 x)) (- (add1 x)))))))
+(define (in64 n) (<= i64-lo n i64-hi))
+(define (int64-cases)
+  (define vs (filter in64 (int64-values)))
+  (define picks (filter in64 (list 0 1 -1 (expt 2 31) (sub1 (expt 2 31)) (expt 2 61) (sub1 (expt 2 61)) (- (expt 2 61))
+                                   (- 1 (expt 2 61)) (expt 2 62) i64-hi i64-lo (- i64-hi 50) 50 (expt 2 32) (- (expt 2 32)))))
+  (append
+   (for/list ([a vs]) (list (format "(k.to-string (i64 ~s))" (number->string a)) (number->string a)))
+   (for*/list ([a picks] [b picks] [op '(add sub)])
+     (define r ((if (eq? op 'add) + -) a b))
+     (list (format "(trap-error (k.to-string (k.~a (i64 ~s) (i64 ~s))) (/. E \"RANGE\"))" op (number->string a) (number->string b))
+           (if (in64 r) (number->string r) "RANGE")))
+   (for*/list ([a picks] [b picks] [op '(lt le eq gt ge ne)])
+     (define r (case op [(lt) (< a b)] [(le) (<= a b)] [(eq) (= a b)] [(gt) (> a b)] [(ge) (>= a b)] [(ne) (not (= a b))]))
+     (list (format "(str (k.~a (i64 ~s) (i64 ~s)))" op (number->string a) (number->string b)) (if r "true" "false")))
+   (for/list ([s '("" "-0" "01" "+1" "1a" "9223372036854775808" "-9223372036854775809")])
+     (list (format "(trap-error (k.to-string (i64 ~s)) (/. E \"REJECT\"))" s) "REJECT"))))
+
+(define (text-cases)
+  (define ss (list "" "a" "abc  " "\u00e9t\u00e9 " "a\u20acb" "\U1F600x " "  pad\t" "\u00ff\u00ff"))
+  (append
+   (for/list ([s ss])
+     (define bs (string->bytes/utf-8 s))
+     (define trail (let loop ([i (sub1 (bytes-length bs))] [n 0]) (if (and (>= i 0) (= (bytes-ref bs i) 32)) (loop (sub1 i) (add1 n)) n)))
+     (define mx (for/fold ([m 0]) ([c s]) (max m (char->integer c))))
+     (list (format "(make-string \"~~A\" (k.txt-attrs ~a))" (shen-str s)) (format "[~a ~a ~a ~a]" (string-length s) (bytes-length bs) trail mx)))
+   (for*/list ([s '("7" "12345" "")] [n '(0 3 4)] [p '("0" "ab")])
+     (define bs (string->bytes/utf-8 s)) (define pb (string->bytes/utf-8 p))
+     (define need (- n (bytes-length bs)))
+     (define pad (if (<= need 0) #"" (subbytes (apply bytes-append (for/list ([i (in-range (add1 need))]) pb)) 0 need)))
+     (list (format "(k.pad-left-nontrunc ~a ~a ~a)" (shen-str s) n (shen-str p)) (bytes->string/utf-8 (bytes-append pad bs))))
+   (for/list ([s '("  a b \t" "\n\rx\u0000" "" "   ")])
+     (define ws '(32 9 10 13 0 11))
+     (define bs (bytes->list (string->bytes/utf-8 s)))
+     (define (drop l) (dropf l (lambda (b) (memv b ws))))
+     (list (format "(k.trim ~a)" (shen-str s)) (bytes->string/utf-8 (list->bytes (reverse (drop (reverse (drop bs))))))))))
+
+;; a Shen string literal: control characters as c#N; (Shen strings have no backslash escapes)
+(define (shen-str s)
+  (string-append "\"" (apply string-append (for/list ([c s]) (if (or (< (char->integer c) 32) (memv c '(#\" #\~)))
+                                                               (format "c#~a;" (char->integer c)) (string c)))) "\""))
+(define (value-diff name cases files)
+  (define tmp (make-temporary-file "g2s-diff-~a.shen"))
+  (define marks (for/list ([i (in-range (length cases))]) (format "@@~a@@" i)))
+  (call-with-output-file tmp #:exists 'truncate
+    (lambda (o)
+      (for ([c cases] [m marks])
+        (fprintf o "(do (pr ~s (stoutput)) (pr ~a (stoutput)) (pr ~s (stoutput)) (nl))\n" (string-append "S" m) (car c) (string-append "E" m)))))
+  (define s (nonce))
+  (define-values (code out)
+    (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) files)
+                      (list "-l" (path->string tmp) "-e" (format "(print ~a)" s)))))
+  (define problems
+    (for/list ([c cases] [m marks]
+               #:unless (let ([r (regexp-match (pregexp (string-append (regexp-quote (string-append "S" m)) "(.*?)" (regexp-quote (string-append "E" m)))) out)])
+                          (and r (equal? (cadr r) (cadr c)))))
+      (define r (regexp-match (pregexp (string-append (regexp-quote (string-append "S" m)) "(.*?)" (regexp-quote (string-append "E" m)))) out))
+      (format "~a: ~a => Shen ~s, Racket ~s" name (car c) (and r (cadr r)) (cadr c))))
+  (printf "~a cases=~a mismatches=~a\n" name (length cases) (length problems))
+  (if (and (eqv? code 0) (string-contains? out s)) problems
+      (cons (format "~a: shen run failed (exit ~a)\n~a" name code (tail-lines out 10)) problems)))
+
+;; ---------------------------------------------------------------- printer differential
+(define (racket-print x)
+  (cond [(null? x) "()"]
+        [(pair? x) (string-append "(" (string-join (map racket-print x) " ") ")")]
+        [(string? x) (racket-print (cons 'text (map char->integer (string->list x))))]
+        [else (format "~a" x)]))
+(define (unbracket x) (cond [(bracket? x) (map unbracket (bracket-items x))] [(pair? x) (map unbracket x)] [else x]))
+(define (no-braces? x) (cond [(pair? x) (andmap no-braces? x)] [(bracket? x) (andmap no-braces? (bracket-items x))]
+                             [else (not (memq x '(|{| |}|)))]))
+
+(define (suite-printer gen)
+  (define t (read-table))
+  ;; forms of the prelude, every case and the C7 fixture; defn signatures ({ ... }) are read by
+  ;; Shen as type syntax, not data, so forms containing braces are excluded (G-READ, G2S-04a,
+  ;; compares whole modules through both readers)
+  (define srcs (append (list (R "lang" "shen" "kx" "prelude.kx.shen") (R "lang" "shen" "kx" "c7-k12.kx.shen"))
+                       (for/list ([f (sort (map path->string (directory-list (R "lang" "shen" "kx" "cases"))) string<?)]) (R "lang" "shen" "kx" "cases" f))))
+  (define forms (filter no-braces? (append-map (lambda (p) (read-shen-forms (file->bytes p))) srcs)))
+  (define tmp (make-temporary-file "g2s-print-~a.shen"))
+  (call-with-output-file tmp #:exists 'truncate
+    (lambda (o) (for ([p srcs]) (for ([f (read-shen-forms (file->bytes p))] #:when (no-braces? f))
+                                  (fprintf o "(g2s-print ~a)\n" (shen-text f))))))
+  (define s (nonce))
+  (define-values (code out)
+    (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) kernel-files)
+                      (list "-l" (path->string tmp) "-e" (format "(print ~a)" s)))))
+  (define shen-lines (for/list ([l (string-split out "\n")] #:when (regexp-match? #rx"^SIR " l)) (substring l 4)))
+  (define racket-lines (for/list ([f forms]) (racket-print (sir-canonical t (unbracket f)))))
+  (define mism (for/list ([a shen-lines] [b racket-lines] [i (in-naturals)] #:unless (equal? a b)) (format "printer form ~a:\n  shen   ~a\n  racket ~a" i a b)))
+  (printf "printer forms=~a shen-lines=~a mismatches=~a\n" (length racket-lines) (length shen-lines) (length mism))
+  (append (if (= (length shen-lines) (length racket-lines)) '() (list (format "printer: ~a Shen lines for ~a forms" (length shen-lines) (length racket-lines))))
+          (take mism (min 5 (length mism)))
+          (if (and (eqv? code 0) (string-contains? out s)) '() (list (format "printer: shen run failed\n~a" (tail-lines out 10))))))
+;; re-emit a read form as Shen source text (brackets kept as brackets)
+(define (shen-text x)
+  (cond [(bracket? x) (string-append "[" (string-join (map shen-text (bracket-items x)) " ") "]")]
+        [(null? x) "()"]
+        [(pair? x) (string-append "(" (string-join (map shen-text x) " ") ")")]
+        [(string? x) (string-append "\"" x "\"")]
+        [else (format "~a" x)]))
+
+(define (suite-sound)
+  (define o (open-output-string))
+  (define-values (n wf fails skips vac killed live)
+    (check-files (for/list ([f '("values.shen" "terms.shen")]) (kernel-path f)) '() #:out o))
+  (display (get-output-string o))
+  (if (and (zero? wf) (zero? fails) (zero? skips) (zero? vac) (null? live) (positive? killed)) '()
+      (list (format "kernel-sound red: wf=~a fail=~a skip=~a vacuous=~a ks1-survivors=~a" wf fails skips vac (length live)))))
+
+(define (suite-version)
+  (define-values (code out) (run-shen (list "-e" "(version)")))
+  (if (regexp-match? #rx"43[.]7" out) '() (list (format "shen (version) is not 43.7: ~a (G2S-R3: never evidence)" (string-trim out)))))
+
+;; ---------------------------------------------------------------- mutants
+;; each patch must turn the named suite red on a scratch copy of the tree
+(define mutants
+  '(("KX-1" kx) ("KX-2" kx) ("EM-LP1" kx) ("SG-1" kx) ("DF-1" kx) ("SM-0" int64) ("TXT-1" text)
+    ("PR-1" printer) ("KS-1" sound) ("KS-2" sound)))
+(define (racket-exe)
+  (define e (find-system-path 'exec-file))
+  (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
+(define (suite-mutants)
+  (for/list ([m mutants]
+             #:unless
+             (let* ([dir (make-temporary-directory "g2s-mut-~a")]
+                    [_ (for ([d '("lang" "compiler" "checks")] #:when (directory-exists? (R d)))
+                         (copy-directory/files (R d) (build-path dir d)))]
+                    ;; the check's source is a read-only store path: make the copy writable
+                    [_ (for ([f (in-directory dir)]) (file-or-directory-permissions f (if (directory-exists? f) #o755 #o644)))]
+                    [patched (parameterize ([current-directory dir])
+                               (system* (find-executable-path "patch") "-s" "-p1" "-i" (path->string (R "checks" "mutants" (string-append (car m) ".patch")))))]
+                    ;; red = the child ran the suite to completion and reported RED (an exec
+                    ;; failure or a crash is not a kill)
+                    [child-out (and patched
+                                    (parameterize ([current-directory dir])
+                                      (with-output-to-string
+                                        (lambda () (system* (racket-exe) (path->string (build-path dir "compiler" "lang" "g2s-kx.rkt"))
+                                                            "--suite" (symbol->string (cadr m)))))))]
+                    [red (and child-out (regexp-match? #rx"(?m:^g2s-kx: RED)" child-out))])
+               (printf "MUTANT ~a (~a): ~a\n" (car m) (cadr m) (cond [(not patched) "PATCH-FAILED"] [red "killed"] [else "SURVIVED"]))
+               (delete-directory/files dir)
+               red))
+    (format "mutant ~a not killed by suite ~a" (car m) (cadr m))))
+
+(module+ main
+  (define suite #f)
+  (command-line #:program "g2s-kx"
+                #:once-each
+                [("--suite") s "run one suite" (set! suite (string->symbol s))]
+                [("--root") d "tree root" (root (simplify-path (path->complete-path d)))])
+  (define gen (gen-dir!))
+  (define all '(version kx c7 int64 text printer sound mutants))
+  (define problems
+    (append*
+     (for/list ([s (if suite (list suite) all)])
+       (case s
+         [(version) (suite-version)]
+         [(kx) (suite-kx gen)]
+         [(c7) (suite-c7 gen)]
+         [(int64) (value-diff "int64" (int64-cases) '("int64.shen"))]
+         [(text) (value-diff "text" (text-cases) '("int64.shen" "text.shen"))]
+         [(printer) (suite-printer gen)]
+         [(sound) (suite-sound)]
+         [(mutants) (suite-mutants)]
+         [else (list (format "unknown suite ~a" s))]))))
+  (delete-directory/files gen)
+  (for ([p problems]) (printf "RED ~a\n" p))
+  (printf "g2s-kx: ~a\n" (if (null? problems) "GREEN" (format "RED (~a)" (length problems))))
+  (exit (if (null? problems) 0 1)))
+(require racket/cmdline)
+
+(module+ test
+  (require rackunit)
+  ;; G2S-R1 verdict mapping (no Shen needed)
+  (check-eq? (verdict-of 0 "ok\nS1\n" "S1") 'pass)
+  (check-eq? (verdict-of 0 "type error in rule 1 of f\nS1" "S1") 'fail)          ; SB-1 shape
+  (check-eq? (verdict-of 0 "ok\n" "S1") 'fail)                                    ; SB-3: no sentinel
+  (check-eq? (verdict-of 1 "maximum inferences exceeded" "S1") 'unknown)          ; SB-2
+  (check-eq? (verdict-of 1 "g2s.unknown-guard: t255" "S1") 'unknown)
+  (check-eq? (verdict-of 1 "S1" "S1") 'fail)
+  ;; the differential case generators include the boundaries
+  (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) (number->string (- (expt 2 63))))))
+  (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) "RANGE")))
+  (check-true (for/or ([c (text-cases)]) (string-contains? (car c) "\U1F600")))
+  (check-equal? (racket-print '(and a "\u00e9" 7)) "(and a (text 233) 7)"))

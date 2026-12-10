@@ -1,0 +1,13 @@
+G2S-03 mutant SM-0: k.add uses raw + instead of limb addition.
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/int64.shen	2026-12-09 23:15:25
++++ b/lang/shen/kernel/int64.shen	2026-12-09 23:15:25
+@@ -44,7 +44,7 @@
+ 
+ (define k.check-h W H -> (if (or (< H -2147483648) (> H 2147483647)) (k.range-error W) H))
+ 
+-(define k.add X Y -> (k.add-limbs (k.limbs X) (k.limbs Y)))
++(define k.add X Y -> (+ X Y))
+ (define k.add-limbs [H1 L1] [H2 L2] ->
+   (let L (+ L1 L2)
+        C (if (>= L (k.b32)) 1 0)

@@ -1,0 +1,13 @@
+G2S-03 mutant KS-1: g2s-text loses its X : string premise (a premise-weakening mutant; kernel-sound also kills
+every one-premise-dropped mutant of every rule in process).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/values.shen	2026-12-09 23:17:27
++++ b/lang/shen/kernel/values.shen	2026-12-09 23:17:27
+@@ -53,7 +53,6 @@
+ \\ (a 1267 mix is a type error).
+ (datatype g2s-text
+   if (k.coll-known? C)
+-  X : string;
+   _____________________
+   [txt C X] : (text C);)
+ 

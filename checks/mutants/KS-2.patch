@@ -1,0 +1,12 @@
+G2S-03 mutant KS-2: the T-RANGE guard of a 32-bit signed type is off by one at 2^31-1.
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/compiler/lang/g2s-gen.rkt	2026-12-09 23:15:25
++++ b/compiler/lang/g2s-gen.rkt	2026-12-09 23:15:25
+@@ -52,6 +52,7 @@
+   (cond
+     [(or (> h lb) (< l (- lb))) 'unknown]
+     [else
++     (set! h (if (= h 2147483647) 2147483648 h))
+      (define in (format "(k.in? X ~a ~a) : verified" l h))
+      (define p0 (format "if (k.lit-in? X ~a ~a)" l h))
+      (define p1 (format "X : i64; ~a;" in))
