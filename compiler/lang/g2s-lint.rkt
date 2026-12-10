@@ -840,12 +840,12 @@ END-OF-K12
   (check-equal? (codes (body "(let x \"[0-9]+ {} | \\\\ not a comment\")")) '() "brackets inside a string")
   (check-equal? (codes (m "\\\\ (define x 1) [ 1e3 \"c#34;\"\n\\* (eval y) *\\\n")) '() "comments are skipped")
   ;; binding positions are not calls: an unknown binder name is fine, the same name as a call is not
-  (check-equal? (codes (body "(insert ins issue (values (frobnicate 1)))")) '())
+  (check-equal? (codes (body "(insert ins issue (values (frobnicate 1)))")) '() "binding: values names are not calls")
   (check-equal? (codes (body "(insert ins issue (values (a (frobnicate 1))))")) '(unknown-head))
-  (check-equal? (codes (body "(read-one r q (frobnicate 1) (or (fail server-error)))")) '())
-  (check-equal? (codes (body "(fail db-rejected (cause s))")) '())
+  (check-equal? (codes (body "(read-one r q (frobnicate 1) (or (fail server-error)))")) '() "binding: read-one argument tuple")
+  (check-equal? (codes (body "(fail db-rejected (cause s))")) '() "binding: fail arguments")
   (check-equal? (codes (body "(fail db-rejected (cause (frobnicate s)))")) '(unknown-head))
-  (check-equal? (codes (body "(insert i t (values) (on (sql-err s) (fail db-rejected (cause s))))")) '())
+  (check-equal? (codes (body "(insert i t (values) (on (sql-err s) (fail db-rejected (cause s))))")) '() "binding: the on pattern")
   ;; imports supply callables
   (check-equal? (codes (body "(let x (issue-response-v3 y))")) '(unknown-head))
   (check-equal? (codes (body "(let x (issue-response-v3 y))") #:callables '(issue-response-v3)) '())
