@@ -164,6 +164,15 @@
 # twins upd-where-ambig/upd-*shadow-col/arg/upd-colref/page-rowtable/page-respond; mutants KX-6
 # (rewritten: column-first restored), KX-9 (in-scope-first), KX-10 (read-page (qpage T)), KX-11 (map
 # (prow T)) killed by the KX suite. The new KX cases are `out`.
+# G2S-03c rev 4: forms.shen collects the (on (sql-err S) ARM) binder S as a body binder (a DML in an
+# on-arm with a column S REJECTs a bare S), and renames the map row binder to a fresh symbol inside
+# its body (no capture by an op input or body binder of the same name). g2s-decl.rkt's page-row-table
+# holds the ruled (page (row T)) agreement decision; it stays support, as the generator of the column
+# typing rules already is. Mutants KX-12 (on-arm binder not collected; upd-errshadow-fail/-ins-fail),
+# KX-13 (map binder not hygienic; page-maphyg-fail/-res-fail) and KX-14 (g2s-decl.rkt page-row-table
+# ignores the agreement; page-rowtable-fail) are killed by the KX suite. The KX cases upd-shadow-pass,
+# upd-vshadow-pass and upd-lshadow-pass (relabelled fail in rev 3) are renamed *-ambig-fail. The new KX
+# cases are `out`.
 #
 # G2S-02 (G2S-DESIGN §1.1, §1.2): the lint compiler/lang/g2s-lint.rkt is support, new at
 # G2S-02 (baseline 0), as G2S-DESIGN §1.1 classes it. It reads module bytes and the construct
@@ -351,14 +360,14 @@ out lang/shen/kx/cases/upd-out-fail.kx.shen
 out lang/shen/kx/cases/upd-pass.kx.shen
 out lang/shen/kx/cases/upd-res-fail.kx.shen
 out lang/shen/kx/cases/upd-shadow-fail.kx.shen
-out lang/shen/kx/cases/upd-shadow-pass.kx.shen
+out lang/shen/kx/cases/upd-shadow-ambig-fail.kx.shen
 out lang/shen/kx/cases/upd-swallow-pass.kx.shen
 out lang/shen/kx/cases/upd-type-fail.kx.shen
 out lang/shen/kx/cases/upd-where-fail.kx.shen
 out lang/shen/kx/cases/upd-vshadow-fail.kx.shen
-out lang/shen/kx/cases/upd-vshadow-pass.kx.shen
+out lang/shen/kx/cases/upd-vshadow-ambig-fail.kx.shen
 out lang/shen/kx/cases/upd-lshadow-fail.kx.shen
-out lang/shen/kx/cases/upd-lshadow-pass.kx.shen
+out lang/shen/kx/cases/upd-lshadow-ambig-fail.kx.shen
 out lang/shen/kx/cases/upd-opt-fail.kx.shen
 out lang/shen/kx/cases/del-touch-fail.kx.shen
 out lang/shen/kx/cases/upd-shadow-col-pass.kx.shen
@@ -373,6 +382,14 @@ out lang/shen/kx/cases/upd-where-ambig1-fail.kx.shen
 out lang/shen/kx/cases/upd-where-ambig-pass.kx.shen
 out lang/shen/kx/cases/page-rowtable-fail.kx.shen
 out lang/shen/kx/cases/page-respond-fail.kx.shen
+out lang/shen/kx/cases/upd-errshadow-fail.kx.shen
+out lang/shen/kx/cases/upd-errshadow-ins-fail.kx.shen
+out lang/shen/kx/cases/upd-errshadow-col-pass.kx.shen
+out lang/shen/kx/cases/upd-errshadow-ins-col-pass.kx.shen
+out lang/shen/kx/cases/page-maphyg-fail.kx.shen
+out lang/shen/kx/cases/page-maphyg-pass.kx.shen
+out lang/shen/kx/cases/page-maphyg-res-fail.kx.shen
+out lang/shen/kx/cases/page-maphyg-res-pass.kx.shen
 support compiler/lang/g2s-lint.rkt 0
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt

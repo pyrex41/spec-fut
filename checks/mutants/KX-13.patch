@@ -1,0 +1,13 @@
+G2S-03c mutant KX-13: the map row binder is not hygienic: (row R E) goes through the generic clause, so an op input named R (page-maphyg-fail: R reads the uid input) or a body binder named R (page-maphyg-res-fail: R.c reads the read-one result) captures the binder.
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/forms.shen
++++ b/lang/shen/kernel/forms.shen
+@@ -75,8 +75,6 @@
+   Env [aggs | Fs] -> [aggs | (map (/. F [(head F) (g2s.expr Env (head (tail F)))]) Fs)]
+   Env [forall-row R T S P] -> [forall-row R T S (g2s.expr Env P)]
+   Env [exists-row R T S P] -> [exists-row R T S (g2s.expr Env P)]
+-  Env [map Rs [row R E]] -> (let R2 (gensym g2s-row)
+-                               [map (g2s.expr Env Rs) [row R2 (g2s.expr [[R | R2] | (g2s.drop R Env)] E)]]) where (symbol? R)
+   Env [F | As] -> [call [fsig F] | (map (g2s.expr Env) As)] where (element? (g2s.kind F) [defn formatter])
+   Env [F | As] -> [qfn-call F | (map (g2s.expr Env) As)] where (= (g2s.kind F) qfn)
+   Env [col C] -> (g2s.dml-ref Env [col C])

@@ -1,4 +1,4 @@
-G2S-03c mutant KX-7: body binders are not collected, so a let of a column name is not in scope for DML name resolution and the bare name silently reads the column (upd-lshadow-pass: (let code c) ... (touch (code code)) types).
+G2S-03c mutant KX-7: body binders are not collected, so a let of a column name is not in scope for DML name resolution and the bare name silently reads the column (upd-lshadow-ambig-fail: (let code c) ... (touch (code code)) types).
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
 --- a/lang/shen/kernel/forms.shen
 +++ b/lang/shen/kernel/forms.shen

@@ -24,19 +24,25 @@
 ;;   disambiguate. upd-where-ambig-fail is the ruled must-fail ((= id id), input id). Its pass twin is
 ;;   upd-where-ambig-pass ((= (col id) (arg id))): the ruling's literal twin (= id (arg id)) still has a bare
 ;;   ambiguous `id` on the left, so under the ruling's own rule it REJECTs (upd-where-ambig1-fail; reported to the
-;;   orchestrator). The rev-2 shadow cases now all REJECT for ambiguity: upd-shadow-pass, upd-vshadow-pass and
-;;   upd-lshadow-pass were relabelled pass->fail, and each shadow fail is paired with a (col ...)/(arg ...) twin
+;;   orchestrator). The rev-2 shadow cases now all REJECT for ambiguity: the rev-2 pass cases upd-shadow-pass,
+;;   upd-vshadow-pass and upd-lshadow-pass were relabelled pass->fail and renamed upd-shadow-ambig-fail,
+;;   upd-vshadow-ambig-fail and upd-lshadow-ambig-fail, and each shadow fail is paired with a (col ...)/(arg ...) twin
 ;;   (upd-*shadow-col-pass, upd-*shadow-arg-pass); upd-colref-fail checks (col C) reads the column's type. Unknown
 ;;   or repeated trailing clauses, and touch on delete, have no rule (upd-opt-fail, del-touch-fail).
+;;   The (on (sql-err S) ...) binder S is in scope too: a DML inside an on-arm (of a DML or of an insert) whose
+;;   table has a column S REJECTs a bare S (upd-errshadow-fail, upd-errshadow-ins-fail; twins upd-errshadow-col-pass, upd-errshadow-ins-col-pass).
 ;;   Mutants KX-6 (column-first restored), KX-9 (in-scope-first), KX-7 (no body binders), KX-8 (trailing clauses
-;;   unchecked).
+;;   unchecked), KX-12 (the on-arm sql-err binder not collected).
 ;;   Pages: page-* (keyset, order keys, nulls-low/high, cursor/limit clauses, read-page on a page query only, page
 ;;   fields, map over page rows with the option boundary, link-header, respond headers), ord-* (standalone order).
 ;;   Ruled must-fails: page-noorder-fail and page-noclause-fail (a read-page whose query has no order);
 ;;   page-rowtable-fail ((page (row T)) disagreeing with the keyset's single `from`: no facts, read-page REJECTs;
 ;;   DECIDE 2026-12-10b). page-respond-fail: a respond clause other than one headers and one serialize.
 ;;   Mutants: KX-3 (update without assign typing), KX-4 (any relation is a keyset), KX-5 (respond headers untyped),
-;;   KX-10 (read-page without the (qpage T) premise), KX-11 (map binds a page row as (row T), not (prow T)).
+;;   KX-10 (read-page without the (qpage T) premise), KX-11 (map binds a page row as (row T), not (prow T)),
+;;   KX-13 (the map row binder is not hygienic: an op input (page-maphyg-*) or a body binder (page-maphyg-res-*)
+;;   of the same name captures it),
+;;   KX-14 (g2s-decl.rkt page-row-table ignores the (page (row T)) agreement; page-rowtable-fail).
 ((cases
   (bad-coll-fail fail g2s.fmt.f)
   (bad-coll-pass pass)
@@ -110,21 +116,25 @@
   (upd-where-fail fail g2s.op.o)
   (upd-res-fail fail g2s.op.o)
   (upd-shadow-fail fail g2s.op.o)
-  (upd-shadow-pass fail g2s.op.o)
+  (upd-shadow-ambig-fail fail g2s.op.o)
   (upd-shadow-col-pass pass)
   (upd-shadow-arg-pass pass)
   (upd-colref-fail fail g2s.op.o)
   (upd-vshadow-fail fail g2s.op.o)
-  (upd-vshadow-pass fail g2s.op.o)
+  (upd-vshadow-ambig-fail fail g2s.op.o)
   (upd-vshadow-col-pass pass)
   (upd-vshadow-arg-pass pass)
   (upd-lshadow-fail fail g2s.op.o)
-  (upd-lshadow-pass fail g2s.op.o)
+  (upd-lshadow-ambig-fail fail g2s.op.o)
   (upd-lshadow-col-pass pass)
   (upd-lshadow-arg-pass pass)
   (upd-where-ambig-fail fail g2s.op.o)
   (upd-where-ambig1-fail fail g2s.op.o)
   (upd-where-ambig-pass pass)
+  (upd-errshadow-fail fail g2s.op.o)
+  (upd-errshadow-ins-fail fail g2s.op.o)
+  (upd-errshadow-col-pass pass)
+  (upd-errshadow-ins-col-pass pass)
   (upd-opt-fail fail g2s.op.o)
   (upd-arm-pass pass)
   (upd-arm-fail fail g2s.op.o)
@@ -149,6 +159,10 @@
   (page-header-fail fail g2s.op.o)
   (page-rowtable-fail fail g2s.op.o)
   (page-respond-fail fail g2s.op.o)
+  (page-maphyg-fail fail g2s.op.o)
+  (page-maphyg-pass pass)
+  (page-maphyg-res-fail fail g2s.op.o)
+  (page-maphyg-res-pass pass)
   (ord-pass pass)
   (ord-fail fail g2s.q.qx)
  )
@@ -188,14 +202,16 @@
   (upd-where-fail upd-pass)
   (upd-res-fail upd-pass)
   (upd-shadow-fail upd-shadow-arg-pass)
-  (upd-shadow-pass upd-shadow-col-pass)
+  (upd-shadow-ambig-fail upd-shadow-col-pass)
   (upd-colref-fail upd-shadow-col-pass)
   (upd-vshadow-fail upd-vshadow-col-pass)
-  (upd-vshadow-pass upd-vshadow-arg-pass)
+  (upd-vshadow-ambig-fail upd-vshadow-arg-pass)
   (upd-lshadow-fail upd-lshadow-col-pass)
-  (upd-lshadow-pass upd-lshadow-arg-pass)
+  (upd-lshadow-ambig-fail upd-lshadow-arg-pass)
   (upd-where-ambig-fail upd-where-ambig-pass)
   (upd-where-ambig1-fail upd-where-ambig-pass)
+  (upd-errshadow-fail upd-errshadow-col-pass)
+  (upd-errshadow-ins-fail upd-errshadow-ins-col-pass)
   (upd-opt-fail upd-pass)
   (upd-arm-fail upd-arm-pass)
   (sdel-fail sdel-pass)
@@ -214,6 +230,8 @@
   (page-header-fail page-pass)
   (page-rowtable-fail page-pass)
   (page-respond-fail page-pass)
+  (page-maphyg-fail page-maphyg-pass)
+  (page-maphyg-res-fail page-maphyg-res-pass)
   (ord-fail ord-pass)
  )
  (known (defn-unknown unknown))

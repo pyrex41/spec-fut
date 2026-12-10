@@ -1,0 +1,13 @@
+G2S-03c mutant KX-14: g2s-decl.rkt page-row-table ignores the (page (row T)) agreement with the keyset single `from` and emits (qpage F) for the from table, so a read-page of a query whose declared row table disagrees types (page-rowtable-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/compiler/lang/g2s-decl.rkt
++++ b/compiler/lang/g2s-decl.rkt
+@@ -299,7 +299,7 @@
+   (define fs (remove-duplicates (walk body)))
+   (define f (and (= (length fs) 1) (null? (filter (lambda (h) (memq h '(select group join left-join distinct))) (heads body)))
+                  (car fs)))
+-  (cond [(and (pair? x) (eq? (car x) 'row) (pair? (cdr x))) (and f (eq? (cadr x) f) f)]
++  (cond [(and (pair? x) (eq? (car x) 'row) (pair? (cdr x))) f]
+         [else f]))
+ 
+ (define (query-facts name call arg-premises res)

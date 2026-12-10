@@ -329,7 +329,10 @@
     ("KX-6" kx) ("KX-7" kx) ("KX-8" kx)
     ;; G2S-03c rev 3 (DECIDE 2026-12-10b): KX-6 is now column-first restored, KX-9 in-scope-first; the
     ;; read-page (qpage T) premise and the map (prow T) binding
-    ("KX-9" kx) ("KX-10" kx) ("KX-11" kx)))
+    ("KX-9" kx) ("KX-10" kx) ("KX-11" kx)
+    ;; G2S-03c rev 4: the on-arm sql-err binder in scope, the map row binder hygienic, the g2s-decl.rkt
+    ;; page-row-table agreement check
+    ("KX-12" kx) ("KX-13" kx) ("KX-14" kx)))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))

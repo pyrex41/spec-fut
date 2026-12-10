@@ -1,4 +1,4 @@
-G2S-03c mutant KX-6: column-first restored (DECIDE 2026-12-10b forbids it): a bare name that is both a column of T and in scope reads the pre-row column, so (where (= id id)) with an input id is a tautology and types (upd-where-ambig-fail; also upd-vshadow-pass, upd-lshadow-pass, upd-shadow-pass).
+G2S-03c mutant KX-6: column-first restored (DECIDE 2026-12-10b forbids it): a bare name that is both a column of T and in scope reads the pre-row column, so (where (= id id)) with an input id is a tautology and types (upd-where-ambig-fail; also upd-vshadow-ambig-fail, upd-lshadow-ambig-fail, upd-shadow-ambig-fail).
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
 --- a/lang/shen/kernel/forms.shen
 +++ b/lang/shen/kernel/forms.shen

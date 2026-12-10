@@ -75,6 +75,8 @@
   Env [aggs | Fs] -> [aggs | (map (/. F [(head F) (g2s.expr Env (head (tail F)))]) Fs)]
   Env [forall-row R T S P] -> [forall-row R T S (g2s.expr Env P)]
   Env [exists-row R T S P] -> [exists-row R T S (g2s.expr Env P)]
+  Env [map Rs [row R E]] -> (let R2 (gensym g2s-row)
+                               [map (g2s.expr Env Rs) [row R2 (g2s.expr [[R | R2] | (g2s.drop R Env)] E)]]) where (symbol? R)
   Env [F | As] -> [call [fsig F] | (map (g2s.expr Env) As)] where (element? (g2s.kind F) [defn formatter])
   Env [F | As] -> [qfn-call F | (map (g2s.expr Env) As)] where (= (g2s.kind F) qfn)
   Env [col C] -> (g2s.dml-ref Env [col C])
@@ -82,6 +84,13 @@
   Env [F | As] -> [F | (map (g2s.expr Env) As)] where (symbol? F)
   Env S -> (g2s.sym Env S) where (symbol? S)
   Env X -> X)
+
+\\ the map row binder R is hygienic: inside E it is renamed to a fresh symbol, so neither an op input
+\\ nor a body binder named R (whose Shen hypotheses would stay visible) captures it (KX page-maphyg-*,
+\\ mutant KX-13)
+(define g2s.drop _ [] -> []
+  R [[R | _] | Al] -> (g2s.drop R Al)
+  R [B | Al] -> [B | (g2s.drop R Al)])
 
 (define g2s.sym Env S ->
   (let V (g2s.assoc S Env)
@@ -223,11 +232,14 @@
 \\ body binders, collected over the whole op body (over-approximate: a name bound anywhere in the
 \\ body is in scope for DML name resolution, so a column of the same name is ambiguous: a REJECT,
 \\ never a silent pre-row read). Each enters the op's statement Env as [N | N], a no-op for every other lookup.
+\\ The (on (sql-err S) ARM) binder S of an insert or DML on-arm is one of them (KX twins upd-errshadow-*,
+\\ mutant KX-12).
 (define g2s.binders
   [let X | _] -> [X] where (symbol? X)
   [S | Ss] -> (g2s.binders-syntax S Ss) where (= (g2s.kind S) syntax)
   [H X | Rest] -> [X | (g2s.binders-l Rest)] where (and (symbol? X) (element? H [let-port read-one read-page decode-vocab lock insert update-present update-dirty soft-delete delete collect-errors]))
   [default V _] -> [V] where (symbol? V)
+  [on [sql-err C] | Arm] -> [C | (g2s.binders-l Arm)] where (symbol? C)
   [X | Y] -> (append (g2s.binders X) (g2s.binders-l Y))
   _ -> [])
 (define g2s.binders-l [X | Y] -> (append (g2s.binders X) (g2s.binders-l Y))
