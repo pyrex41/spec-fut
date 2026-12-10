@@ -247,7 +247,7 @@ out lang/shen/kx/cases/call-nary-pass.kx.shen
 out lang/shen/kx/cases/call-result-fail.kx.shen
 out lang/shen/kx/cases/defn-fits-pass.kx.shen
 out lang/shen/kx/cases/defn-plus-fail.kx.shen
-out lang/shen/kx/cases/defn-unknown.kx.shen
+out lang/shen/kx/known/defn-unknown.kx.shen
 out lang/shen/kx/cases/dml-out-fail.kx.shen
 out lang/shen/kx/cases/em-lp1-fail.kx.shen
 out lang/shen/kx/cases/em01-fail.kx.shen
@@ -280,6 +280,7 @@ out lang/shen/kx/cases/qm11-pass.kx.shen
 out lang/shen/kx/cases/qm28-fail.kx.shen
 out lang/shen/kx/cases/qm29-fail.kx.shen
 out lang/shen/kx/cases/qm29-pass.kx.shen
+out lang/shen/kx/cases/qm32-fail.kx.shen
 out lang/shen/kx/cases/qm36-fail.kx.shen
 out lang/shen/kx/cases/qm36-pass.kx.shen
 out lang/shen/kx/cases/qm40-fail.kx.shen

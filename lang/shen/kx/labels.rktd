@@ -1,7 +1,8 @@
 ;; KX-lite labels and dispositions (G2S-03). tcb-report class: out (test corpus).
-;; (cases (NAME LABEL) ...): LABEL is the hand-labelled Shen verdict, pass | fail | unknown
-;;   (unknown only for defn-unknown: k.fits? on a type with no literal range is UNKNOWN by design,
-;;   G2S-R1; any other UNKNOWN is KX red).
+;; (cases (NAME LABEL) ...): LABEL is the hand-labelled Shen verdict, pass | fail. An UNKNOWN verdict
+;;   on a KX case is red (G2S-R1).
+;; (known (NAME VERDICT) ...): known-behaviour assertions outside KX, cases in lang/shen/kx/known/:
+;;   defn-unknown, k.fits? on a type with no literal range, must be UNKNOWN (never pass).
 ;; (g2-dag-ids ...): every QM/KM/EM id in g2/G2-DAG.md, extracted with
 ;;   grep -oE '\b(QM|KM|EM)-[0-9]+[a-z]?\b' g2/G2-DAG.md | sort -u   (65 ids; re-checked by acceptance.sh)
 ;; (dispositions (ID twin CASE ...) | (ID differential SUITE WHY) | (ID no-schema WHY)): each id with a Shen
@@ -16,7 +17,6 @@
   (call-result-fail fail)
   (defn-fits-pass pass)
   (defn-plus-fail fail)
-  (defn-unknown unknown)
   (dml-out-fail fail)
   (em-lp1-fail fail)
   (em01-fail fail)
@@ -49,6 +49,7 @@
   (qm28-fail fail)
   (qm29-fail fail)
   (qm29-pass pass)
+  (qm32-fail fail)
   (qm36-fail fail)
   (qm36-pass pass)
   (qm40-fail fail)
@@ -56,6 +57,7 @@
   (sw-catch-pass pass)
   (sw2-fail fail)
  )
+ (known (defn-unknown unknown))
  (g2-dag-ids EM-01 EM-03 EM-05 EM-06 EM-07 EM-08 EM-09 EM-10 KM-11 KM-12 KM-13 KM-14 KM-15 KM-16 KM-17 KM-18 QM-00 QM-01 QM-02 QM-03 QM-04 QM-05 QM-06 QM-07 QM-08 QM-10 QM-11 QM-12 QM-12b QM-13 QM-14 QM-15 QM-16 QM-16b QM-17 QM-18 QM-19 QM-20a QM-22 QM-23 QM-24 QM-25 QM-26 QM-27 QM-28 QM-29 QM-30 QM-31 QM-32 QM-33 QM-34 QM-35 QM-36 QM-37 QM-38 QM-39 QM-40 QM-41 QM-42 QM-43 QM-44 QM-45 QM-46 QM-47 QM-48)
  (dispositions
   (EM-01 twin em01-fail em01-pass)
@@ -106,7 +108,7 @@
   (QM-29 twin qm29-fail qm29-pass)
   (QM-30 no-schema "opaque_store compare: storage class of q-schema (G2-22b), not a Shen type")
   (QM-31 no-schema "ascii/no_ctl required-where: q-rules (G2-22b)")
-  (QM-32 no-schema "no-div-in-dml: q-rules on DML (G2-23); insert values take kernel exprs only, div is Q-IR only")
+  (QM-32 twin qm32-fail optnl-insert-pass)
   (QM-33 no-schema "unsigned-arith-proved: q-rules obligation (G2-23)")
   (QM-34 no-schema "like-param-refined: legacy refinement, q-rules (G2-26)")
   (QM-35 no-schema "ENUM ORDER BY by string: ORDER BY not in the kernel (G2-24); the Shen enum-ordering twin is QM-36")

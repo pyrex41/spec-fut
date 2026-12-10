@@ -83,12 +83,12 @@
 
 (define (read-labels) (call-with-input-file (R "lang" "shen" "kx" "labels.rktd") read))
 
-(define (case-module name gen)
+(define (case-module name gen [sub "cases"])
   (define p (build-path gen (string-append name ".kx.shen")))
   (call-with-output-file p #:exists 'truncate
     (lambda (o)
       (write-bytes (file->bytes (R "lang" "shen" "kx" "prelude.kx.shen")) o)
-      (write-bytes (file->bytes (R "lang" "shen" "kx" "cases" (string-append name ".kx.shen"))) o)))
+      (write-bytes (file->bytes (R "lang" "shen" "kx" sub (string-append name ".kx.shen"))) o)))
   p)
 
 (define (suite-kx gen)
@@ -109,7 +109,14 @@
     (define-values (v n out) (if (member name files) (type-module (case-module name gen) gen) (values 'missing 0 "")))
     (set! max-inf (max max-inf n))
     (printf "KX ~a label=~a shen=~a inferences=~a\n" name want v n)
+    (unless (memq want '(pass fail)) (bad! "~a: KX label must be pass or fail, not ~a" name want))
     (unless (eq? v want) (bad! "~a: label ~a, Shen ~a" name want v)))
+  ;; known-behaviour assertions (outside KX): the verdict must be exactly the recorded one
+  (for ([c (cdr (assq 'known L))])
+    (define name (symbol->string (car c)))
+    (define-values (v n out) (type-module (case-module name gen "known") gen))
+    (printf "KNOWN ~a expect=~a shen=~a\n" name (cadr c) v)
+    (unless (eq? v (cadr c)) (bad! "known ~a: expected ~a, Shen ~a" name (cadr c) v)))
   ;; dispositions: exactly the recorded G2-DAG id set; twins name existing cases
   (define ids (cdr (assq 'g2-dag-ids L)))
   (define disp (cdr (assq 'dispositions L)))
@@ -242,13 +249,22 @@
         [(string? x) (string-append "\"" x "\"")]
         [else (format "~a" x)]))
 
-(define (suite-sound)
+(define (suite-sound gen)
   (define o (open-output-string))
   (define-values (n wf fails skips vac killed live)
     (check-files (for/list ([f '("values.shen" "terms.shen")]) (kernel-path f)) '() #:out o))
   (display (get-output-string o))
-  (if (and (zero? wf) (zero? fails) (zero? skips) (zero? vac) (null? live) (positive? killed)) '()
-      (list (format "kernel-sound red: wf=~a fail=~a skip=~a vacuous=~a ks1-survivors=~a" wf fails skips vac (length live)))))
+  ;; WF also over the generated files (lang/shen/gen/* at check time): the call schemata and the
+  ;; per-module instances of the prelude and the C7 fixture
+  (define-values (pp1 dp1) (write-decls (read-table) (R "lang" "shen" "kx" "prelude.kx.shen") gen))
+  (define-values (pp2 dp2) (write-decls (read-table) (R "lang" "shen" "kx" "c7-k12.kx.shen") gen))
+  (define gfiles (list (build-path gen "g2s-kernel-schemata.shen") dp1 dp2))
+  (define grules (append-map (lambda (f) (parse-datatypes (file->bytes f))) gfiles))
+  (define gwf (wf-check grules))
+  (printf "kernel-sound WF over generated files: rules=~a wf-errors=~a\n" (length grules) (length gwf))
+  (for ([e gwf]) (printf "WF-FAIL ~a\n" e))
+  (if (and (zero? wf) (zero? fails) (zero? skips) (zero? vac) (null? live) (positive? killed) (null? gwf) (positive? (length grules))) '()
+      (list (format "kernel-sound red: wf=~a fail=~a skip=~a vacuous=~a ks1-survivors=~a generated-wf=~a" wf fails skips vac (length live) (length gwf)))))
 
 (define (suite-version)
   (define-values (code out) (run-shen (list "-e" "(version)")))
@@ -271,7 +287,7 @@
                     ;; the check's source is a read-only store path: make the copy writable
                     [_ (for ([f (in-directory dir)]) (file-or-directory-permissions f (if (directory-exists? f) #o755 #o644)))]
                     [patched (parameterize ([current-directory dir])
-                               (system* (find-executable-path "patch") "-s" "-p1" "-i" (path->string (R "checks" "mutants" (string-append (car m) ".patch")))))]
+                               (system* (find-executable-path "patch") "--batch" "-s" "-p1" "-i" (path->string (R "checks" "mutants" (string-append (car m) ".patch")))))]
                     ;; red = the child ran the suite to completion and reported RED (an exec
                     ;; failure or a crash is not a kill)
                     [child-out (and patched
@@ -303,7 +319,7 @@
          [(int64) (value-diff "int64" (int64-cases) '("int64.shen"))]
          [(text) (value-diff "text" (text-cases) '("int64.shen" "text.shen"))]
          [(printer) (suite-printer gen)]
-         [(sound) (suite-sound)]
+         [(sound) (suite-sound gen)]
          [(mutants) (suite-mutants)]
          [else (list (format "unknown suite ~a" s))]))))
   (delete-directory/files gen)

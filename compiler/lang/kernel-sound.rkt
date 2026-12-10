@@ -327,8 +327,6 @@
     [(list 'not q) (pouts q)]
     [_ '(bad)]))
 (define (in-pred? p n) (let ([os (pouts p)]) (and (memq n '(nn nl)) (not (memq 'bad os)) (or (eq? n 'nl) (not (memq 'U os))))))
-;; is-null on a never-NULL operand is the KX-1 defect: the reference says (pred nn) needs an nl operand
-(define (is-null-ok? a) (memq 'null (outcomes a)))
 
 ;; claims (2-valued props)
 (define (in-prop? p)
@@ -502,13 +500,25 @@
 
 (define (vars-of x) (cond [(mvar? x) (list x)] [(pair? x) (remove-duplicates (append (vars-of (car x)) (vars-of (cdr x))))] [else '()]))
 
-;; boundary integer domain (KS-2)
-(define (boundary-ints t)
-  (define bs (for*/list ([w '(8 16 24 32 64)] [s '(signed unsigned)]) (call-with-values (lambda () (range-bounds-ref w s)) list)))
-  (define tb (for/list ([r (table-rows t)] #:when (eq? (row-head r) 't-range)) r))
+;; boundary integer domain (KS-2): every admitted width of the construct table, signed and
+;; unsigned, its bounds and bounds +-1; every integer literal of a k.lit-in?/k.in? premise of the
+;; rules under test, and +-1; 0, +-1, 2, +-(2^61-1), +-2^61
+(define (boundary-ints t [rules '()])
+  (define bs (for*/list ([w (kernel-ref t 'int-widths)] [s '(signed unsigned)]) (call-with-values (lambda () (range-bounds-ref w s)) list)))
+  (define lits
+    (remove-duplicates
+     (for*/list ([r rules] [p (rule-premises r)]
+                 [c (match p
+                      [(list 'if (list 'k.lit-in? _ lo hi)) (list lo hi)]
+                      [(list 'j (list 'type 'k.in? _ lo hi) 'verified) (list lo hi)]
+                      [(list 'hyp hyps _ _) (append* (for/list ([h hyps]) (match h [(list (list 'type 'k.in? _ lo hi) 'verified) (list lo hi)] [_ '()])))]
+                      [_ '()])]
+                 #:when (exact-integer? c))
+       c)))
   (remove-duplicates
-   (append* (list 0 1 -1 2 lint (- lint) (expt 2 61) (- (expt 2 61)))
-            (for/list ([b bs]) (list (car b) (sub1 (car b)) (add1 (car b)) (cadr b) (sub1 (cadr b)) (add1 (cadr b)))))))
+   (append (list 0 1 -1 2 lint (- lint) (expt 2 61) (- (expt 2 61)))
+           (append* (for/list ([b bs]) (list (car b) (sub1 (car b)) (add1 (car b)) (cadr b) (sub1 (cadr b)) (add1 (cadr b)))))
+           (append* (for/list ([c lits]) (list c (sub1 c) (add1 c)))))))
 
 ;; sorts of metavariables, from the first type position they occur in
 (define (sorts-of r)
@@ -651,7 +661,6 @@
   (match (strip-type (subst t s)) [(list 'k.in? x lo hi) (and (or (exact-integer? x) (match x [(list 'k.i64 (? exact-integer?) (? exact-integer?)) #t] [_ #f]))
                                                               (<= lo (limb->int x) hi))] [_ #f]))
 
-(define max-instances 1500000)
 
 ;; KS-1 mutants of a rule: each premise dropped (right rules); for a left (elimination) rule,
 ;; each literal bound of its verified hypothesis narrowed by one (a narrower elimination claims
@@ -704,39 +713,48 @@
                                                               [_ #t])))
                    v))
      (values (if bad 'fail 'ok) bad (length dom))]
-    [(> n max-instances)
-     ;; shrink the largest pool (keeping its leading, most significant elements) until the
-     ;; product fits; reported as a reduced-domain obligation
-     (define ps (let loop ([ps pools])
-                  (if (<= (for/product ([p ps]) (length p)) max-instances) ps
-                      (let* ([m (apply max (map length ps))] [i (index-where ps (lambda (p) (= (length p) m)))])
-                        (loop (list-set ps i (take (list-ref ps i) (max 1 (quotient (* 3 m) 4)))))))))
-     (define-values (st cx n2) (enumerate r prems vs ps concl prem-ok?))
-     (values (if (eq? st 'ok) 'reduced st) cx n2)]
     [else (enumerate r prems vs pools concl prem-ok?)]))
 
+;; Premise-first enumeration with backtracking: the variables of premise 1 are bound and premise 1
+;; is tested before premise 2's variables are bound, and so on; the conclusion's remaining variables
+;; come last. Every assignment of the full product that satisfies all premises is reached (pruning
+;; only cuts subtrees whose bound premises already fail), so the obligation is exhaustive over the
+;; pools. A node budget turns a runaway rule into `skip` (red), never into a pass.
+(define node-budget 50000000)
 (define (enumerate r prems vs pools concl prem-ok?)
+  (define pool-of (for/hash ([v vs] [p pools]) (values v p)))
+  (define-values (concl-t concl-ty) (match concl [(list 'j t ty) (values t ty)]))
+  (define steps
+    (let loop ([ps prems] [bound '()] [acc '()])
+      (cond
+        [(null? ps)
+         (define rest (for/list ([v vs] #:unless (memq v bound)) (list 'var v)))
+         (append (reverse acc) rest)]
+        [else
+         (define new (for/list ([v (vars-of (car ps))] #:when (and (hash-ref pool-of v #f) (not (memq v bound)))) v))
+         (loop (cdr ps) (append new bound) (cons (list 'check (car ps)) (append (reverse (map (lambda (v) (list 'var v)) new)) acc)))])))
   (define n (for/product ([p pools]) (length p)))
-  (cond
-    [else
-     (define-values (concl-t concl-ty) (match concl [(list 'j t ty) (values t ty)]))
-     (let/ec k
-       (define seen 0)
-       (let loop ([vs vs] [pools pools] [s (hash)])
-         (cond
-           [(null? vs)
-            (when (for/and ([p prems]) (eq? #t (prem-ok? p s)))
-              (set! seen (add1 seen))
-              (define c (in-judgment? (strip-type (subst concl-t s)) (strip-type (subst concl-ty s))))
-              (when (eq? c 'skip) (k 'skip (format "no in-T? for ~s" concl-ty) n))
-              (unless c (k 'fail (for/list ([(a b) s]) (list a b)) n)))]
-           [else (for ([x (car pools)]) (loop (cdr vs) (cdr pools) (hash-set s (car vs) x)))]))
-       (values (if (zero? seen) 'vacuous 'ok) #f n))]))
+  (define nodes 0)
+  (let/ec k
+    (define seen 0)
+    (let loop ([st steps] [s (hash)])
+      (set! nodes (add1 nodes))
+      (when (> nodes node-budget) (k 'skip (format "node budget ~a exceeded" node-budget) n))
+      (cond
+        [(null? st)
+         (set! seen (add1 seen))
+         (define c (in-judgment? (strip-type (subst concl-t s)) (strip-type (subst concl-ty s))))
+         (when (eq? c 'skip) (k 'skip (format "no in-T? for ~s" concl-ty) n))
+         (unless c (k 'fail (for/list ([(a b) s]) (list a b)) n))]
+        [(eq? (car (car st)) 'var)
+         (define v (cadr (car st)))
+         (for ([x (hash-ref pool-of v)]) (loop (cdr st) (hash-set s v x)))]
+        [else (when (eq? #t (prem-ok? (cadr (car st)) s)) (loop (cdr st) s))]))
+    (values (if (zero? seen) 'vacuous 'ok) #f n)))
 
 ;; ---------------------------------------------------------------- driver
 (define (check-files kernel-files gen-files #:out [out (current-output-port)])
   (define t (read-table))
-  (define ints (boundary-ints t))
   ;; reference range types for the enumeration: every T-RANGE width/signedness of the construct
   ;; table gets a reference type (bounds from range-bounds-ref, not from the generator)
   (hash-clear! range-types)
@@ -755,25 +773,25 @@
   (define gen-text (string->bytes/utf-8 (decl-text t (module-decls ref-forms))))
   (define rules (append* (parse-datatypes gen-text)
                          (for/list ([f (append kernel-files gen-files)]) (parse-datatypes (file->bytes f)))))
+  (define ints (boundary-ints t rules))
   (define wf (wf-check rules))
   (for ([e wf]) (fprintf out "WF-FAIL ~a\n" e))
-  (define fails 0) (define skips 0) (define vac 0) (define reduced 0) (define ks1-killed 0) (define ks1-live '())
+  (define fails 0) (define skips 0) (define vac 0) (define ks1-killed 0) (define ks1-live '())
   (for ([r rules])
     (define-values (st cx n) (obligation-holds? r ints))
     (case st
       [(fail) (set! fails (add1 fails)) (fprintf out "OBL-FAIL ~a counterexample ~s\n" (rule-text r) cx)]
       [(skip) (set! skips (add1 skips)) (fprintf out "OBL-SKIP ~a ~a\n" (rule-text r) cx)]
       [(vacuous) (set! vac (add1 vac)) (fprintf out "OBL-VACUOUS ~a (no instance satisfies the premises)\n" (rule-text r))]
-      [(reduced) (set! reduced (add1 reduced)) (fprintf out "OBL-REDUCED ~a (pools shrunk to ~a instances)\n" (rule-text r) n)]
       [else (void)])
-    (when (memq st '(ok reduced))
+    (when (eq? st 'ok)
       (for ([m (ks1-mutants r)])
         (define-values (st2 cx2 n2) (obligation-holds? (cdr m) ints #:orig r))
         (if (eq? st2 'fail)
             (set! ks1-killed (add1 ks1-killed))
             (set! ks1-live (cons (format "~a ~a" (rule-text r) (car m)) ks1-live))))))
-  (fprintf out "kernel-sound: rules=~a wf-errors=~a obligation-fail=~a skip=~a vacuous=~a reduced=~a ks1-killed=~a ks1-survivors=~a ints=~a\n"
-           (length rules) (length wf) fails skips vac reduced ks1-killed (length ks1-live) (length ints))
+  (fprintf out "kernel-sound: rules=~a wf-errors=~a obligation-fail=~a skip=~a vacuous=~a ks1-killed=~a ks1-survivors=~a ints=~a\n"
+           (length rules) (length wf) fails skips vac ks1-killed (length ks1-live) (length ints))
   (for ([s (reverse ks1-live)]) (fprintf out "KS1-SURVIVOR ~a\n" s))
   (values (length rules) (length wf) fails skips vac ks1-killed (reverse ks1-live)))
 
