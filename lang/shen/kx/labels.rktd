@@ -19,6 +19,12 @@
 ;;   DML: upd-* (update-present/update-dirty, assign/touch as column writes, pre-row columns, the phase, the on-arm,
 ;;   affected/last-id, the G5 swallow shape, a column shadowing an op input), sdel-* (soft-delete), del-* (delete).
 ;;   Ruled must-fails: upd-col-fail (assign to a column the table lacks), upd-type-fail (assign value type).
+;;   Name resolution (G2S-03c rev 2, pending orchestrator ratification): in `where` a bare column name wins over an
+;;   in-scope name (upd-shadow-*); in assign/touch values an op input or body binder wins over the column, as in
+;;   insert values and fg-f4's (assign (code code)) (upd-vshadow-* for an input, upd-lshadow-* for a let; the
+;;   fail cases type under the column-first reading, as a silent self-assignment). Unknown or repeated trailing
+;;   clauses, and touch on delete, have no rule (upd-opt-fail, del-touch-fail).
+;;   Mutants KX-6 (values column-first), KX-7 (no body binders), KX-8 (trailing clauses unchecked).
 ;;   Pages: page-* (keyset, order keys, nulls-low/high, cursor/limit clauses, read-page on a page query only, page
 ;;   fields, map over page rows with the option boundary, link-header, respond headers), ord-* (standalone order).
 ;;   Ruled must-fails: page-noorder-fail and page-noclause-fail (a read-page whose query has no order).
@@ -89,11 +95,19 @@
   (upd-pass pass)
   (upd-col-fail fail g2s.op.o)
   (upd-type-fail fail g2s.op.o)
+  ;; DML outside a tx is REJECT under the A6/A7 discipline (as insert). Not settled semantics: the
+  ;; autocommit KERNEL-GAP (DECIDE triage pass 2, EQUIPMENT-PORT; fg-f4 C8 drafts and v3-webhooks-dlq-dev
+  ;; write with (autocommit ...)) will change this label on purpose when admitted. Same for dml-out-fail.
   (upd-out-fail fail g2s.op.o)
   (upd-where-fail fail g2s.op.o)
   (upd-res-fail fail g2s.op.o)
   (upd-shadow-fail fail g2s.op.o)
   (upd-shadow-pass pass)
+  (upd-vshadow-fail fail g2s.op.o)
+  (upd-vshadow-pass pass)
+  (upd-lshadow-fail fail g2s.op.o)
+  (upd-lshadow-pass pass)
+  (upd-opt-fail fail g2s.op.o)
   (upd-arm-pass pass)
   (upd-arm-fail fail g2s.op.o)
   (upd-swallow-pass pass)
@@ -101,6 +115,7 @@
   (sdel-fail fail g2s.op.o)
   (del-pass pass)
   (del-fail fail g2s.op.o)
+  (del-touch-fail fail g2s.op.o)
   (page-pass pass)
   (page-c5-pass pass)
   (page-noorder-fail fail g2s.q.qp)
@@ -153,9 +168,13 @@
   (upd-where-fail upd-pass)
   (upd-res-fail upd-pass)
   (upd-shadow-fail upd-shadow-pass)
+  (upd-vshadow-fail upd-vshadow-pass)
+  (upd-lshadow-fail upd-lshadow-pass)
+  (upd-opt-fail upd-pass)
   (upd-arm-fail upd-arm-pass)
   (sdel-fail sdel-pass)
   (del-fail del-pass)
+  (del-touch-fail del-pass)
   (page-noorder-fail page-pass)
   (page-noclause-fail page-pass)
   (page-key-fail page-pass)

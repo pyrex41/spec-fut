@@ -1,0 +1,13 @@
+G2S-03c mutant KX-6: assign/touch values resolve column-first (as where does): (assign (code code)) with an op input code becomes a self-assignment of the pre-row and types (upd-vshadow-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/forms.shen	2026-12-10 12:00:00
++++ b/lang/shen/kernel/forms.shen	2026-12-10 12:00:00
+@@ -189,7 +189,7 @@
+ (define g2s.dml-1 Env [X [K | Tt] P As Opt] ->
+   (let T (head (reverse Tt))
+        WEnv (append (g2s.cols T) Env)
+-       VEnv (append Env (g2s.cols T))
++       VEnv (append (g2s.cols T) Env)
+        Touch (let Tc (g2s.opt touch Opt) (if (= Tc []) [] (g2s.ivals VEnv (tail Tc))))
+        W (append [K | Tt] (append [g2s.pre [where (g2s.expr WEnv P)]]
+                                   (if (= K update) [[assign | (g2s.ivals VEnv As)] [touch | Touch]]

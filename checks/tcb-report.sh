@@ -154,6 +154,9 @@
 # the same rows (kernel-sound obligations + KS-1 over every new rule; the KX twins; the mutants
 # KX-3/KX-4/KX-5 killed by the KX suite). g2s-decl.rkt (column lists, page-row and page-query facts,
 # cursor-ty) and kernel-sound.rkt (the reference meanings) stay support. The new KX cases are `out`.
+# G2S-03c rev 2: forms.shen's DML macro resolves assign/touch values in-scope-first (op inputs and
+# body binders) and leaves a statement with unknown trailing clauses unexpanded; still `checked`
+# (KX twins upd-vshadow/upd-lshadow/upd-opt/del-touch; mutants KX-6/KX-7/KX-8 killed by the KX suite).
 #
 # G2S-02 (G2S-DESIGN §1.1, §1.2): the lint compiler/lang/g2s-lint.rkt is support, new at
 # G2S-02 (baseline 0), as G2S-DESIGN §1.1 classes it. It reads module bytes and the construct
@@ -345,6 +348,12 @@ out lang/shen/kx/cases/upd-shadow-pass.kx.shen
 out lang/shen/kx/cases/upd-swallow-pass.kx.shen
 out lang/shen/kx/cases/upd-type-fail.kx.shen
 out lang/shen/kx/cases/upd-where-fail.kx.shen
+out lang/shen/kx/cases/upd-vshadow-fail.kx.shen
+out lang/shen/kx/cases/upd-vshadow-pass.kx.shen
+out lang/shen/kx/cases/upd-lshadow-fail.kx.shen
+out lang/shen/kx/cases/upd-lshadow-pass.kx.shen
+out lang/shen/kx/cases/upd-opt-fail.kx.shen
+out lang/shen/kx/cases/del-touch-fail.kx.shen
 support compiler/lang/g2s-lint.rkt 0
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt

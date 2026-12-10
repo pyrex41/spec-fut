@@ -15,7 +15,8 @@
 \\                 (in (s dz)) when the pipeline has (dry-run ... (outer-tx))
 \\   invariant  -> the op's term with (hook claim) before every respond (shapes step, inductive)
 \\   syntax     -> stored; uses are substituted (pure template substitution, K5)
-\\ G2S-03c: update-present/update-dirty/soft-delete/delete -> [dml X W ...] (g2s.dml), read-page,
+\\ G2S-03c: update-present/update-dirty/soft-delete/delete -> [dml X W ...] (g2s.dml; where reads
+\\ columns first, assign/touch values in-scope names first; unknown trailing clauses: no rule), read-page,
 \\ respond always with a headers slot, and a query with (result (page ...)) typed at (keyset-rel Db).
 \\ Declarations (type, table, port, http-error, ...) are typed through the instances that
 \\ compiler/lang/g2s-decl.rkt generates; here they expand to nothing. The macros are active only
@@ -128,10 +129,7 @@
   Env [emit P Op A Ph] -> [[emit P Op (g2s.expr Env A) Ph]]
   Env [fail E | As] -> [[fail E | (map (g2s.expr Env) As)]]
   Env [respond S B | Rest] -> [[respond (g2s.expr Env S) (g2s.expr Env B) [headers | (g2s.headers Env Rest)]]]
-  Env [update-present X T [where P] [assign | As] | Opt] -> [(g2s.dml Env X [update update-present T] P As Opt)]
-  Env [update-dirty X T [where P] [assign | As] | Opt] -> [(g2s.dml Env X [update update-dirty T] P As Opt)]
-  Env [soft-delete X T [where P] | Opt] -> [(g2s.dml Env X [soft-delete T] P [] Opt)]
-  Env [delete X T [where P] | Opt] -> [(g2s.dml Env X [delete T] P [] Opt)]
+  Env [K | R] -> [(g2s.dml Env [K | R])] where (element? K [update-present update-dirty soft-delete delete])
   Env [swallow [as Tag] [catches C] | Rest] ->
     [[swallow [as Tag] [catches C]
               [defaults | (map (/. D [default (head (tail D)) (g2s.expr Env (head (tail (tail D))))]) (g2s.defaults Rest))]
@@ -149,29 +147,73 @@
   Env [_ | Rest] -> (g2s.headers Env Rest))
 
 \\ DML writes other than insert (G2S-03c; DECIDE ruling 2026-12-10). The pre-row is the symbol
-\\ g2s.pre (typed (row T) by the g2s-dml rules); in where/assign/touch a bare column name of T reads
-\\ it. SQL scoping: the target table is the innermost scope, so a column shadows an op input or a
-\\ let name of the same spelling, which is reached through a let alias ((let pid project_id) ...
-\\ (where (= project_id pid))); KX twin upd-shadow-*. Column lists come from the props file
-\\ ((put T g2s.columns [...]), compiler/lang/g2s-decl.rkt).
+\\ g2s.pre (typed (row T) by the g2s-dml rules); a bare column name of T reads it ([dot g2s.pre C]).
+\\ Name resolution (G2S-03c rev 2; awaits orchestrator ratification, DECIDE line 177 is silent):
+\\   where       column first: the target table is the innermost scope (SQL), so in (= id X) the bare
+\\               `id` is the column, as in every fg-f4 where clause; KX twin upd-shadow-*.
+\\   assign/touch values  in-scope first: an op input or a body binder (let, let-port, read-one,
+\\               read-page, a DML/insert/lock NAME, ...) of the same spelling wins over the column,
+\\               as in insert values and fg-f4's (assign (code code)) (v3-checklists :354-355); only a
+\\               name bound nowhere reads the pre-row. KX twins upd-vshadow-*, upd-lshadow-*.
+\\   No explicit pre-row spelling exists yet for a column shadowed in a value (deferred; a read-one
+\\   alias, R.col, reaches it).
+\\ Trailing clauses: (touch ...) on update-present/update-dirty/soft-delete and (on (sql-err S) ...),
+\\ each at most once; anything else (a misspelling, a second assign, touch on delete) leaves the
+\\ statement unexpanded, so it has no rule (KX twins upd-opt-fail, del-touch-fail). Column lists come
+\\ from the props file ((put T g2s.columns [...]), compiler/lang/g2s-decl.rkt).
 (define g2s.opt
   _ [] -> []
   K [[K | V] | _] -> [K | V]
   K [_ | Os] -> (g2s.opt K Os))
-(define g2s.col-env T Env ->
-  (append (map (/. C [C dot g2s.pre C]) (trap-error (get T g2s.columns) (/. E []))) Env))
-(define g2s.dml Env X [K | Tt] P As Opt ->
+(define g2s.cols T -> (map (/. C [C dot g2s.pre C]) (trap-error (get T g2s.columns) (/. E []))))
+(define g2s.dml-parse
+  [update-present X T [where P] [assign | As] | Opt] -> [X [update update-present T] P As Opt]
+  [update-dirty X T [where P] [assign | As] | Opt] -> [X [update update-dirty T] P As Opt]
+  [soft-delete X T [where P] | Opt] -> [X [soft-delete T] P [] Opt]
+  [delete X T [where P] | Opt] -> [X [delete T] P [] Opt]
+  _ -> [])
+(define g2s.dml-opt-ok?
+  K [touch | _] -> (not (= K delete))
+  _ [on [sql-err C] | _] -> (symbol? C)
+  _ _ -> false)
+(define g2s.head-in? _ [] -> false
+  H [[H | _] | _] -> true
+  H [_ | Os] -> (g2s.head-in? H Os))
+(define g2s.dml-opts-ok?
+  _ [] -> true
+  K [O | Os] -> (and (g2s.dml-opt-ok? K O) (and (not (g2s.head-in? (head O) Os)) (g2s.dml-opts-ok? K Os))))
+(define g2s.dml Env S -> (let Pr (g2s.dml-parse S)
+                           (if (and (cons? Pr) (g2s.dml-opts-ok? (head (head (tail Pr))) (head (tail (tail (tail (tail Pr)))))))
+                               (g2s.dml-1 Env Pr)
+                               S)))
+(define g2s.dml-1 Env [X [K | Tt] P As Opt] ->
   (let T (head (reverse Tt))
-       CEnv (g2s.col-env T Env)
-       Touch (let Tc (g2s.opt touch Opt) (if (= Tc []) [] (g2s.ivals CEnv (tail Tc))))
-       W (append [K | Tt] (append [g2s.pre [where (g2s.expr CEnv P)]]
-                                  (if (= K update) [[assign | (g2s.ivals CEnv As)] [touch | Touch]]
+       WEnv (append (g2s.cols T) Env)
+       VEnv (append Env (g2s.cols T))
+       Touch (let Tc (g2s.opt touch Opt) (if (= Tc []) [] (g2s.ivals VEnv (tail Tc))))
+       W (append [K | Tt] (append [g2s.pre [where (g2s.expr WEnv P)]]
+                                  (if (= K update) [[assign | (g2s.ivals VEnv As)] [touch | Touch]]
                                       (if (= K soft-delete) [[touch | Touch]] []))))
        On (g2s.opt on Opt)
     (if (= On [])
         [dml X W]
         (let C (head (tail (head (tail On))))
           [dml X W [on C | (g2s.stmts Env (tail (tail On)))]]))))
+
+\\ body binders, collected over the whole op body (over-approximate: a name bound anywhere in the
+\\ body shadows a column in an assign/touch value, so a later binding gives a REJECT, never a silent
+\\ pre-row read). Each enters the op's statement Env as [N | N], a no-op for every other lookup.
+(define g2s.binders
+  [let X | _] -> [X] where (symbol? X)
+  [S | Ss] -> (g2s.binders-syntax S Ss) where (= (g2s.kind S) syntax)
+  [H X | Rest] -> [X | (g2s.binders-l Rest)] where (and (symbol? X) (element? H [let-port read-one read-page decode-vocab lock insert update-present update-dirty soft-delete delete collect-errors]))
+  [default V _] -> [V] where (symbol? V)
+  [X | Y] -> (append (g2s.binders X) (g2s.binders-l Y))
+  _ -> [])
+(define g2s.binders-l [X | Y] -> (append (g2s.binders X) (g2s.binders-l Y))
+  _ -> [])
+(define g2s.binders-syntax S Ss -> (let T (get S g2s.syntax) (g2s.binders (g2s.subst (g2s.zip (head T) Ss) (head (tail T))))))
+(define g2s.binder-env Env Ss -> (append Env (map (/. N [N | N]) (g2s.binders-l Ss))))
 (define g2s.check
   Env [check F | Ss] -> [check F | (g2s.stmts Env Ss)]
   Env [then | Ss] -> [then | (g2s.stmts Env Ss)]
@@ -254,7 +296,7 @@
        Env (map (/. I [(head I) | (g2s.var (head I))]) Ins)
        Ts (map (/. I (g2s.exprt (head (tail I)))) Ins)
        Vs (map (/. E (tail E)) Env)
-       Term (g2s.stmts Env (g2s.field body Fs))
+       Term (g2s.stmts (g2s.binder-env Env (g2s.field body Fs)) (g2s.field body Fs))
        Dry (g2s.dry? (g2s.field pipeline Fs))
        Store (put Name g2s.op [Env Ts Vs Term])
     [package null []

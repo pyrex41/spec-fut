@@ -1,0 +1,13 @@
+G2S-03c mutant KX-8: DML trailing clauses are not checked: a misspelled (tuch ...) or a touch on delete is dropped silently and the statement types (upd-opt-fail, del-touch-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/forms.shen	2026-12-10 12:00:00
++++ b/lang/shen/kernel/forms.shen	2026-12-10 12:00:00
+@@ -183,7 +183,7 @@
+   _ [] -> true
+   K [O | Os] -> (and (g2s.dml-opt-ok? K O) (and (not (g2s.head-in? (head O) Os)) (g2s.dml-opts-ok? K Os))))
+ (define g2s.dml Env S -> (let Pr (g2s.dml-parse S)
+-                           (if (and (cons? Pr) (g2s.dml-opts-ok? (head (head (tail Pr))) (head (tail (tail (tail (tail Pr)))))))
++                           (if (cons? Pr)
+                                (g2s.dml-1 Env Pr)
+                                S)))
+ (define g2s.dml-1 Env [X [K | Tt] P As Opt] ->

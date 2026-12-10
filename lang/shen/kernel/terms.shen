@@ -749,8 +749,8 @@
 \\   (update-present NAME TABLE (where P) (assign (COL E) ...) [(touch (COL E) ...)] [(on (sql-err S) BODY)])
 \\   update-dirty: the same shape; (soft-delete NAME TABLE (where P) [(touch ...)] [(on ...)]);
 \\   (delete NAME TABLE (where P) [(on ...)]).
-\\ R is the pre-row: a bare column name in P, in an assign value or in a touch value reads it
-\\ ([dot R c], typed by the generated (row T) column rules). assign and touch are column writes,
+\\ R is the pre-row ([dot R c], by the (row T) column rules): a bare column reads it in P, and in an
+\\ assign/touch value unless an input or binder has that name (g2s.dml). assign and touch are column writes,
 \\ typed exactly as insert values (ivals T): a column the table does not have, or a value of the
 \\ wrong type, has no rule. P is a 3VL WHERE predicate (any N: only T selects a row).
 \\ Typing only: changed-rows `affected`, the update-dirty no-op and the touch bump are q-interp's
