@@ -4,12 +4,9 @@
 ;;   (g2s.op.o / g2s.dry.o: an op body and its dry variant, g2s.q.Q a query, g2s.inv.I an invariant,
 ;;   g2s.fmt.F a formatter, else the defn itself). An UNKNOWN or ERROR verdict (crash, undefined
 ;;   function, malformed case, timeout) matches no label, so it is red (G2S-R1).
-;; Every fail case has a passing neighbour that differs only in the construct under test (the twin
-;;   of its disposition, or): em07-fail/em07-pass, qm32-fail/qm32-pass, dml-out-fail/dml-out-pass,
-;;   lock-out-fail/lock-in-pass, sw2-fail/sw-catch-pass, call-arity-fail/call-arity-pass,
-;;   call-argtype-fail/call-argtype-pass, call-result-fail/call-nary-pass, defn-plus-fail/defn-plus-pass,
-;;   bad-coll-fail/bad-coll-pass, g1-fail/defn-fits-pass, em-lp1-fail/op-create-pass,
-;;   optnl-cmp-fail/optnl-cmp-pass, optnl-insert-fail/optnl-insert-pass, kx1-fail/kx1-pass.
+;; (neighbours (FAIL PASS) ...): every fail case has exactly one passing neighbour that differs only in
+;;   the construct under test (the KX suite asserts the pairing: every fail case listed once, PASS
+;;   labelled pass), so a rejection inside a coarse definition such as g2s.op.o is attributed.
 ;; (known (NAME VERDICT) ...): known-behaviour assertions outside KX, cases in lang/shen/kx/known/:
 ;;   defn-unknown, k.fits? on a type with no literal range, must be UNKNOWN (never pass).
 ;; (g2-dag-ids ...): every QM/KM/EM id in g2/G2-DAG.md, extracted with
@@ -17,7 +14,7 @@
 ;; (dispositions (ID twin CASE ...) | (ID differential SUITE WHY) | (ID no-schema WHY)): each id with a Shen
 ;;   schema has a twin pair (a fail case and its passing neighbour); the others say why Shen has no schema.
 ;; Extra cases required by the row: n-ary call (call-*), option<->nl (optnl-*), legacy-in-tx (op-create-pass,
-;;   em-lp1-fail), KX-1 (kx1-*), KX-2 (kx2-antijoin-pass), G-1 (g1-fail), SG-1 (call-nary-pass, call-result-fail).
+;;   em-lp1-fail, em-lp1-pass), KX-1 (kx1-*), KX-2 (kx2-antijoin-pass), G-1 (g1-fail), SG-1 (call-nary-pass, call-result-fail).
 ((cases
   (bad-coll-fail fail g2s.fmt.f)
   (bad-coll-pass pass)
@@ -33,6 +30,7 @@
   (dml-out-fail fail g2s.op.o)
   (dml-out-pass pass)
   (em-lp1-fail fail g2s.op.o)
+  (em-lp1-pass pass)
   (em01-fail fail g2s.op.o)
   (em01-pass pass)
   (em03-fail fail g2s.op.o)
@@ -48,6 +46,7 @@
   (em10-fail fail g2s.op.o)
   (em10-pass pass)
   (g1-fail fail g1)
+  (g1-pass pass)
   (kx1-fail fail g2s.q.qx)
   (kx1-pass pass)
   (kx2-antijoin-pass pass)
@@ -79,6 +78,37 @@
   (qm40-pass pass)
   (sw-catch-pass pass)
   (sw2-fail fail g2s.op.o)
+ )
+ (neighbours
+  (bad-coll-fail bad-coll-pass)
+  (call-argtype-fail call-argtype-pass)
+  (call-arity-fail call-arity-pass)
+  (call-result-fail call-nary-pass)
+  (defn-plus-fail defn-plus-pass)
+  (dml-out-fail dml-out-pass)
+  (em-lp1-fail em-lp1-pass)
+  (em01-fail em01-pass)
+  (em03-fail em03-pass)
+  (em05-fail em05-pass)
+  (em07-fail em07-pass)
+  (em08-fail em08-pass)
+  (em09-fail em09-pass)
+  (em10-fail em10-pass)
+  (g1-fail g1-pass)
+  (kx1-fail kx1-pass)
+  (lock-out-fail lock-in-pass)
+  (optnl-cmp-fail optnl-cmp-pass)
+  (optnl-insert-fail optnl-insert-pass)
+  (qm00-fail qm00-pass)
+  (qm01-fail qm01-pass)
+  (qm02-fail qm02-pass)
+  (qm11-fail qm11-pass)
+  (qm28-fail kx2-antijoin-pass)
+  (qm29-fail qm29-pass)
+  (qm32-fail qm32-pass)
+  (qm36-fail qm36-pass)
+  (qm40-fail qm40-pass)
+  (sw2-fail sw-catch-pass)
  )
  (known (defn-unknown unknown))
  (g2-dag-ids EM-01 EM-03 EM-05 EM-06 EM-07 EM-08 EM-09 EM-10 KM-11 KM-12 KM-13 KM-14 KM-15 KM-16 KM-17 KM-18 QM-00 QM-01 QM-02 QM-03 QM-04 QM-05 QM-06 QM-07 QM-08 QM-10 QM-11 QM-12 QM-12b QM-13 QM-14 QM-15 QM-16 QM-16b QM-17 QM-18 QM-19 QM-20a QM-22 QM-23 QM-24 QM-25 QM-26 QM-27 QM-28 QM-29 QM-30 QM-31 QM-32 QM-33 QM-34 QM-35 QM-36 QM-37 QM-38 QM-39 QM-40 QM-41 QM-42 QM-43 QM-44 QM-45 QM-46 QM-47 QM-48)

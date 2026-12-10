@@ -301,6 +301,8 @@ out lang/shen/kx/cases/bad-coll-pass.kx.shen
 out lang/shen/kx/cases/defn-plus-pass.kx.shen
 out lang/shen/kx/cases/call-arity-pass.kx.shen
 out lang/shen/kx/cases/call-argtype-pass.kx.shen
+out lang/shen/kx/cases/g1-pass.kx.shen
+out lang/shen/kx/cases/em-lp1-pass.kx.shen
 untrusted compiler/kir-pe.rkt
 untrusted compiler/cegis.rkt
 untrusted compiler/spec-compat.rkt

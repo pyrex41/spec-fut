@@ -139,6 +139,15 @@
              [(not (eq? v 'reject)) (bad! "~a: label fail, Shen ~a (not a typing rejection)~a" name v (detail v out))]
              [(not (eq? who f)) (bad! "~a: label fail by ~a, Shen rejected in ~a" name f who)])]
       [_ (bad! "~a: KX label must be pass or (fail REJECTING-DEFINITION), not ~s" name (cdr c))]))
+  ;; neighbours: every fail case is paired with exactly one pass case
+  (define nbs (cdr (or (assq 'neighbours L) '(neighbours))))
+  (define fails (for/list ([c cases] #:when (eq? (cadr c) 'fail)) (car c)))
+  (unless (equal? (sort (map car nbs) symbol<?) (sort fails symbol<?))
+    (bad! "neighbours must list every fail case exactly once: ~a" (append (remove* (map car nbs) fails) (remove* fails (map car nbs)))))
+  (for ([nb nbs])
+    (match nb
+      [(list f (? symbol? p)) (unless (equal? (assq p cases) (list p 'pass)) (bad! "neighbour of ~a: ~a is not a pass case" f p))]
+      [_ (bad! "malformed neighbour ~s" nb)]))
   ;; known-behaviour assertions (outside KX): the verdict must be exactly the recorded one
   (for ([c (cdr (assq 'known L))])
     (define name (symbol->string (car c)))
@@ -371,14 +380,14 @@
   (check-equal? (v* 1 "S1" "S1") '(error #f))
   (check-equal? (v* 1 "uncaught error: undefined function zork\n" "S1") '(error #f))      ; a crash is not a rejection
   ;; the bound kills a process that never exits (and is not fooled by its open stdout)
-  (let ([sh (find-executable-path "sh")])
-    (when sh
-      (define t0 (current-inexact-milliseconds))
-      (define-values (code out) (run-bounded sh (list "-c" "echo started; exec sleep 30") 1))
-      (check-eq? code 'timeout)
-      (check-true (< (- (current-inexact-milliseconds) t0) 15000))
-      (define-values (code2 out2) (run-bounded sh (list "-c" "echo hi") 10))
-      (check-equal? (list code2 out2) '(0 "hi\n"))))
+  ;; (/bin/sh exists in the nix build sandbox; the loop is a shell builtin, no coreutils needed)
+  (let ([sh (or (find-executable-path "sh") (string->path "/bin/sh"))])
+    (define t0 (current-inexact-milliseconds))
+    (define-values (code out) (run-bounded sh (list "-c" "echo started; while :; do :; done") 1))
+    (check-eq? code 'timeout)
+    (check-true (< (- (current-inexact-milliseconds) t0) 15000))
+    (define-values (code2 out2) (run-bounded sh (list "-c" "echo hi") 10))
+    (check-equal? (list code2 out2) '(0 "hi\n")))
   ;; the differential case generators include the boundaries
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) (number->string (- (expt 2 63))))))
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) "RANGE")))
