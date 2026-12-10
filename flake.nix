@@ -80,9 +80,12 @@
       # below to a scratch copy (lang/, compiler/, checks/), so each must be in this fileset.
       g2sKxMutants = g2sKxMutants03c ++ map (m: ./checks/mutants + "/${m}.patch")
         [ "KX-1" "KX-2" "EM-LP1" "SG-1" "DF-1" "SM-0" "TXT-1" "PR-1" "KS-1" "KS-2" ];
+      # G2S-11: the synthetic C7 module specs/c7-shaped.g2s.shen (spec-source), typed and linted by
+      # g2s-kx.rkt --suite doc with the controls in lang/shen/kx/doc/ (inside ./lang).
       g2sKxSrc = [
         ./lang
         (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler/lang)
+        ./specs/c7-shaped.g2s.shen
       ] ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
@@ -226,6 +229,10 @@
         # grammar-directed lint of *.g2s.shen modules. Its test submodule carries the must-fail
         # snippet per ban, the allowed-form corpus and the DSL-KERNEL K12 excerpt as here-strings
         # (no .shen file lands), so raco test above is its only kir step.
+        # G2S-11: specs/c7-shaped.g2s.shen (spec-source) and lang/shen/kx/doc/{c5-list.g2s.shen,
+        # controls.rktd} (out) are in the .shen/.rktd fileFilter above and classified in tcb-report.sh;
+        # g2s-decl.rkt (L4.2 under the M1a column provision) and g2s-kx.rkt (--module, suite doc) keep
+        # their raco entries. The Shen legs run in checks.g2s.
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -359,6 +366,9 @@
         # differentials and kernel-sound (WF, in-T? obligations to depth 3 over the T-RANGE boundary
         # domain, KS-1), and kills KX-1, KX-2, EM-LP1, SG-1, DF-1, SM-0, TXT-1, PR-1, KS-1, KS-2.
         # The unit tests of the three new support modules run in kir (no Shen needed there).
+        # G2S-11: suite doc lints specs/c7-shaped.g2s.shen and lang/shen/kx/doc/c5-list.g2s.shen
+        # (G2S-02), types c7-shaped (PASS, inference count printed, <= 3M) and requires each control of
+        # lang/shen/kx/doc/controls.rktd (NL-1, Doc-1..4, SW-2) to be REJECTed by its named definition.
         g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch ] [] ''
           racket compiler/lang/g2s-kx.rkt
         '';

@@ -179,6 +179,12 @@
 # table and reports findings; it carries no meaning (dsl-read and the Racket judgments decide),
 # so it counts in neither TCB-K nor TCB-Q. Its fixtures live in its test submodule.
 #
+# G2S-11 (G2S-DAG row G2S-11): specs/c7-shaped.g2s.shen is the first `spec-source` row (the
+# synthetic C7 module; evidence input, never counted). The language examples' controls,
+# lang/shen/kx/doc/controls.rktd, and the C5 example lang/shen/kx/doc/c5-list.g2s.shen are test
+# data (`out`). g2s-decl.rkt (L4.2 under the M1a column provision) and g2s-kx.rkt (--module,
+# suite doc) stay support; nothing here is counted in TCB-K or TCB-Q.
+#
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
 #                              rendering. Until G2-05 it also held both Q-IR
@@ -267,6 +273,9 @@ checked lang/shen/kernel/text.shen compiler/lang/g2s-kx.rkt checks/mutants/TXT-1
 checked lang/shen/kernel/printer.shen compiler/lang/g2s-kx.rkt checks/mutants/PR-1.patch
 checked lang/shen/kernel/forms.shen compiler/lang/g2s-kx.rkt checks/mutants/DF-1.patch
 out lang/shen/kx/prelude.kx.shen
+spec-source specs/c7-shaped.g2s.shen
+out lang/shen/kx/doc/c5-list.g2s.shen
+out lang/shen/kx/doc/controls.rktd
 out lang/shen/kx/c7-k12.kx.shen
 out lang/shen/kx/c5-list.kx.shen
 out lang/shen/kx/c5-probe.kx.shen

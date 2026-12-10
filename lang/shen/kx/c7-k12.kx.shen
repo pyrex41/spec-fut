@@ -20,6 +20,8 @@
 \\   D7 the legacy-hole ticket and bugs-md references are elided here (declarations; no Shen schema)
 \\   D8 (decode-vocab pc issue-priority priority ...): priority is (option text255); the empty case
 \\      is the codec rule's -> (get-or priority "") so the vocabulary label is a text [stub]
+\\   S3 (G2S-11) every nullable column is refined to (option T): g2s-decl now enforces L4.2 under the
+\\      M1a column provision (an unrefined nullable column is a typing rejection)
 \\   D6 n6 (about (op c7-create-issue (deviation dev-4228-fix))) is typed against the base op; n7
 \\      (about (ops ...)) is a trace shape and has no Shen typing (forms.shen types step/inductive)
 (spec-module v3-issues-c7 (language g2s 1) (imports (v3-common (sha256 "<pinned>"))))
@@ -70,7 +72,11 @@
            (sort_code text127 null) (state (int 8 signed) not-null) (status issue-status-code null)
            (priority issue-priority not-null) (description text8191 null) (lessons_learned lessons-label null)
            (created_by_user_id user-id null) (reported_by user-id null) (reported_on ymd not-null))
-  (refine (state row-state) (seq_num seq-num) (proj_seq_num (option proj-seq)))
+  (refine (state row-state) (seq_num seq-num) (proj_seq_num (option proj-seq))
+          (uuid (option uuid-text)) (name (option issue-name-text)) (sort_code (option text127))
+          (status (option issue-status-code)) (description (option text8191))
+          (lessons_learned (option lessons-label)) (created_by_user_id (option user-id))
+          (reported_by (option user-id)))
   (context (project-key project_id)))
 (table project (db tenant)
   (columns (id project-id not-null) (default_issue_status text128 not-null) (default_issue_code issue-code not-null)

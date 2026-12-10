@@ -12,6 +12,10 @@
 ;;             set recorded there, and every twin must name existing pass/fail cases.
 ;;   c7        the closed K12 excerpt lang/shen/kx/c7-k12.kx.shen must type, its inference count
 ;;             is recorded and must be <= 3000000 (the completed module is G2S-11's to re-measure)
+;;   doc       (G2S-11) the language examples: specs/c7-shaped.g2s.shen and
+;;             lang/shen/kx/doc/c5-list.g2s.shen lint clean (G2S-02); c7-shaped types PASS within
+;;             3M inferences (count printed); each control of lang/shen/kx/doc/controls.rktd (NL-1,
+;;             Doc-1..4, SW-2: c7-shaped with one substitution) is REJECTed by its named definition
 ;;   int64     limb arithmetic (lang/shen/kernel/int64.shen) against Racket exact integers over
 ;;             the boundary decimals (+-2^63, +-2^61, +-2^31 ...): parse, print, add, sub, compare
 ;;   text      k.txt-attrs / pad / trim (lang/shen/kernel/text.shen) against Racket over UTF-8
@@ -34,8 +38,11 @@
 ;; there). The stale local 43.4 build is never evidence (G2S-R3): (version) must be 43.7.
 ;;
 ;;   racket compiler/lang/g2s-kx.rkt [--suite S] [--root DIR] [--keep DIR]
+;;   racket compiler/lang/g2s-kx.rkt --module FILE [--import FILE]...   (the typecheck command, G2S-11:
+;;             types one module and prints `g2s-typecheck: FILE verdict=V [rejector=F] inferences=N`;
+;;             exit 0 iff PASS. Imports are prepended in order; their sha256 pins are not checked here)
 (require racket/list racket/string racket/file racket/port racket/system racket/runtime-path racket/match
-         "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt")
+         "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt" "g2s-lint.rkt")
 (provide verdict-of run-bounded int64-cases text-cases racket-print)
 
 (define-runtime-path here-dir ".")
@@ -101,6 +108,17 @@
   (define-values (code out) (run-shen args))
   (define-values (v who) (verdict-of code out s))
   (values v who (inferences out) out))
+
+;; --module with --import: the imported modules' bytes are prepended, in order, to a copy of the
+;; module (as suite kx prepends the prelude), so g2s-decl sees every imported declaration. The
+;; caller pins each import by its sha256 (K1); this command does not check the pins.
+(define (import-closed-module module-file imports gen)
+  (define src (path->complete-path module-file))
+  (if (null? imports) src
+      (let ([p (build-path gen (let-values ([(b n d) (split-path src)]) n))])
+        (call-with-output-file p #:exists 'truncate
+          (lambda (o) (for ([f (append imports (list module-file))]) (write-bytes (file->bytes f) o) (newline o))))
+        p)))
 
 (define (read-labels) (call-with-input-file (R "lang" "shen" "kx" "labels.rktd") read))
 
@@ -168,6 +186,40 @@
       [_ (bad! "malformed disposition ~s" d)]))
   (printf "KX cases=~a dispositions=~a twins=~a max-inferences=~a\n" (length cases) (length disp)
           (length (filter (lambda (d) (eq? (cadr d) 'twin)) disp)) max-inf)
+  (reverse problems))
+
+;; doc (G2S-11): the language examples and their must-fail controls (lang/shen/kx/doc/controls.rktd).
+;; Every LINT module lints clean (G2S-02); MODULE types PASS within 3M inferences (its count is printed);
+;; each control's fixture (MODULE with its needle replaced exactly once) is REJECTed by its named definition.
+(define (suite-doc gen)
+  (define C (call-with-input-file (R "lang" "shen" "kx" "doc" "controls.rktd") read))
+  (define problems '())
+  (define (bad! fmt . xs) (set! problems (cons (apply format fmt xs) problems)))
+  (for ([f (cdr (assq 'lint C))])
+    (define ds (lint-file (R f)))
+    (printf "DOC lint ~a findings=~a\n" f (length ds))
+    (for ([d ds]) (bad! "~a:~a: ~a: ~a" f (diag-line d) (diag-code d) (diag-msg d))))
+  (define mod (cadr (assq 'module C)))
+  (define src (file->string (R mod)))
+  (define-values (v who n out) (type-module (R mod) gen))
+  (printf "DOC ~a verdict=~a inferences=~a (maxinferences 3000000)\n" mod v n)
+  (unless (eq? v 'pass) (bad! "~a: Shen ~a~a" mod v (detail v out)))
+  (unless (<= n 3000000) (bad! "~a: ~a inferences > 3M" mod n))
+  (for ([c (cdr (assq 'controls C))])
+    (match c
+      [(list id (? string? needle) (? string? repl) (? symbol? want))
+       (define k (length (regexp-match-positions* (regexp-quote needle) src)))
+       (cond
+         [(not (= k 1)) (bad! "~a: needle occurs ~a times in ~a (must be exactly once)" id k mod)]
+         [else
+          (define p (build-path gen (format "~a-~a.g2s.shen" (string-downcase (symbol->string id)) "fixture")))
+          (call-with-output-file p #:exists 'truncate
+            (lambda (o) (write-string (string-replace src needle repl #:all? #f) o)))
+          (define-values (v2 who2 n2 out2) (type-module p gen))
+          (printf "DOC control ~a want=reject/~a shen=~a~a\n" id want v2 (if who2 (format "/~a" who2) ""))
+          (unless (and (eq? v2 'reject) (eq? who2 want))
+            (bad! "~a: want REJECT by ~a, Shen ~a~a~a" id want v2 (if who2 (format " by ~a" who2) "") (detail v2 out2)))])]
+      [_ (bad! "malformed control ~s" c)]))
   (reverse problems))
 
 (define (detail v out) (if (eq? v 'pass) "" (string-append "\n" (tail-lines out 6))))
@@ -361,12 +413,25 @@
 
 (module+ main
   (define suite #f)
+  (define module-file #f)
+  (define imports '())
   (command-line #:program "g2s-kx"
                 #:once-each
                 [("--suite") s "run one suite" (set! suite (string->symbol s))]
-                [("--root") d "tree root" (root (simplify-path (path->complete-path d)))])
+                [("--root") d "tree root" (root (simplify-path (path->complete-path d)))]
+                [("--module") f "type one module (the typecheck command, G2S-11)" (set! module-file f)]
+                #:multi
+                [("--import") f "with --module: a module it imports (prepended, in order)" (set! imports (append imports (list f)))])
+  (when module-file
+    (define gen (gen-dir!))
+    (define-values (v who n out) (type-module (import-closed-module module-file imports gen) gen))
+    (delete-directory/files gen)
+    (unless (eq? v 'pass) (displayln (tail-lines out 15)))
+    (printf "g2s-typecheck: ~a verdict=~a~a inferences=~a (maxinferences 3000000)\n"
+            module-file v (if who (format " rejector=~a" who) "") n)
+    (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx c7 int64 text printer sound mutants))
+  (define all '(version kx c7 doc int64 text printer sound mutants))
   (define problems
     (append*
      (for/list ([s (if suite (list suite) all)])
@@ -374,6 +439,7 @@
          [(version) (suite-version)]
          [(kx) (suite-kx gen)]
          [(c7) (suite-c7 gen)]
+         [(doc) (suite-doc gen)]
          [(int64) (value-diff "int64" (int64-cases) '("int64.shen"))]
          [(text) (value-diff "text" (text-cases) '("int64.shen" "text.shen"))]
          [(printer) (suite-printer gen)]
