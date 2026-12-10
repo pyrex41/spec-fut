@@ -204,19 +204,22 @@
   (define defn-forms (filter (lambda (f) (eq? (head f) 'defn)) nodes))
   (define defn-names (filter values (map (lambda (f) (and (>= (length (kids f)) 2) (sym-of (cadr (kids f))))) defn-forms)))
 
-  ;; banned heads and bracket placement, over the whole tree
-  (let walk ([x nodes] [in-defn #f])
-    (for ([n (if (list? x) x (list x))])
+  ;; banned heads and bracket placement, over the whole tree. Only a top-level defn opens the
+  ;; defn syntax; a defn below the top level is not-top (else it would hide [ ] and DV-1).
+  (let walk ([x nodes] [in-defn #f] [top? #t])
+    (for ([n x])
       (define h (head n))
       (when h
         (cond [(memq h raw-arith) (bad 'raw-arith (nline n) "raw arithmetic (~a ...): use add/sub (K13 #4)" h)]
               [(or (memq h shen-denylist) (memq h not-heads))
-               (bad 'banned-head (nline n) "banned head (~a ...) (K13; G2S-DESIGN §1.2)" h)]))
+               (bad 'banned-head (nline n) "banned head (~a ...) (K13; G2S-DESIGN §1.2)" h)]
+              [(and (eq? h 'defn) (not top?))
+               (bad 'not-top (nline n) "defn below the top level: a defn is a top-level form (K5)")]))
       (case (kind n)
         [(bar) (unless in-defn (bad 'bracket (nline n) "| outside a defn"))]
         [(bracket brace) (unless in-defn (bad 'bracket (nline n) "~a outside a defn (K13 #5)"
                                               (if (eq? (kind n) 'brace) "{...}" "[...]")))])
-      (when (list-node? n) (walk (kids n) (or in-defn (eq? (head n) 'defn))))))
+      (when (list-node? n) (walk (kids n) (or in-defn (and top? (eq? h 'defn))) #f))))
 
   (define (clause-walk f)
     (define spec (assq (head f) clause-forms))
@@ -823,6 +826,12 @@ END-OF-K12
   (pair "defn ctor term" '(defn-ctor) (m "(defn f " sig " X -> [txt X])\n") (m "(defn f " sig " X -> [some X])\n"))
   (pair "defn signature" '(defn-signature) (m "(defn f X -> X)\n") (m "(defn f " sig " X -> X)\n"))
   (pair "two signatures" '(defn-signature) (m "(defn f " sig " " sig " X -> X)\n") (m "(defn f " sig " X -> X)\n"))
+  (pair "nested defn in a body" '(bracket not-top)
+        (body "(let x (defn g {i64 --> i64} X -> [foo (div X 2)]))")
+        (m "(defn g {i64 --> i64} X -> [some (sub X 2)])\n(op o (body (let x (g 1))))\n"))
+  (pair "nested defn in a data clause" '(bad-clause bracket not-top)
+        (m "(port p (kind enqueue) (defn g {i64 --> i64} X -> [some X]))\n")
+        (m "(port p (kind enqueue))\n(defn g {i64 --> i64} X -> [some X])\n"))
   (pair "[ in a signature" '(bracket) (m "(defn f {[seq-num] --> i64} X -> X)\n") (m "(defn f " sig " X -> X)\n"))
   (pair "unknown head in a body" '(unknown-head) (body "(let x (frobnicate y))") (body "(let x (trim y))"))
   (pair "bad port clause" '(bad-clause) (m "(port p (kind enqueue) (colour red))\n") (m "(port p (kind enqueue) (delivery best-effort))\n"))
