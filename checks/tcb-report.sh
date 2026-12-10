@@ -249,6 +249,8 @@ checked lang/shen/kernel/printer.shen compiler/lang/g2s-kx.rkt checks/mutants/PR
 checked lang/shen/kernel/forms.shen compiler/lang/g2s-kx.rkt checks/mutants/DF-1.patch
 out lang/shen/kx/prelude.kx.shen
 out lang/shen/kx/c7-k12.kx.shen
+out lang/shen/kx/c5-list.kx.shen
+out lang/shen/kx/c5-probe.kx.shen
 out lang/shen/kx/labels.rktd
 out lang/shen/kx/cases/bad-coll-fail.kx.shen
 out lang/shen/kx/cases/call-argtype-fail.kx.shen

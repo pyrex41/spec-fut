@@ -175,7 +175,17 @@
   (define-values (v who n out) (type-module (R "lang" "shen" "kx" "c7-k12.kx.shen") gen))
   (printf "C7 K12-closed verdict=~a inferences=~a (maxinferences 3000000)\n" v n)
   (append (if (eq? v 'pass) '() (list (format "c7: Shen ~a\n~a" v (tail-lines out 15))))
-          (if (<= n 3000000) '() (list (format "c7: ~a inferences > 3M" n)))))
+          (if (<= n 3000000) '() (list (format "c7: ~a inferences > 3M" n)))
+          (append-map (lambda (f) (fixture-pass f gen)) g2s-03c-fixtures)))
+;; G2S-03c fixtures (orchestrator ruling 2026-12-10), typed standalone like the K12 excerpt: the C5
+;; example with text255 declared (the page schemas) and a probe op writing with update-present
+;; (DML in g2s.op). Each must PASS within 3M inferences.
+(define g2s-03c-fixtures '("c5-list.kx.shen" "c5-probe.kx.shen"))
+(define (fixture-pass f gen)
+  (define-values (v who n out) (type-module (R "lang" "shen" "kx" f) gen))
+  (printf "C7 fixture ~a verdict=~a~a inferences=~a (maxinferences 3000000)\n" f v (if who (format "/~a" who) "") n)
+  (append (if (eq? v 'pass) '() (list (format "~a: Shen ~a\n~a" f v (tail-lines out 15))))
+          (if (<= n 3000000) '() (list (format "~a: ~a inferences > 3M" f n)))))
 (define (tail-lines s k) (let ([ls (string-split s "\n")]) (string-join (take-right ls (min k (length ls))) "\n")))
 
 ;; ---------------------------------------------------------------- value differentials
