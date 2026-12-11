@@ -25,6 +25,8 @@
         # G2-15: the trusted erasure check, and the codec (checked) whose text
         # attributes and literal decoding the type elaborator in kir-rules.rkt uses.
         ./compiler/kir-erase-check.rkt ./compiler/codec-ref.rkt
+        # codec-ref.rkt requires q-coll.rkt and its tables since G2-30b (538decd).
+        ./compiler/q-coll.rkt ./compiler/collation
       ];
       layout = [ ./compiler/layout.rkt ./specs/checkout.json ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ];
       rollout = [ ./compiler/rollout-compiler.rkt ./specs/rollout-spec.rkt ./compiler/diagnostics.rkt ];
