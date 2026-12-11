@@ -430,3 +430,32 @@
   (check-equal? (oe-erule (ospec o-rows #:ports (list (hash-set q-port 'ops (list (hasheq 'op "put" 'in "Job" 'max_per_step 0)))))) "shape")
   ;; Declared but not elaborated fails closed in kir-sig (the inverse of KM-15).
   (check-equal? (hash-ref (diag (lambda () (kir-verify (hash-set oe-erased 'signature (hash-update oe-esg 'effects (lambda (e) (hash-remove e 'slots)))) kir-rules))) 'rule) "erasure"))
+
+;; ---- G2-16 x G2-17: a bounded map beside outputs O and request slots E ----
+(module+ test
+  (define (moe-spec rows #:out-type [ot (hasheq 'option "Qty")] #:in-type [it "Qty"])
+    (define sg (hash-ref (mspec rows) 'signature))
+    (hash-set (mspec rows) 'signature
+              (hash-set* sg 'output (hasheq 'tag (hasheq 'reject -1) 'fields (list (hasheq 'name "got" 'type ot)))
+                         'effects (hasheq 'ports (list (hasheq 'name "log" 'kind "append"
+                                                               'ops (list (hasheq 'op "add" 'in it 'max_per_step 1))))))))
+  (define moe-rows
+    (list (list "put" room '("map_insert" "m" "k" "v") "keep" fx '("map_lookup" "m" "k") '(("some" "v")))
+          (list "read" #t "m" "keep" fx '("map_lookup" "m" "k") '())))
+  (define moe-em (elaborate-spec (moe-spec moe-rows)))
+  ;; Both elaborator outputs: the maps record and the O/E leaves.
+  (check-equal? (map (lambda (h) (hash-ref h 'field)) (hash-ref moe-em 'maps)) '("m"))
+  (check-equal? (map (lambda (h) (cons (hash-ref h 'name) (hash-ref h 'leaf))) (hash-ref (hash-ref (hash-ref moe-em 'signature) 'output) 'fields))
+                '(("got" "tag") ("got" "val")))
+  (check-equal? (length (hash-ref (hash-ref (hash-ref moe-em 'signature) 'effects) 'slots)) 2)
+  (check-false (diag (lambda () (kir-verify moe-em kir-rules))))
+  ;; D-conc: the lookup output sees the pre-state; a full map rejects with O/E canonical.
+  (define moe-es (parse-signature moe-em))
+  (define-values (moe-cl _moe-live _moe-man) (kir-verify moe-em kir-rules))
+  (define (moe-step frame op k v) (k-step D-conc moe-es moe-cl (k-env moe-es frame op (list k v))))
+  (check-equal? (moe-step '((1 1) (4 7) (40 70)) 0 7 77) '((1 1) (4 7) (40 77) 0 1 70 1 77))
+  (check-equal? (moe-step '((1 1) (4 7) (40 70)) 0 9 90) '((1 1) (4 7) (40 70) -1 0 0 0 0))
+  (check-equal? (moe-step '((1 0) (4 0) (40 0)) 1 4 0) '((1 0) (4 0) (40 0) 1 1 40 0 0))
+  ;; A map is a state field's type only: not an output, not a request slot's payload.
+  (check-equal? (hash-ref (diag (lambda () (elaborate-spec (moe-spec moe-rows #:out-type "Book")))) 'rule) "map")
+  (check-equal? (hash-ref (diag (lambda () (elaborate-spec (moe-spec moe-rows #:in-type "Book")))) 'rule) "map"))
