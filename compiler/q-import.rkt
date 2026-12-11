@@ -9,8 +9,12 @@
 ;;                 8.0.46; every imported column fact (COLUMN_TYPE, IS_NULLABLE, CHARACTER_SET_NAME,
 ;;                 COLLATION_NAME) must equal information_schema.COLUMNS.
 ;;   mutant        checks/mutants/QI-1.patch: one nullable flag flipped.
+;;   unchecked     the key facts (primary, unique, FK incl. ON DELETE) and defaults are parsed and
+;;                 exported but NOT cross-checked by the differential; they stay unchecked until the
+;;                 row that consumes them (G2S-07 / G2-27) adds their differential and mutant.
 ;;
 ;; Import (import-schema):
+;;   - table, column, key and FK names must be identifiers ([A-Za-z_][A-Za-z0-9_$]{0,63}), else refused;
 ;;   - the input bytes must hash to the declared sha256 (the `database` form's pin), else refused;
 ;;   - closed type list: int family (tinyint smallint mediumint int bigint, signed or unsigned, any
 ;;     display width), varchar(n) char(n), tinytext text mediumtext longtext, enum('..',..),
@@ -162,7 +166,13 @@
   (define od (regexp-match #px"ON DELETE (CASCADE|SET NULL|RESTRICT|NO ACTION|SET DEFAULT)" raw))
   (imp-fk #f (cols (cadr m)) (caddr m) (cols (cadddr m)) (and od (cadr od))))
 
+(define (ident! x who)
+  (unless (and (string? x) (regexp-match? #px"^[A-Za-z_][A-Za-z0-9_$]{0,63}$" x))
+    (fail "~a: bad identifier ~s" who x))
+  x)
+
 (define (import-table db name j)
+  (ident! name "table")
   (unless (hash? j) (fail "table ~a: not an object" name))
   (define tcs (jstr (hash-ref j 'charset #f)))
   (define tcoll (jstr (hash-ref j 'collation #f)))
@@ -170,7 +180,7 @@
   (when tcs (check-charset tcs))
   (define cols
     (for/list ([c (hash-ref j 'columns (lambda () (fail "table ~a: no columns" name)))])
-      (define cname (hash-ref c 'name))
+      (define cname (ident! (hash-ref c 'name #f) (format "table ~a: column" name)))
       (define who (format "~a.~a" name cname))
       (define raw (hash-ref c 'type))
       (define type (parse-mysql-type raw))
@@ -183,11 +193,12 @@
   (define (known! cs) (for ([c cs]) (unless (member c names) (fail "table ~a: key names unknown column ~a" name c))) cs)
   (imp-table db name cols
              (known! (jlist j 'primary))
-             (for/list ([u (jlist j 'unique)]) (cons (hash-ref u 'name) (known! (hash-ref u 'cols))))
+             (for/list ([u (jlist j 'unique)]) (cons (ident! (hash-ref u 'name #f) (format "table ~a: unique key" name)) (known! (hash-ref u 'cols))))
              (for/list ([f (jlist j 'fks)])
                (define k (parse-fk (hash-ref f 'raw) name))
                (known! (imp-fk-cols k))
-               (struct-copy imp-fk k [name (hash-ref f 'name)]))
+               (for ([x (cons (imp-fk-ref-table k) (imp-fk-ref-cols k))]) (ident! x (format "table ~a: foreign key" name)))
+               (struct-copy imp-fk k [name (ident! (hash-ref f 'name #f) (format "table ~a: foreign key" name))]))
              tcs tcoll))
 
 (define (hex bs) (string-append* (for/list ([b bs]) (string-append (if (< b 16) "0" "") (number->string b 16)))))
@@ -204,6 +215,8 @@
   (define tj (and (hash? j) (hash-ref j 'tables #f)))
   (unless (hash? tj) (fail "schema has no tables object"))
   (define order (import-table-names bs))
+  (unless (equal? (sort order string<?) (sort (map symbol->string (hash-keys tj)) string<?))
+    (fail "table order scan disagrees with the parsed tables object"))
   (for/list ([n (or tables order)])
     (import-table db n (hash-ref tj (string->symbol n) (lambda () (fail "table ~a not in the schema" n))))))
 
@@ -293,6 +306,13 @@
   (define len (cadr t))
   (values (cadr len) (caddr len) (caddr t) (cadddr t) (and (memq 'fixed (cddddr t)) #t)
           (let ([d (fld 'domain (cddddr t))]) (or d '()))))
+(define (bool-storage t)                         ; (bool) | (bool S ...) | (bool (storage S) ...) -> S | #f
+  (cond [(fld 'storage (cdr t)) => car]
+        [else (for/first ([x (cdr t)] #:when (symbol? x)) x)]))
+(define (bool-class s) (if (eq? s 'yesno-enum) 'yesno (and (memq s '(#f tinyint01 tinyint-nonzero strict01)) 'int)))
+(define (encodable? cs k)                        ; every char of k is in charset cs
+  (andmap (lambda (ch) (case cs [(latin1) (<= (char->integer ch) #xFF)] [(utf8mb3) (<= (char->integer ch) #xFFFF)] [(utf8mb4) #t] [else #f]))
+          (string->list k)))
 (define (max-bytes cs) (case cs [(utf8mb4) 4] [(utf8mb3) 3] [(latin1) 1] [else #f]))
 
 ;; T' narrows T: every value of T' is a value of T, in T's storage family
@@ -307,9 +327,11 @@
        [(int) (let-values ([(lo hi) (int-bounds r)]) (and (<= clo lo) (<= hi chi)))]
        [(enum) (and (eq? (enum-storage r) 'int)
                     (andmap (lambda (k) (and (exact-integer? k) (<= clo k chi))) (enum-codes r)))]
-       [(bool) (and (<= clo 0) (<= 1 chi))]
+       ;; a bool stored as an int (no storage, tinyint01, tinyint-nonzero, strict01); never yesno-enum
+       [(bool) (and (eq? (bool-class (bool-storage r)) 'int) (<= clo 0) (<= 1 chi))]
        [else #f])]
-    [(eq? (head c) 'bool) (eq? (head r) 'bool)]
+    [(eq? (head c) 'bool)                         ; a stated storage on the refine agrees with the column's
+     (and (eq? (head r) 'bool) (or (not (bool-storage r)) (eq? (bool-class (bool-storage r)) (bool-class (bool-storage c)))))]
     ;; a json shape, or a decimal's wire spelling, refines the bare imported type
     [(eq? (head c) 'json) (and (eq? (head r) 'json) (equal? c '(json)))]
     [(eq? (head c) 'decimal)
@@ -319,7 +341,8 @@
     [(and (eq? (head c) 'text) (eq? (head r) 'enum) (eq? (enum-storage r) 'string))
      (let-values ([(cn cu ccs cco cfx cdom) (text-parts c)])
        (and (null? cdom)
-            (andmap (lambda (k) (and (string? k)
+            (andmap (lambda (k) (and (string? k) (encodable? ccs k)
+                                     (not (and cfx (regexp-match? #px" $" k)))   ; CHAR strips trailing spaces on read
                                      (<= (if (eq? cu 'char) (string-length k) (bytes-length (string->bytes/utf-8 k))) cn)))
                     (enum-codes r))))]
     [(eq? (head c) 'text)
@@ -335,7 +358,7 @@
        [(enum) (and (eq? (enum-storage r) 'mysql-enum)
                     (andmap (lambda (k) (and (member k (enum-codes c)) #t)) (enum-codes r)))]
        ;; a bool stored as a yes/no enum (DSL-KERNEL K2 bool storage yesno-enum)
-       [(bool) (and (memq 'yesno-enum (flatten r)) #t)]
+       [(bool) (and (eq? (bool-storage r) 'yesno-enum) (member "Yes" (enum-codes c)) (member "No" (enum-codes c)) #t)]
        [else #f])]
     [else #f]))
 
@@ -351,7 +374,10 @@
      (define rt (and r (pair? (cdr r)) (cadr r)))
      (define opt? (and (pair? rt) (eq? (car rt) 'option)))
      (append
-      (if (and rt (not (narrows? types (if opt? (cadr rt) rt) (cadr c)))) (list (list 'widens name)) '())
+      ;; (option T') admits NULL: on a NOT NULL column that alone widens
+      (if (and rt (or (not (narrows? types (if opt? (cadr rt) rt) (cadr c)))
+                      (and opt? (pair? (cddr c)) (eq? (caddr c) 'not-null))))
+          (list (list 'widens name)) '())
       (if (and (pair? (cddr c)) (eq? (caddr c) 'null) (not opt?)
                (not (for/or ([p preds]) (legacy-covers? p name))))
           (list (list 'unrefined name))
@@ -425,6 +451,15 @@
   (check-exn #rx"server-dependent" (lambda () (imp (tbl1 (c1 "varchar(10)") "utf8mb4"))))
   (check-exn #rx"does not belong" (lambda () (imp (tbl1 (c1 "varchar(10)" "utf8mb3" "utf8mb4_bin")))))
   (check-exn #rx"not in the schema" (lambda () (import-schema fixture fsha "tenant" '("nope"))))
+  (check-exn #rx"bad identifier" (lambda () (imp (tbl1 (hash-set (c1 "int") 'name "x` int); DROP")))))
+  (check-exn #rx"bad identifier" (lambda () (imp (tbl1 (hash-set (c1 "int") 'name "a b")))))
+  (check-exn #rx"bad identifier" (lambda () (let ([bs (string->bytes/utf-8 (jsexpr->string (hasheq 'tables (hasheq (string->symbol "t'1") (hasheq 'columns (list (c1 "int")) 'charset "utf8mb3" 'collation 'null)))))])
+                                              (imp bs))))
+  (check-not-exn (lambda () (imp (tbl1 (hash-set (c1 "int") 'name "_ok$1")))) "pass twin: a plain identifier")
+  (check-exn #rx"order scan disagrees"
+             (lambda () (let ([bs (string->bytes/utf-8 (string-append "{\"meta\": {\"tables\": {\"ghost\": 1}}, "
+                                                                      (substring (bytes->string/utf-8 (tbl1 (c1 "int"))) 1)))])
+                          (imp bs))))
   ;; DSL facts
   (check-equal? (col->dsl-type (col "issue" "name")) '(text (len 127 char) utf8mb3 utf8mb3_general_ci))
   (check-equal? (col->dsl-type (col "issue" "uuid")) '(text (len 36 char) utf8mb4 utf8mb4_unicode_ci fixed))
@@ -460,8 +495,26 @@
   (check-false (narrows? types '(enum (storage mysql-enum) (maybe "Maybe")) '(enum (storage mysql-enum) (e1 "Yes") (e2 "No"))))
   (check-true (narrows? types '(bool (storage yesno-enum)) '(enum (storage mysql-enum) (e1 "Yes") (e2 "No"))))
   (check-false (narrows? types '(bool strict01) '(enum (storage mysql-enum) (e1 "Yes") (e2 "No"))))
+  (check-false (narrows? types '(bool (storage yesno-enum)) '(enum (storage mysql-enum) (e1 "Active") (e2 "Inactive")))
+               "yesno-enum over an enum without Yes/No labels")
+  (check-false (narrows? types '(enum (storage mysql-enum) (x "x") (yesno-enum "y")) '(enum (storage mysql-enum) (e1 "Yes") (e2 "No")))
+               "the word yesno-enum as a tag is not a storage")
+  ;; a bool over an int column: int storages only (pass twins), never yesno-enum (fail twin)
+  (check-true (narrows? types '(bool) '(int 8 signed)))
+  (check-true (narrows? types '(bool tinyint01 (wire json-bool)) '(int 8 signed)))
+  (check-true (narrows? types '(bool (storage tinyint-nonzero)) '(int 8 unsigned)))
+  (check-false (narrows? types '(bool (storage yesno-enum)) '(int 8 signed)) "yes/no strings into an int column")
+  (check-false (narrows? types '(bool yesno-enum) '(int 8 signed)))
+  (check-true (narrows? types '(bool strict01) '(bool tinyint01)) "int storages agree")
+  (check-false (narrows? types '(bool (storage yesno-enum)) '(bool tinyint01)) "a conflicting bool storage")
   (check-true (narrows? types '(enum (storage string) (a "copy") (b "reclassified")) '(text (len 20 char) utf8mb3 utf8mb3_general_ci)))
   (check-false (narrows? types '(enum (storage string) (a "a-much-longer-label")) '(text (len 5 char) utf8mb3 utf8mb3_general_ci)))
+  (check-false (narrows? types '(enum (storage string) (a "x ")) '(text (len 5 char) latin1 latin1_swedish_ci fixed))
+               "a trailing space does not round-trip through CHAR")
+  (check-true (narrows? types '(enum (storage string) (a "x ")) '(text (len 5 char) latin1 latin1_swedish_ci)) "VARCHAR keeps it")
+  (check-false (narrows? types '(enum (storage string) (a "\u0101")) '(text (len 5 char) latin1 latin1_swedish_ci)) "outside latin1")
+  (check-true (narrows? types '(enum (storage string) (a "\u00e9")) '(text (len 5 char) latin1 latin1_swedish_ci)) "inside latin1")
+  (check-false (narrows? types '(enum (storage string) (a "\U1F600")) '(text (len 5 char) utf8mb3 utf8mb3_general_ci)) "outside utf8mb3")
   (check-true (narrows? types '(float 64) '(float 64)))
   (check-false (narrows? types '(float 64) '(float 32)))
   (define cols '((id uid not-null) (a t255 null) (b t255 null) (c t255 null) (d (int 32 signed) null) (e seq-num null)))
@@ -471,4 +524,8 @@
                 '((unrefined b) (widens d)))
   (check-equal? (l42-judge types cols '((a (option t255)) (d (option uid)) (e (option seq-num)))
                            '((like-param-refined b) (or (is-null c) (= c "x"))))
-                '((unrefined b)) "a predicate mentioning b without NULL handling does not exempt b"))
+                '((unrefined b)) "a predicate mentioning b without NULL handling does not exempt b")
+  ;; (option T') on a NOT NULL column admits NULL: widens; pass twin on a nullable column
+  (check-equal? (l42-judge '() '((a (int 32 signed) not-null)) '((a (option (int 32 signed)))) '()) '((widens a)))
+  (check-equal? (l42-judge '() '((a (int 32 signed) null)) '((a (option (int 32 signed)))) '()) '())
+  (check-equal? (l42-judge '() '((a (int 32 signed) not-null)) '((a (int 32 signed))) '()) '() "a non-option refine of a NOT NULL column"))

@@ -4,7 +4,10 @@
 ;;
 ;;   racket checks/q-import-diff.rkt SCHEMA SHA256 DATABASE [TABLE ...]
 ;;
-;; Needs a running sandbox MySQL (MYSQL_UNIX_PORT; nix/db-sandbox.sh) and `mysql` on PATH.
+;; Needs a running sandbox MySQL (MYSQL_UNIX_PORT; nix/db-sandbox.sh) and `mysql` on PATH. It talks
+;; only to that socket (--no-defaults --protocol=SOCKET, no option files read) and refuses to run
+;; unless MYSQL_UNIX_PORT is set and the server reports @@skip_networking = 1 (the sandbox has no TCP).
+;; Not compared: keys, FKs and defaults (q-import exports them unchecked; see its header).
 ;; 1. Renders the source DDL from the RAW schema JSON, independently of compiler/q-import.rkt: each
 ;;    column with its raw type, the charset/collation clauses exactly as the JSON states them (none
 ;;    when null), and NULL/NOT NULL; each table with the table-level DEFAULT CHARSET / COLLATE the
@@ -50,13 +53,18 @@
 
 ;; ---- 2. load, 3. read information_schema
 (define mysql (or (find-executable-path "mysql") (begin (eprintf "q-import-diff: no mysql on PATH\n") (exit 2))))
+(define sock (let ([s (getenv "MYSQL_UNIX_PORT")])
+               (if (and s (not (string=? s ""))) s
+                   (begin (eprintf "q-import-diff: MYSQL_UNIX_PORT is not set; refusing to run DDL outside the sandbox\n") (exit 2)))))
 (define (mysql! input . as)
   (define out (open-output-string)) (define err (open-output-string))
   (define ok
     (parameterize ([current-input-port (open-input-string input)] [current-output-port out] [current-error-port err])
-      (apply system* mysql as)))
+      (apply system* mysql "--no-defaults" "--protocol=SOCKET" (string-append "--socket=" sock) "-uroot" as)))
   (unless ok (eprintf "q-import-diff: mysql failed: ~a\n" (get-output-string err)) (exit 2))
   (get-output-string out))
+(unless (equal? (string-trim (mysql! "SELECT @@skip_networking;\n" "-N" "-B")) "1")
+  (eprintf "q-import-diff: the server on ~a has networking enabled; not the sandbox\n" sock) (exit 2))
 
 (void (mysql! ddl "-N" "-B"))
 (define is-rows

@@ -131,13 +131,27 @@
 
 (struct decls (types tables queries qfns fsigs ports errors locks tparams legacy) #:transparent)
 
-;; imported: #f, or a procedure (db table) -> the table's (columns ...) form from q-import (G2-19)
+;; imported: #f, or a procedure (db table) -> the table's (columns ...) form from q-import (G2-19).
+;; With it, column facts are imported, never authored (K4): a table without (columns ...) takes the
+;; imported form, and one that states (columns ...) must state exactly the imported facts. Without it
+;; (no SCHEMA-ROOT) the M1a (columns ...) provision stands.
 (define (module-decls forms #:imported [imported #f])
   (define types (for/list ([f (top-forms forms 'type)]) (list (cadr f) (caddr f))))
   (define (with-columns tb)
-    (if (or (not imported) (field 'columns (cddr tb)))
-        tb
-        (append tb (list (imported (car (or (field 'db (cddr tb)) '(tenant))) (cadr tb))))))
+    (define stated (field 'columns (cddr tb)))
+    (cond
+      [(not imported) tb]
+      [else
+       (define imp (imported (car (or (field 'db (cddr tb)) '(tenant))) (cadr tb)))
+       (cond
+         [(not stated) (append tb (list imp))]
+         [(equal? stated (cdr imp)) tb]
+         [else
+          (define diff (or (for/first ([a stated] [b (cdr imp)] #:unless (equal? a b)) (if (pair? a) (car a) a))
+                           (let ([longer (if (> (length stated) (length (cdr imp))) stated (cdr imp))])
+                             (car (list-ref longer (min (length stated) (length (cdr imp))))))))
+          (error 'g2s-decl "table ~a: the stated (columns ...) differ from the imported schema facts at column ~a (column facts are imported, never authored: K4)"
+                 (cadr tb) diff)])]))
   (decls types
          (map with-columns (top-forms forms 'table)) (top-forms forms 'query) (top-forms forms 'qfn)
          (append (top-forms forms 'defn) (top-forms forms 'formatter))
@@ -524,6 +538,8 @@
                 (define sc (field 'schema (cddr f)))
                 (unless (and sc (string? (car sc)) (field 'sha256 (cdr sc)))
                   (error 'g2s-decl "database ~a: expected (schema PATH (sha256 H))" (cadr f)))
+                (unless (and (relative-path? (car sc)) (not (memq 'up (explode-path (car sc)))))
+                  (error 'g2s-decl "database ~a: schema path ~s must stay under SCHEMA-ROOT (relative, no ..)" (cadr f) (car sc)))
                 (list (cadr f) (build-path root (car sc)) (car (field 'sha256 (cdr sc))))))
   (lambda (db table)
     (define e (or (assq db dbs) (error 'g2s-decl "table ~a: no (database ~a ...) form" table db)))
@@ -642,6 +658,21 @@
   (let ([d2 (module-decls (read-shen-forms #"(table issue_followers (db tenant))")
                           #:imported (lambda (db tb) (list 'columns (list 'issue_id '(int 32 signed) 'not-null))))])
     (check-equal? (field 'columns (cddr (car (decls-tables d2)))) '((issue_id (int 32 signed) not-null))))
+  ;; ... and one that states (columns ...) must state the imported facts (K4); pass twin: equal facts
+  (let ([imp (lambda (db tb) (list 'columns (list 'issue_id '(int 32 signed) 'null)))])
+    (check-exn #rx"differ from the imported schema facts at column issue_id"
+               (lambda () (module-decls (read-shen-forms #"(table issue_followers (db tenant) (columns (issue_id (int 32 signed) not-null)))") #:imported imp)))
+    (check-not-exn (lambda () (module-decls (read-shen-forms #"(table issue_followers (db tenant) (columns (issue_id (int 32 signed) null)))") #:imported imp))))
+  ;; the schema PATH stays under SCHEMA-ROOT
+  (for ([pth '("/etc/schema.json" "../x/schema.json" "a/../../schema.json")])
+    (check-exn #rx"must stay under SCHEMA-ROOT"
+               (lambda () ((schema-columns (read-shen-forms (string->bytes/utf-8 (format "(database tenant (schema ~s (sha256 \"00\")))" pth))) "/tmp")
+                           'tenant 'issue))))
+  ;; (option T') on a NOT NULL column widens it (admits NULL); pass twin on a nullable column
+  (let ([fail (decl-of #"(table tn (db tenant) (columns (a (int 32 signed) not-null)) (refine (a (option (int 32 signed)))))")]
+        [pass (decl-of #"(table tn (db tenant) (columns (a (int 32 signed) null)) (refine (a (option (int 32 signed)))))")])
+    (check-true (string-contains? fail "(define g2s.refine-widens.tn.a ") "option on a NOT NULL column")
+    (check-false (string-contains? pass "g2s.refine-widens") "option on a nullable column"))
   (define pt (props-text t d))
   (check-true (string-contains? pt "(put seq-num g2s.range [-2147483648 2147483647])"))
   (check-true (string-contains? pt "(put issue g2s.kind table)"))

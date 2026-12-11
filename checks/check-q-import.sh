@@ -20,7 +20,8 @@ set -eu
 : "${SPEC_FUT_MYSQL_DATADIR:?q-import check needs the pre-initialized MySQL data dir}"
 . nix/db-sandbox.sh
 W=$(mktemp -d "${TMPDIR:-/tmp}/q-import.XXXXXX")
-trap 'db_sandbox_stop; rm -rf "$W"' EXIT
+MY=
+trap 'db_sandbox_stop; rm -rf "$W"; case "$MY" in /tmp/qi-*) rm -rf "$MY";; esac' EXIT
 # Its own sandbox dir: inside `nix build` checks/check-db-sandbox.sh has already used (and left)
 # $NIX_BUILD_TOP/my, and a cached data dir is copied only into an empty dir. Short paths: the Unix
 # socket path limit is about 104 bytes on macOS.

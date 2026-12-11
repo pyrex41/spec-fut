@@ -216,7 +216,10 @@
 # checks/mutants/QI-1.patch (one nullable flag flipped), killed by that differential, which also
 # kills the 0900 control checks/mutants/QI-0900.patch (a harness patch). Its fixture is
 # compiler/test-fixtures/q-import-schema.json (synthetic; the v3 schema stays out of the repository,
-# G2-DAG §0.8). q-schema.rkt (trusted-q) is unchanged: TCB-Q does not move.
+# G2-DAG §0.8). q-schema.rkt (trusted-q) is unchanged: TCB-Q does not move. The `checked` class
+# covers the column facts only: q-import's key facts (primary, unique, FK incl. ON DELETE) and
+# defaults are UNCHECKED (no differential, no mutant) until the row that consumes them (G2S-07 /
+# G2-27) adds both.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
