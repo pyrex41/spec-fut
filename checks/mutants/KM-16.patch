@@ -1,0 +1,19 @@
+KM-16 (G2-DESIGN §6.4, G2-17): a map insert without the capacity obligation. The
+elaborator's insert falls back to slot 0 instead of slot N when the key is absent
+and the map is full (kir-rules.rkt full-slot), so the insert's `set` is always in
+range and silently overwrites a live entry. The kir-verify-test KM-16 fixture (an
+unguarded insert must fail array-index, the capacity obligation) must fail.
+Applied by g1-mutants.
+
+diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
+--- a/compiler/kir-rules.rkt
++++ b/compiler/kir-rules.rkt
+@@ -483,7 +483,7 @@
+ ;; the insert's `set` fails kir-interp's array-index obligation unless the row's
+ ;; path excludes a full map. That obligation is the map-capacity obligation
+ ;; (KM-16); at run time such a step is refused by its guard, never truncated.
+-(define (full-slot l) (third (lay-sub l)))
++(define (full-slot l) 0)
+ 
+ ;; A text literal is interned per request as a declared input word (A5, C22): its
+ ;; key is a fresh input, its attributes are constants (codec text-attrs). Other

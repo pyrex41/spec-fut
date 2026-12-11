@@ -44,7 +44,7 @@
   (define rir (string-append (residual->string (compiled-step c)) (residual->string (compiled-valid c))))
   (define obligations
     (obligations-report s (compiled-rows c) (compiled-live c) (compiled-manifest c) (compiled-erased c)
-                        (compiled-tv c)))
+                        (compiled-tv c) #:maps (if (compiled-kir c) (hash-ref (compiled-kir c) 'maps '()) '())))
   (define (emit filename body)
     (display-to-file body (build-path out filename) #:exists 'replace))
   (define (emit-json filename x)

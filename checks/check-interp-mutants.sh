@@ -23,7 +23,7 @@
 #             compiler's output and the G1-03 oracle goldens;
 #   mutant    every listed catcher FIRES ("KILLED"); the listed must-hold
 #             properties hold; otherwise "NOT KILLED";
-#             G2-14: KM-13 and KM-14 (G2-15: KM-11, KM-12, KM-17, KM-18) are caught by unit fixtures run with
+#             G2-14: KM-13 and KM-14 (G2-15: KM-11, KM-12, KM-17, KM-18; G2-17: KM-16) are caught by unit fixtures run with
 #             raco test in the patched tree (prop_unit), which hold on base;
 #   noop      a comment-only patch run with M1's catchers must be NOT KILLED with
 #             no catcher fired (control of the controls);
@@ -276,6 +276,8 @@ prop_unit_km11() { prop_unit "$1" compiler/kir-rules.rkt 'KM-11: enum'; }
 prop_unit_km12() { prop_unit "$1" compiler/test-fixtures/kir-verify-test.rkt 'KM-12: none pins the payload'; }
 prop_unit_km17() { prop_unit "$1" compiler/kir-rules.rkt 'KM-17: type'; }
 prop_unit_km18() { prop_unit "$1" compiler/kir-rules.rkt 'KM-18: a text leaf in persistent state'; }
+# G2-17 (bounded maps): KM-16 by the kir-verify-test capacity fixture.
+prop_unit_km16() { prop_unit "$1" compiler/test-fixtures/kir-verify-test.rkt 'KM-16: an insert into a full map is refused'; }
 
 # ---- trees ---------------------------------------------------------------------
 make_tree() { # compiled modules go under $PLTCOMPILEDROOTS, never into the tree
@@ -337,7 +339,7 @@ one() {
     T="$W/t-base"; plain_tree "$T"
     emit_cli "$T"; oracle_cli "$T"
     fail=0
-    for p in compile golden_v1 golden_v2 cmp_v1 a35 a51 a66 a69 replay_v1 divergence dst_digest dst_runs unit_km13 unit_km14 unit_km11 unit_km12 unit_km17 unit_km18; do
+    for p in compile golden_v1 golden_v2 cmp_v1 a35 a51 a66 a69 replay_v1 divergence dst_digest dst_runs unit_km13 unit_km14 unit_km11 unit_km12 unit_km17 unit_km18 unit_km16; do
       "prop_$p" "$T"; r=$?
       if [ $r = 0 ]; then echo "  holds   $p"; else echo "  BROKEN  $p on the unmutated tree (rc=$r)"; fail=1; fi
     done
@@ -427,6 +429,11 @@ one() {
     # G2-15: a text leaf in persistent state is accepted; the KM-18 test fails.
     patched_tree KM-18 KM-18.patch
     verdict KM-18 "$T" unit_km18;;
+  KM-16)
+    # G2-17: a map insert falls back to slot 0 when full (kir-rules full-slot), so the
+    # capacity obligation is gone; the kir-verify KM-16 fixture fails.
+    patched_tree KM-16 KM-16.patch
+    verdict KM-16 "$T" unit_km16;;
   alpha) control_alpha;;
   shape) control_shape;;
   determinism) control_determinism;;
@@ -639,7 +646,7 @@ chmod -R u+w "$W/base"
 
 overall=0
 summary=""
-for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 KM-13 KM-14 KM-11 KM-12 KM-17 KM-18 noop alpha shape determinism purity purity2 lint width; do
+for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 KM-13 KM-14 KM-11 KM-12 KM-17 KM-18 KM-16 noop alpha shape determinism purity purity2 lint width; do
   echo "== $id"
   t0=$(date +%s)
   rc=0

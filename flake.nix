@@ -351,6 +351,8 @@
         # G2-15: KM-11, KM-12, KM-17 and KM-18 (the type elaborator, kir-rules.rkt), each
         # killed by its unit fixture (kir-rules.rkt tests, kir-verify-test.rkt); the shape
         # control adds a typed spec (record, option, enum, patch, text, time leaves).
+        # G2-17: KM-16 (a map insert without the capacity obligation, kir-rules.rkt),
+        # killed by its kir-verify-test.rkt fixture.
         g1-mutants = check "g1-mutants-check" (core ++ rollout ++ posix ++ solo5 ++ runtime ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
           ./checks/purity-reserved-vocab.txt ./checks/purity-fixture-state.json ./checks/mutants/P2.patch
@@ -367,6 +369,7 @@
           ./checks/mutants/P1.patch ./checks/mutants/L1.patch
           ./checks/mutants/KM-13.patch ./checks/mutants/KM-14.patch
           ./checks/mutants/KM-11.patch ./checks/mutants/KM-12.patch ./checks/mutants/KM-17.patch ./checks/mutants/KM-18.patch
+          ./checks/mutants/KM-16.patch
           ./compiler/test-fixtures/tv-test.rkt ./compiler/test-fixtures/kir-verify-test.rkt
         ]) [ p.beam27Packages.erlang ] [] "sh checks/check-interp-mutants.sh";
         # G2-04: compiler/kir-verify.rkt runs here for its concrete-tree? unit

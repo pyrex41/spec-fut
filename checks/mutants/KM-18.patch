@@ -5,7 +5,7 @@ text and records holding text as state) must fail. Applied by g1-mutants.
 diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
 --- a/compiler/kir-rules.rkt
 +++ b/compiler/kir-rules.rkt
-@@ -437,7 +437,7 @@
+@@ -541,7 +541,7 @@
    (define state (typed-entries types (hash-ref sg 'state)))
    (define inputs (typed-entries types (hash-ref sg 'input)))
    (for ([e state] #:when (cdr e))
@@ -13,4 +13,4 @@ diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
 +    (when #f
        (efail "text-state" "state field ~a holds text: no text in persistent state (A5)" (hash-ref (car e) 'name)))
      (when (has-patch? (cdr e)) (efail "type" "state field ~a holds a patch, which is input only" (hash-ref (car e) 'name)))
-     (when (hash-has-key? (car e) 'conserved) (efail "type" "a conserved field must be one int word")))
+     (when (hash-has-key? (car e) 'conserved) (efail "type" "a conserved field must be one int word"))

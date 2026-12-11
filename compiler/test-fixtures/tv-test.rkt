@@ -147,4 +147,33 @@
                   '("specialize" "residual-range")
                   "KM-13: TV2 checks every op with a precondition, not only add/sub"))
 
+  ;; (6) G2-17: a bounded map through compile-ledger. The written obligations.json
+  ;; labels each capacity obligation (array-index on a map leaf) with the map, N,
+  ;; the strategy and the assumption; <module>.kir.json carries the maps record.
+  (let* ([types (hasheq 'Qty (hasheq 'int (hasheq 'bits 32 'signed #t) 'min 0 'max 1000)
+                        'Book (hasheq 'map (hasheq 'key "Qty" 'val "Qty" 'cap 3 'strategy "bounded"
+                                                   'assumption "at most 3 live keys per step")))]
+         [fx '(("begin" "t") ("journal-append" "t") ("journal-sync" "t") ("commit" "t"))]
+         [spec (hasheq 'module "g2_17_map" 'types types
+                       'signature (hasheq 'state (list (hasheq 'name "m" 'len 3 'diag "m" 'type "Book"))
+                                          'selector (hasheq 'name "op")
+                                          'input (list (hasheq 'name "k" 'type "Qty") (hasheq 'name "v" 'type "Qty"))
+                                          'output (hasheq 'tag (hasheq 'reject -1)) 'contracts (hasheq 'keep 0))
+                       'transitions (list (list "put" '("or" ("map_has" "m" "k") ("<" ("map_size" "m") 3))
+                                                '("map_insert" "m" "k" "v") "keep" fx)
+                                          (list "del" #t '("map_remove" "m" "k") "keep" fx)))]
+         [dir (build-path tmp "map")])
+    (check-equal? (with-output-to-string (lambda () (compile-ledger spec dir "g2_17_map" '()))) "")
+    (define ob (call-with-input-file (build-path dir "evidence" "obligations.json") read-json))
+    (define put (first (hash-ref ob 'transitions)))
+    (define bounds (remove-duplicates (for/list ([e (append (hash-ref put 'erased) (hash-ref put 'eliminated))]
+                                                 #:when (hash-has-key? e 'bound))
+                                        (hash-ref e 'bound))))
+    (check-equal? bounds (list (hasheq 'map "m" 'N 3 'strategy "bounded" 'assumption "at most 3 live keys per step"
+                                       'label "bounded"))
+                  "G2-17: obligations.json lists N and the assumption, labelled bounded")
+    (check-equal? (hash-ref (hash-ref ob 'translation_validation) 'step) "unsat")
+    (define kj (call-with-input-file (build-path dir "g2_17_map.kir.json") read-json))
+    (check-equal? (map (lambda (m) (hash-ref m 'cap)) (hash-ref kj 'maps)) '(3)))
+
   (delete-directory/files tmp))

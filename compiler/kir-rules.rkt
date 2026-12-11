@@ -170,6 +170,7 @@
     [(option) (tagged 'option u (type-layout types (hash-ref u 'option)) 1)]
     [(patch) (tagged 'patch u (type-layout types (hash-ref u 'patch)) 2)]
     [(record) (record-layout types u)]
+    [(map) (map-layout types u)]
     [else (efail "erasure" "type ~s has no K-IR erasure in G2-15" t)]))
 
 ;; text: key (request-scoped interned id of key_c(x)), char_len, byte_len, trail_sp,
@@ -195,6 +196,7 @@
 ;; option (present = 1) and patch (absent 0, null 1, value 2): a tag word, then the
 ;; payload's words; the payload is canonical (all-minimum) unless present.
 (define (tagged kind u p present)
+  (no-map p kind)
   (define canon (map first (lay-words p)))
   (define (absent t) (if (and (eq? kind 'patch) (= t 1)) 'null (if (eq? kind 'patch) 'absent 'none)))
   (lay kind (cons '("tag") (for/list ([s (lay-segs p)]) (cons "val" s)))
@@ -219,6 +221,7 @@
                (match f
                  [(list (? string? n) t pres)
                   (define l (type-layout types t))
+                  (no-map l "record")
                   (unless (member pres '("always" "nullable" "omittable")) (efail "type" "record field ~a presence ~s" n pres))
                   (when (and (equal? pres "nullable") (not (eq? (lay-kind l) 'option)))
                     (efail "type" "nullable record field ~a must have an option type" n))
@@ -235,11 +238,66 @@
          (values xs (apply && ps)))
        u fs))
 
+;; G2-17 (G2-DESIGN §2.2, §2.6; G2-LANGUAGE §1 `map`): a bounded map is the type
+;; of a state field whose len is its cap N, one slot per cell. A slot is an option
+;; of (key, val): the tag is the `present` leaf and an absent slot is canonical
+;; (all minimum words), so the slot erasure is G2-15's option-of-record. Present
+;; keys are pairwise distinct: a cross-slot wf conjunct (map-wf). The strategy is
+;; `bounded` with its assumption text, recorded per obligation in obligations.json;
+;; `inductive` is refused (its checker is G3), as is a map anywhere but a state
+;; field's type. sub: (key-layout val-layout cap assumption).
+(define map-cap-max 64) ; map-wf has N(N-1)/2 conjuncts
+(define (no-map l where) (when (eq? (lay-kind l) 'map) (efail "map" "a map may only be a state field's type, not inside a ~a" where)))
+(define (map-layout types u)
+  (define b (hash-ref u 'map))
+  (unless (and (hash? b) (for/and ([k (in-hash-keys b)]) (memq k '(key val cap strategy assumption)))
+               (for/and ([k '(key val cap strategy assumption)]) (hash-has-key? b k)))
+    (efail "map" "a map needs exactly key, val, cap, strategy and assumption: ~s" b))
+  (define cap (hash-ref b 'cap))
+  (unless (and (exact-integer? cap) (<= 1 cap map-cap-max))
+    (efail "map" "map cap must be an integer in 1..~a, got ~s" map-cap-max cap))
+  (match (hash-ref b 'strategy)
+    ["bounded" (void)]
+    ["inductive" (efail "map" "map strategy inductive is not checked in G2 (its checker is deferred to G3)")]
+    [x (efail "map" "map strategy must be bounded, got ~s" x)])
+  (define a (hash-ref b 'assumption))
+  (unless (and (string? a) (non-empty-string? (string-trim a))) (efail "map" "a bounded map needs its assumption text"))
+  (define kv (hasheq 'record (list (list "key" (hash-ref b 'key) "always") (list "val" (hash-ref b 'val) "always"))))
+  (define rec (record-layout types kv))
+  (define slot (tagged 'option kv rec 1))
+  (struct-copy lay slot [kind 'map] [ty u] [segs (cons '("present") (map cdr (cdr (lay-segs slot))))]
+               [sub (list (second (first (lay-sub rec))) (second (second (lay-sub rec))) cap a)]))
+;; A map value's words split as (present key-words val-words).
+(define (map-split l es)
+  (match-define (list kl vl _n _a) (lay-sub l))
+  (define nk (length (lay-words kl)))
+  (values (car es) (take (cdr es) nk) (drop (cdr es) nk)))
+;; Slot i holds key k (k: key words): present and key-equal.
+(define (map-hit l es i ks)
+  (define-values (p kx _v) (map-split l es))
+  (list "and" (list "=" (list "get" p i) 1) (lay-eq (first (lay-sub l)) (for/list ([x kx]) (list "get" x i)) ks)))
+;; The index of k's slot, else of the first absent slot, else `none`.
+(define (map-slot l es ks none #:free? [free? #t])
+  (define n (third (lay-sub l)))
+  (define-values (p _k _v) (map-split l es))
+  (define free (if free? (for/fold ([acc none]) ([i (reverse (range n))]) (list "if" (list "=" (list "get" p i) 0) i acc)) none))
+  (for/fold ([acc free]) ([i (reverse (range n))]) (list "if" (map-hit l es i ks) i acc)))
+;; Pairwise-distinct present keys of a map field's leaves (core K-IR: wf is
+;; evaluated without elaboration).
+(define (map-wf l es)
+  (define-values (p kx _v) (map-split l es))
+  (define n (third (lay-sub l)))
+  (define (key i) (for/list ([x kx]) (list "get" x i)))
+  (for*/list ([i n] [j (in-range (add1 i) n)])
+    (list "if" (list "and" (list "=" (list "get" p i) 1) (list "=" (list "get" p j) 1))
+          (list "if" (lay-eq (first (lay-sub l)) (key i) (key j)) #f #t) #t)))
+
 (define (single? l) (and l (= 1 (length (lay-words l)))))
 (define (has-text? l)
   (case (lay-kind l)
     [(text) #t] [(option patch) (has-text? (lay-sub l))]
     [(record) (ormap (lambda (f) (has-text? (second f))) (lay-sub l))]
+    [(map) (or (has-text? (first (lay-sub l))) (has-text? (second (lay-sub l))))]
     [else #f]))
 ;; Value equality by layout (G2-LANGUAGE §1.1, G2-DESIGN §2.3): text by its key
 ;; only (the collation defines =: PAD SPACE, case and accent folding live in
@@ -255,6 +313,7 @@
     [(record)
      (define counts (for/list ([f (lay-sub l)]) (length (lay-words (second f)))))
      (conj (for/list ([f (lay-sub l)] [a (split-by counts xs)] [b (split-by counts ys)]) (lay-eq (second f) a b)))]
+    [(map) (efail "form" "a map has no equality")]
     [else (list "=" (car xs) (car ys))]))
 (define (collations l)
   (case (lay-kind l)
@@ -265,6 +324,7 @@
   (case (lay-kind l)
     [(patch) #t] [(option) (has-patch? (lay-sub l))]
     [(record) (ormap (lambda (f) (has-patch? (second f))) (lay-sub l))]
+    [(map) (or (has-patch? (first (lay-sub l))) (has-patch? (second (lay-sub l))))]
     [else #f]))
 
 ;; ---- Expressions ----
@@ -297,9 +357,11 @@
      (hash-ref names x (lambda () (ex #f #f (list x))))]
     [(list "get" a i)
      (define xa (el a))
+     (raw-slots xa)
      (ex (ex-lay xa) #f (for/list ([x (ex-es xa)]) (list "get" x (plain (el i)))))]
     [(list "set" a i v)
      (define xa (el a))
+     (raw-slots xa)
      (define ws (as-lay (ex-lay xa) (el v (ex-lay xa))))
      (ex (ex-lay xa) #t (for/list ([x (ex-es xa)] [w ws]) (list "set" x (plain (el i)) w)))]
     [(list "if" c a b)
@@ -380,7 +442,48 @@
      (unless (eq? (lay-kind l) 'enum) (efail "form" "~s is not an enum type" t))
      (ex l #f (list (enum-code l sym)))]
     [(list "lit" t v) (literal types names t v)]
+    ;; G2-17 bounded maps (G2-DESIGN §2.3: a select fold; the capacity obligation is
+    ;; kir-interp's array-index obligation on the insert's `set`, see full-slot).
+    [(list "map_lookup" m k)
+     (define-values (l es ks) (map-args el m k "map_lookup"))
+     (match-define (list kl vl n _a) (lay-sub l))
+     (define-values (_p _k vx) (map-split l es))
+     (define ol (tagged 'option (hasheq 'option (hash-ref (hash-ref (lay-ty l) 'map) 'val)) vl 1))
+     (ex ol #f (for/fold ([acc (cons 0 (map (lambda (w) (klit (first w))) (lay-words vl)))]) ([i (reverse (range n))])
+                 (for/list ([x (cons 1 (for/list ([v vx]) (list "get" v i)))] [y acc]) (list "if" (map-hit l es i ks) x y))))]
+    [(list "map_has" m k)
+     (define-values (l es ks) (map-args el m k "map_has"))
+     (ex #f #f (list (for/fold ([acc #f]) ([i (reverse (range (third (lay-sub l))))]) (list "if" (map-hit l es i ks) #t acc))))]
+    [(list "map_size" m)
+     (define xm (el m))
+     (need xm '(map) "map_size")
+     (ex #f #f (list (list "sum" (car (ex-es xm)))))]
+    [(list "map_insert" m k v)
+     (define-values (l es ks) (map-args el m k "map_insert"))
+     (define vl (second (lay-sub l)))
+     (define idx (map-slot l es ks (full-slot l)))
+     (ex l #t (for/list ([x es] [w (cons 1 (append ks (as-lay vl (el v vl))))]) (list "set" x idx w)))]
+    [(list "map_remove" m k)
+     (define-values (l es ks) (map-args el m k "map_remove"))
+     (define n (third (lay-sub l)))
+     (define idx (map-slot l es ks n #:free? #f))
+     (define has (for/fold ([acc #f]) ([i (reverse (range n))]) (list "if" (map-hit l es i ks) #t acc)))
+     (ex l #t (for/list ([x es] [w (lay-words l)]) (list "if" has (list "set" x idx (klit (first w))) x)))]
     [_ (ex #f #f (list e))]))
+
+;; A map is reached through the map_ forms only: raw slots would bypass map-wf.
+(define (raw-slots x)
+  (when (and (ex-lay x) (eq? (lay-kind (ex-lay x)) 'map)) (efail "form" "a map is read and written with the map_ forms")))
+(define (map-args el m k what)
+  (define xm (el m))
+  (define l (need xm '(map) what))
+  (define kl (first (lay-sub l)))
+  (values l (ex-es xm) (as-lay kl (el k kl))))
+;; An insert's slot when the key is absent and the map is full: N, out of range, so
+;; the insert's `set` fails kir-interp's array-index obligation unless the row's
+;; path excludes a full map. That obligation is the map-capacity obligation
+;; (KM-16); at run time such a step is refused by its guard, never truncated.
+(define (full-slot l) (third (lay-sub l)))
 
 ;; A text literal is interned per request as a declared input word (A5, C22): its
 ;; key is a fresh input, its attributes are constants (codec text-attrs). Other
@@ -423,6 +526,7 @@
   (define sg (hash-ref spec 'signature (hasheq)))
   (when (and (hash? sg) (hash-has-key? sg 'wf)) (efail "shape" "signature.wf is the elaborator's key"))
   (when (hash-has-key? spec 'interned) (efail "shape" "interned is the elaborator's key"))
+  (when (hash-has-key? spec 'maps) (efail "shape" "maps is the elaborator's key"))
   ;; In every spec, typed or not: a user-written leaf would build a __ name.
   (when (hash? sg)
     (for* ([k '(state input)] [h (let ([hs (hash-ref sg k '())]) (if (list? hs) hs '()))]
@@ -440,7 +544,10 @@
     (when (has-text? (cdr e))
       (efail "text-state" "state field ~a holds text: no text in persistent state (A5)" (hash-ref (car e) 'name)))
     (when (has-patch? (cdr e)) (efail "type" "state field ~a holds a patch, which is input only" (hash-ref (car e) 'name)))
-    (when (hash-has-key? (car e) 'conserved) (efail "type" "a conserved field must be one int word")))
+    (when (hash-has-key? (car e) 'conserved) (efail "type" "a conserved field must be one int word"))
+    (when (and (eq? (lay-kind (cdr e)) 'map) (not (equal? (hash-ref (car e) 'len) (third (lay-sub (cdr e))))))
+      (efail "map" "state field ~a: a map field's len must equal its cap" (hash-ref (car e) 'name))))
+  (for ([e inputs] #:when (cdr e)) (no-map (cdr e) "signature input"))
   (define names
     (for/fold ([h (hash)]) ([e (append state inputs)] [k (in-naturals)])
       (define st? (< k (length state)))
@@ -469,10 +576,16 @@
                  [i (in-range (hash-ref (car e) 'len))]
                  [c ((lay-wf (cdr e)) (for/list ([x (leaves (car e) (cdr e))]) (list "get" x i)))])
        c)
-     (for*/list ([e inputs] #:when (cdr e) [c ((lay-wf (cdr e)) (leaves (car e) (cdr e)))]) c)))
+     (for*/list ([e inputs] #:when (cdr e) [c ((lay-wf (cdr e)) (leaves (car e) (cdr e)))]) c)
+     (for*/list ([e state] #:when (and (cdr e) (eq? (lay-kind (cdr e)) 'map)) [c (map-wf (cdr e) (leaves (car e) (cdr e)))]) c)))
+  ;; G2-17: each map's bound, strategy and assumption, for obligations.json.
+  (define maps (for/list ([e state] #:when (and (cdr e) (eq? (lay-kind (cdr e)) 'map)))
+                 (hasheq 'field (hash-ref (car e) 'name) 'leaves (leaves (car e) (cdr e)) 'cap (third (lay-sub (cdr e)))
+                         'strategy "bounded" 'assumption (fourth (lay-sub (cdr e))))))
   (define lits (for/list ([p (interned)]) (hasheq 'name "lit" 'leaf (list (car p)) 'min 0 'max i64-max)))
   (define sg* (hash-set* sg 'state (append-map expand state) 'input (append (append-map expand inputs) lits)))
-  (define out (hash-set* spec 'signature (if (null? wf) sg* (hash-set sg* 'wf wf)) 'transitions rows))
+  (define out0 (hash-set* spec 'signature (if (null? wf) sg* (hash-set sg* 'wf wf)) 'transitions rows))
+  (define out (if (null? maps) out0 (hash-set out0 'maps maps)))
   (if (null? (interned)) out
       (hash-set out 'interned (for/list ([p (interned)])
                                 (hasheq 'input (string-append "lit__" (car p)) 'type (first (cdr p)) 'text (second (cdr p)))))))
@@ -488,7 +601,7 @@
                    (hash-ref h 'type)))
   (for*/list ([t (append named inline)]
               [u (in-value (resolve types t))]
-              #:when (memq (ctor u) '(int bool enum date datetime timestamp instant text option patch record))
+              #:when (memq (ctor u) '(int bool enum date datetime timestamp instant text option patch record map))
               [l (in-value (type-layout types t))])
     (erasure (if (string? t) t (format "~s" t)) (lay-words l) (lay-wf l) (lay-enc l) (lay-dec l) (lay-gen l))))
 
@@ -671,4 +784,67 @@
                 '("and" ("=" "u__tag" "v__tag")
                         ("if" ("=" "u__tag" 2)
                               ("and" ("=" "u__val__tag" "v__val__tag") ("if" ("=" "u__val__tag" 1) ("=" "u__val__val__key" "v__val__val__key") #t)) #t)))
-  (rejects "collation" (elaborate-spec (tspec st in3 (row-of '("=" "p" "r"))))))
+  (rejects "collation" (elaborate-spec (tspec st in3 (row-of '("=" "p" "r")))))
+
+  ;; ---- G2-17: bounded maps ----
+  (define (mapty cap #:key [k "Qty"] #:val [v "Mode"] #:strategy [st "bounded"] #:assumption [a "at most 3 live keys"])
+    (hasheq 'map (hasheq 'key k 'val v 'cap cap 'strategy st 'assumption a)))
+  (define TM (hash-set* T 'Book (mapty 3) 'RecMap (mapty 2 #:key "Code" #:val "Inner")))
+  (define lm (type-layout TM "Book"))
+  (check-equal? (lay-segs lm) '(("present") ("key") ("val")))
+  (check-equal? (lay-words lm) '((0 1) (0 1000) (0 2)))
+  (check-equal? (lay-segs (type-layout TM "RecMap")) '(("present") ("key") ("val" "x") ("val" "m")))
+  ;; The slot erasure (option of key and val) discharges kir-erase-check.
+  (define mers (filter (lambda (e) (member (erasure-name e) '("Book" "RecMap"))) (spec-erasures (tspec '() '() '() #:types TM))))
+  (check-equal? (length mers) 2)
+  (for ([e mers]) (check-not-exn (lambda () (erase-check e)) (format "map type ~a discharges kir-erase-check" (erasure-name e))))
+  ;; Elaboration: leaves, wf (per slot, then pairwise-distinct present keys), the
+  ;; maps record, and the forms.
+  (define mins (list (hasheq 'name "k" 'type "Qty") (hasheq 'name "v" 'type "Mode")))
+  (define (mrow name guard col) (list name guard col "keep" fx))
+  (define ms
+    (tspec (list (field "m" "Book" 3))
+           mins
+           (list (mrow "put" '("or" ("map_has" "m" "k") ("<" ("map_size" "m") 3)) '("map_insert" "m" "k" "v"))
+                 (mrow "del" #t '("map_remove" "m" "k"))
+                 (mrow "get" '("=" ("get_or" ("map_lookup" "m" "k") ("enum" "Mode" "idle")) ("enum" "Mode" "busy")) "m"))
+           #:types TM))
+  (define em (elaborate-spec ms))
+  (define gm (parse-signature em))
+  (check-equal? (sig-state-names gm) '("m__present" "m__key" "m__val"))
+  (check-equal? (map sig-field-len (sig-fields gm)) '(3 3 3))
+  (check-equal? (length (sig-wf gm)) (+ 3 3))
+  (check-equal? (hash-ref em 'maps) (list (hasheq 'field "m" 'leaves '("m__present" "m__key" "m__val") 'cap 3
+                                                  'strategy "bounded" 'assumption "at most 3 live keys")))
+  (check-equal? (last (sig-wf gm))
+                '("if" ("and" ("=" ("get" "m__present" 1) 1) ("=" ("get" "m__present" 2) 1))
+                       ("if" ("=" ("get" "m__key" 1) ("get" "m__key" 2)) #f #t) #t))
+  ;; The insert writes every leaf at one slot: k's, else the first absent, else N.
+  (define put-cols (drop-right (drop (car (hash-ref em 'transitions)) 2) 2))
+  (define slot-of-k
+    (let loop ([i 0]) (if (= i 3) (let free ([j 0]) (if (= j 3) 3 (list "if" (list "=" (list "get" "m__present" j) 0) j (free (add1 j)))))
+                          (list "if" (list "and" (list "=" (list "get" "m__present" i) 1) (list "=" (list "get" "m__key" i) "k")) i (loop (add1 i))))))
+  (check-equal? put-cols (list (list "set" "m__present" slot-of-k 1) (list "set" "m__key" slot-of-k "k") (list "set" "m__val" slot-of-k "v")))
+  (check-equal? (elaborate-spec ms) em)
+  ;; Rejections: the strategy and its assumption, cap, len, maps outside state
+  ;; field types, text keys (A5), equality, raw slots, a user-written maps key.
+  (define (mspec t #:len [len 3] #:inputs [ins mins] #:rows [rows '()])
+    (tspec (list (field "m" t len)) ins rows #:types TM))
+  (rejects "map" (elaborate-spec (mspec (mapty 3 #:strategy "inductive"))))
+  (rejects "map" (elaborate-spec (mspec (mapty 3 #:strategy "unbounded"))))
+  (rejects "map" (elaborate-spec (mspec (mapty 3 #:assumption " "))))
+  (rejects "map" (elaborate-spec (mspec (hasheq 'map (hasheq 'key "Qty" 'val "Mode" 'cap 3 'strategy "bounded")))))
+  (rejects "map" (elaborate-spec (mspec (hasheq 'map (hash-set (hash-ref (mapty 3) 'map) 'layout "dense")))))
+  (rejects "map" (elaborate-spec (mspec (mapty 0) #:len 1)))
+  (rejects "map" (elaborate-spec (mspec (mapty 65) #:len 65)))
+  (rejects "map" (elaborate-spec (mspec "Book" #:len 4)))
+  (rejects "map" (elaborate-spec (mspec "Qty" #:inputs (list (hasheq 'name "b" 'type "Book")))))
+  (rejects "map" (elaborate-spec (mspec (hasheq 'record '(("b" "Book" "always"))) #:len 1)))
+  (rejects "map" (elaborate-spec (mspec (hasheq 'option "Book") #:len 1)))
+  (rejects "map" (elaborate-spec (mspec (mapty 3 #:val "Book"))))
+  (rejects "text-state" (elaborate-spec (mspec (mapty 3 #:key "Name"))))
+  (rejects "form" (elaborate-spec (mspec "Book" #:rows (list (mrow "r" '("=" "m" "m") "m")))))
+  (rejects "form" (elaborate-spec (mspec "Book" #:rows (list (mrow "r" '("=" ("field" ("get" "m" 0) "key") 0) "m")))))
+  (rejects "form" (elaborate-spec (mspec "Book" #:rows (list (mrow "r" #t '("set" "m" 0 ("map_lookup" "m" "k")))))))
+  (rejects "form" (elaborate-spec (mspec "Book" #:rows (list (mrow "r" '("map_has" "k" "k") "m")))))
+  (rejects "shape" (elaborate-spec (hash-set ms 'maps '()))))

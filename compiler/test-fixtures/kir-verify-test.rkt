@@ -274,3 +274,61 @@
   (check-equal? (hash-ref (diag (lambda () (kir-compile (tspec (list (list "n" #t "xs" "ys" "keep" fx)) #:state "Name")
                                                         "g2_15_typed"))) 'rule)
                 "text-state"))
+
+;; ---- G2-17: bounded maps (KM-16) ----
+(module+ test
+  (require (only-in "../kir-interp.rkt" k-step k-env) (only-in "../kir-dom.rkt" D-conc)
+           (only-in "../obligations-report.rkt" obligations-report)
+           (only-in "../kir-compile.rkt" compiled-sig compiled-rows compiled-live compiled-manifest compiled-erased))
+  (define mtypes (hasheq 'Qty (hasheq 'int (hasheq 'bits 32 'signed #t) 'min 0 'max 1000)
+                         'Book (hasheq 'map (hasheq 'key "Qty" 'val "Qty" 'cap 2 'strategy "bounded"
+                                                    'assumption "at most 2 live keys per step"))))
+  (define (mspec rows)
+    (hasheq 'module "g2_17_map" 'types mtypes 'transitions rows
+            'signature (hasheq 'state (list (hasheq 'name "m" 'len 2 'diag "m" 'type "Book"))
+                               'selector (hasheq 'name "op")
+                               'input (list (hasheq 'name "k" 'type "Qty") (hasheq 'name "v" 'type "Qty"))
+                               'output (hasheq 'tag (hasheq 'reject -1))
+                               'contracts (hasheq 'keep 0))))
+  (define room '("or" ("map_has" "m" "k") ("<" ("map_size" "m") 2)))
+  (define m-rows
+    (list (list "put" room '("map_insert" "m" "k" "v") "keep" fx)
+          (list "del" #t '("map_remove" "m" "k") "keep" fx)
+          (list "read" '("=" ("get_or" ("map_lookup" "m" "k") 0) "v") "m" "keep" fx)))
+  ;; Guarded by room (the key is present or a slot is free), the insert proves;
+  ;; so do remove and lookup.
+  (check-false (diag (lambda () (kir-verify (elaborate-spec (mspec m-rows)) kir-rules))))
+  ;; KM-16: an insert whose row admits a full map fails the capacity obligation
+  ;; (the array-index obligation of the insert's set at slot N).
+  (define unguarded (diag (lambda () (kir-verify (elaborate-spec (mspec (list (list "put" #t '("map_insert" "m" "k" "v") "keep" fx))))
+                                                  kir-rules))))
+  (check-equal? (and unguarded (hash-ref unguarded 'rule)) "array-index"
+                "KM-16: an insert into a full map is refused (capacity obligation)")
+  ;; At run time (D-conc), the full map takes the reject path: refused, not truncated.
+  (define m-em (elaborate-spec (mspec m-rows)))
+  (define m-es (parse-signature m-em))
+  (define-values (m-clauses m-live m-manifest) (kir-verify m-em kir-rules))
+  (define (m-step frame op k v) (k-step D-conc m-es m-clauses (k-env m-es frame op (list k v))))
+  (define m-full '((1 1) (4 7) (40 70)))
+  (check-equal? (m-step m-full 0 9 90) '((1 1) (4 7) (40 70) -1))
+  (check-equal? (m-step m-full 0 7 77) '((1 1) (4 7) (40 77) 0))
+  (check-equal? (m-step '((1 0) (4 0) (40 0)) 0 9 90) '((1 1) (4 9) (40 90) 0))
+  (check-equal? (m-step m-full 1 4 0) '((0 1) (0 7) (0 70) 1))
+  (check-equal? (m-step m-full 2 7 70) '((1 1) (4 7) (40 70) 2))
+  ;; obligations.json: the capacity obligations list N and the assumption, labelled bounded.
+  (define m-c (kir-compile (mspec m-rows) "g2_17_map"))
+  (define m-rep (obligations-report (compiled-sig m-c) (compiled-rows m-c) (compiled-live m-c) (compiled-manifest m-c)
+                                  (compiled-erased m-c) (compiled-tv m-c) #:maps (hash-ref m-em 'maps)))
+  (define m-put (first (hash-ref m-rep 'transitions)))
+  (define m-bounds (for/list ([e (append (hash-ref m-put 'erased) (hash-ref m-put 'eliminated))] #:when (hash-has-key? e 'bound))
+                   (hash-ref e 'bound)))
+  (check-equal? (remove-duplicates m-bounds)
+                (list (hasheq 'map "m" 'N 2 'strategy "bounded" 'assumption "at most 2 live keys per step" 'label "bounded")))
+  (check-true (>= (length m-bounds) 3) "every leaf's set carries the capacity obligation")
+  (check-equal? (obligations-report (compiled-sig m-c) (compiled-rows m-c) (compiled-live m-c) (compiled-manifest m-c)
+                                    (compiled-erased m-c) (compiled-tv m-c))
+                (hash-update m-rep 'transitions
+                             (lambda (ts) (for/list ([t ts])
+                                            (for/fold ([t t]) ([k '(erased eliminated)])
+                                              (hash-update t k (lambda (m-es) (for/list ([e m-es]) (hash-remove e 'bound))))))))
+                "without maps the report has no bound"))
