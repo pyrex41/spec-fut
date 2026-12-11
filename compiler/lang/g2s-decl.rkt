@@ -24,9 +24,16 @@
 ;;
 ;; M1a provision: column facts come from a (columns (c T null|not-null) ...) field on the table
 ;; form until q-import (G2-19) emits them from the hash-pinned schema (K4: "imported, never authored").
+;; G2-19: with SCHEMA-ROOT, a table form WITHOUT (columns ...) takes its columns from q-import: the
+;; module's (database D (schema PATH (sha256 H))) is imported from SCHEMA-ROOT/PATH, refused unless
+;; its sha256 is H, and the table's columns are q-import's DSL facts (g2s-columns-form). A table
+;; form that states (columns ...) keeps them (the M1a provision; the synthetic modules in this
+;; repository have no schema file, lane rule G2-DAG §0.8).
 ;;
-;;   racket compiler/lang/g2s-decl.rkt MODULE OUT-DIR   -> OUT-DIR/<m>.props.gen.shen, <m>.decl.gen.shen
-(require racket/list racket/string racket/file racket/port racket/path "g2s-table.rkt" "g2s-gen.rkt")
+;;   racket compiler/lang/g2s-decl.rkt MODULE OUT-DIR [SCHEMA-ROOT]
+;;     -> OUT-DIR/<m>.props.gen.shen, <m>.decl.gen.shen
+(require racket/list racket/string racket/file racket/port racket/path "g2s-table.rkt" "g2s-gen.rkt"
+         (only-in "../q-import.rkt" import-schema imp-table-name g2s-columns-form l42-judge))
 (provide read-shen-forms (struct-out bracket) module-decls props-text decl-text write-decls
          shen-type type-shen-name)
 
@@ -124,10 +131,15 @@
 
 (struct decls (types tables queries qfns fsigs ports errors locks tparams legacy) #:transparent)
 
-(define (module-decls forms)
+;; imported: #f, or a procedure (db table) -> the table's (columns ...) form from q-import (G2-19)
+(define (module-decls forms #:imported [imported #f])
   (define types (for/list ([f (top-forms forms 'type)]) (list (cadr f) (caddr f))))
+  (define (with-columns tb)
+    (if (or (not imported) (field 'columns (cddr tb)))
+        tb
+        (append tb (list (imported (car (or (field 'db (cddr tb)) '(tenant))) (cadr tb))))))
   (decls types
-         (top-forms forms 'table) (top-forms forms 'query) (top-forms forms 'qfn)
+         (map with-columns (top-forms forms 'table)) (top-forms forms 'query) (top-forms forms 'qfn)
          (append (top-forms forms 'defn) (top-forms forms 'formatter))
          (top-forms forms 'port) (top-forms forms 'http-error) (top-forms forms 'lock-decl)
          (top-forms forms 'tenant-param) (top-forms forms 'legacy)))
@@ -350,26 +362,31 @@
              (rule (list (format "X : (ins-res ~a);" name)) "[dot X affected] : (expr i64 nn);"))))
     (datatype (string-append "g2s-table-" name) rules)))
 
-;; L§4.2 under the M1a column provision (G2S-11): "a nullable column must be refined to an option
-;; or covered by a legacy predicate". A violation becomes a definition whose body cannot have its
-;; declared type, so the module's typing leg REJECTs with the definition naming table and column
-;; (g2s.nullable-unrefined.T.C), whether or not the column is used. q-import (G2-19) is the Racket side.
-;; M1a approximation (G2S-LANGUAGE D8): "covered by a legacy predicate" means any `legacy` form on the
-;; table whose predicate mentions the column anywhere, whatever it says about NULL (a like-param-refined
-;; C legacy exempts a nullable C). This is looser than K4's q-import rule; q-import (G2-19) tightens it.
+;; L§4.2 (G2S-11; tightened by G2-19 to K4's q-import rule): "a nullable column must be refined to an
+;; option or covered by a legacy predicate", and a refinement only narrows. The judgments are
+;; q-import's l42-judge (compiler/q-import.rkt, checked). A violation becomes a definition whose body
+;; cannot have its declared type, so the module's typing leg REJECTs with the definition naming table
+;; and column, whether or not the column is used:
+;;   g2s.nullable-unrefined.T.C  a nullable C with no (option T') refine and no legacy predicate on T
+;;                               that states NULL handling for C ((is-null C) or (not-null C)); a
+;;                               predicate that only mentions C no longer exempts it (the M1a
+;;                               approximation, G2S-LANGUAGE D8, is retired: DECIDE 2026-12-10d, 1);
+;;   g2s.refine-widens.T.C       a refine of C whose type (under option, if any) does not narrow C's
+;;                               column type (DECIDE 2026-12-10d, 2: an (option T') with T' not C's
+;;                               type or a narrowing of it).
 (define (nullable-unrefined d)
-  (define (mentions? x c) (cond [(eq? x c) #t] [(pair? x) (or (mentions? (car x) c) (mentions? (cdr x) c))] [else #f]))
   (append*
    (for/list ([tb (decls-tables d)])
      (define cols (or (field 'columns (cddr tb)) '()))
      (define refs (or (field 'refine (cddr tb)) '()))
-     (define legacy (filter (lambda (l) (and (pair? (cddr l)) (eq? (caddr l) (cadr tb)))) (decls-legacy d)))
-     (for/list ([c cols]
-                #:when (and (pair? (cddr c)) (eq? (caddr c) 'null))
-                #:unless (let ([r (assq (car c) refs)]) (and r (pair? (cdr r)) (pair? (cadr r)) (eq? (car (cadr r)) 'option)))
-                #:unless (for/or ([l legacy]) (and (pair? (cdddr l)) (mentions? (cadddr l) (car c)))))
-       (format "\\\\ L4.2: ~a.~a is nullable but neither refined to (option T) nor covered by a legacy predicate\n(define g2s.nullable-unrefined.~a.~a {--> l4.2-nullable-column-needs-option-refine} -> unrefined)\n"
-               (cadr tb) (car c) (cadr tb) (car c))))))
+     (define preds (for/list ([l (decls-legacy d)] #:when (and (pair? (cddr l)) (eq? (caddr l) (cadr tb)) (pair? (cdddr l))))
+                     (cadddr l)))
+     (for/list ([v (l42-judge (decls-types d) cols refs preds)])
+       (if (eq? (car v) 'unrefined)
+           (format "\\\\ L4.2: ~a.~a is nullable but neither refined to (option T) nor covered by a legacy predicate stating its NULL handling\n(define g2s.nullable-unrefined.~a.~a {--> l4.2-nullable-column-needs-option-refine} -> unrefined)\n"
+                   (cadr tb) (cadr v) (cadr tb) (cadr v))
+           (format "\\\\ L4.2/K4: the refine of ~a.~a does not narrow the column type\n(define g2s.refine-widens.~a.~a {--> k4-refine-must-narrow-the-column-type} -> widens)\n"
+                   (cadr tb) (cadr v) (cadr tb) (cadr v)))))))
 
 (define (vars n) (for/list ([i (in-range 1 (add1 n))]) (format "A~a" i)))
 
@@ -489,9 +506,9 @@
             (simple-facts (decls-tparams d) "tenant-param" "g2s-tenant-params"))
     "\n")))
 
-(define (write-decls t module-path dir)
+(define (write-decls t module-path dir #:schema-root [root #f])
   (define forms (call-with-input-file module-path read-shen-forms))
-  (define d (module-decls forms))
+  (define d (module-decls forms #:imported (and root (schema-columns forms root))))
   (define base (regexp-replace #rx"[.]g2s[.]shen$|[.]kx[.]shen$|[.]shen$" (path->string (file-name-from-path module-path)) ""))
   (make-directory* dir)
   (define pp (build-path dir (string-append base ".props.gen.shen")))
@@ -500,11 +517,25 @@
   (call-with-output-file dp #:exists 'truncate (lambda (o) (write-string (decl-text t d) o)))
   (values pp dp))
 
+;; G2-19: (db table) -> the (columns ...) form q-import gives for the table, from the module's
+;; (database D (schema PATH (sha256 H))) forms resolved under root; an unknown database or table is an error
+(define (schema-columns forms root)
+  (define dbs (for/list ([f (top-forms forms 'database)])
+                (define sc (field 'schema (cddr f)))
+                (unless (and sc (string? (car sc)) (field 'sha256 (cdr sc)))
+                  (error 'g2s-decl "database ~a: expected (schema PATH (sha256 H))" (cadr f)))
+                (list (cadr f) (build-path root (car sc)) (car (field 'sha256 (cdr sc))))))
+  (lambda (db table)
+    (define e (or (assq db dbs) (error 'g2s-decl "table ~a: no (database ~a ...) form" table db)))
+    (g2s-columns-form (car (import-schema (cadr e) (caddr e) (symbol->string db) (list (symbol->string table)))))))
+
 (module+ main
   (define args (current-command-line-arguments))
-  (unless (= (vector-length args) 2)
-    (eprintf "usage: racket compiler/lang/g2s-decl.rkt MODULE OUT-DIR\n") (exit 2))
-  (let-values ([(pp dp) (write-decls (read-table) (vector-ref args 0) (vector-ref args 1))]) (void)))
+  (unless (<= 2 (vector-length args) 3)
+    (eprintf "usage: racket compiler/lang/g2s-decl.rkt MODULE OUT-DIR [SCHEMA-ROOT]\n") (exit 2))
+  (let-values ([(pp dp) (write-decls (read-table) (vector-ref args 0) (vector-ref args 1)
+                                     #:schema-root (and (= (vector-length args) 3) (vector-ref args 2)))])
+    (void)))
 
 (module+ test
   (require rackunit)
@@ -581,6 +612,34 @@
     (check-false (string-contains? txt2 "g2s.nullable-unrefined.tg.a") "option refine")
     (check-true (string-contains? txt2 "g2s.nullable-unrefined.tg.b") "a non-option refine of a nullable column")
     (check-false (string-contains? txt2 "g2s.nullable-unrefined.tg.c") "covered by a legacy predicate"))
+  ;; G2-19 (DECIDE orchestrator note 2026-12-10d), must-fail 1: a legacy predicate that mentions C
+  ;; without stating its NULL handling does not exempt C; pass twin: one that does
+  (define (decl-of src) (decl-text t (module-decls (read-shen-forms src))))
+  (define tg-cols #"(type t255 (text (len 255 char) utf8mb4 utf8mb4_bin))
+(type uid (newtype (int 32 signed (min 1))))
+(table tg (db tenant) (columns (id uid not-null) (c t255 null) (k (int 32 signed) null))\n")
+  (let ([fail (decl-of (bytes-append tg-cols #"  (refine (k (option uid))))\n(legacy lr-c tg (like-param-refined c) refuse (why \"w\"))"))]
+        [fail2 (decl-of (bytes-append tg-cols #"  (refine (k (option uid))))\n(legacy lr-c tg (or (is-null k) (in c (lits \"x\"))) refuse (why \"w\"))"))]
+        [pass (decl-of (bytes-append tg-cols #"  (refine (k (option uid))))\n(legacy lr-c tg (or (is-null c) (like-param-refined c)) refuse (why \"w\"))"))])
+    (check-true (string-contains? fail "(define g2s.nullable-unrefined.tg.c ") "mentions c, no NULL handling")
+    (check-true (string-contains? fail2 "(define g2s.nullable-unrefined.tg.c ") "NULL handling of another column only")
+    (check-false (string-contains? pass "g2s.nullable-unrefined.tg.c") "(is-null c) disjunct covers c"))
+  ;; must-fail 2: an (option T') refine whose T' does not narrow the column type; pass twins: the
+  ;; column type itself, an alias of it and a narrowing newtype
+  (let ([fail (decl-of (bytes-append tg-cols #"  (refine (c (option t255)) (k (option t255))))"))]
+        [fail2 (decl-of (bytes-append tg-cols #"  (refine (c (option t255)) (k (option (int 64 signed)))))"))]
+        [pass (decl-of (bytes-append #"(type kk (int 32 signed))\n" tg-cols #"  (refine (c (option t255)) (k (option kk))))"))]
+        [pass2 (decl-of (bytes-append tg-cols #"  (refine (c (option t255)) (k (option uid))))"))])
+    (check-true (string-contains? fail "(define g2s.refine-widens.tg.k ") "text for an int column")
+    (check-true (string-contains? fail2 "(define g2s.refine-widens.tg.k ") "a wider int")
+    (check-false (string-contains? fail "g2s.nullable-unrefined.tg.k") "still an option refine")
+    (check-false (string-contains? pass "g2s.refine-widens") "an alias of the column type")
+    (check-false (string-contains? pass2 "g2s.refine-widens") "a narrowing newtype")
+    (check-false (string-contains? txt "g2s.refine-widens") "the small module's refines all narrow"))
+  ;; G2-19: a table form without (columns ...) takes q-import's columns
+  (let ([d2 (module-decls (read-shen-forms #"(table issue_followers (db tenant))")
+                          #:imported (lambda (db tb) (list 'columns (list 'issue_id '(int 32 signed) 'not-null))))])
+    (check-equal? (field 'columns (cddr (car (decls-tables d2)))) '((issue_id (int 32 signed) not-null))))
   (define pt (props-text t d))
   (check-true (string-contains? pt "(put seq-num g2s.range [-2147483648 2147483647])"))
   (check-true (string-contains? pt "(put issue g2s.kind table)"))

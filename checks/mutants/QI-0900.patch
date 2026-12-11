@@ -1,0 +1,18 @@
+QI-0900 (G2-DAG row G2-19 must-fail "0900 control"; G2-DESIGN §3.3, CN-05; Critic C14): the
+source DDL is imported into a database whose default is utf8mb4_0900_ai_ci (the sandbox
+server default) WITHOUT its per-table charset/collation clauses. A control on the harness
+(checks/q-import-diff.rkt), not on the importer: q-import still resolves a utf8mb3 table's
+null collations to utf8mb3_general_ci (and latin1 to latin1_swedish_ci), MySQL now resolves
+them to utf8mb4_0900_ai_ci, so the differential must turn red (MISMATCH, exit 1).
+--- a/checks/q-import-diff.rkt
++++ b/checks/q-import-diff.rkt
+@@ -41,8 +41,7 @@
+                      (opt (hash-ref c 'charset #f) " CHARACTER SET ~a") (opt (hash-ref c 'collation #f) " COLLATE ~a")
+                      (if (hash-ref c 'nullable) "NULL" "NOT NULL")))
+            ",\n")
+-          (opt (hash-ref t 'charset #f) " DEFAULT CHARSET=~a")
+-          (opt (hash-ref t 'collation #f) " COLLATE=~a")))
++          "" ""))
+ 
+ (define dbname "q_import_diff")
+ (define ddl (string-append* (format "DROP DATABASE IF EXISTS ~a;\nCREATE DATABASE ~a;\nUSE ~a;\n" dbname dbname dbname)

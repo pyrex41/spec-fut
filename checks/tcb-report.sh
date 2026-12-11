@@ -208,6 +208,15 @@
 # Shen bridge compiler/lang/shen-bridge.rkt is `untrusted` (every Shen leg is re-judged by its
 # G2S-R1 mapping; SB-1..3 run live in suite bridge). The reader-edge module
 # lang/shen/kx/gread/edge.g2s.shen is test input (`out`). None is counted in TCB-K or TCB-Q.
+# G2-19 (G2-DAG row G2-19, Critic C9: q-import checked): compiler/q-import.rkt, the typed import of
+# the MySQL DDL schema (schema.json format) and the L4.2 judgments g2s-decl.rkt uses, is `checked`.
+# Its differential is checks/check-q-import.sh (run by checks.db-sandbox): the source DDL, rendered
+# from the raw JSON by checks/q-import-diff.rkt (untrusted harness), is loaded into the sandbox
+# MySQL and every imported column fact must equal information_schema.COLUMNS. Its mutant is
+# checks/mutants/QI-1.patch (one nullable flag flipped), killed by that differential, which also
+# kills the 0900 control checks/mutants/QI-0900.patch (a harness patch). Its fixture is
+# compiler/test-fixtures/q-import-schema.json (synthetic; the v3 schema stays out of the repository,
+# G2-DAG §0.8). q-schema.rkt (trusted-q) is unchanged: TCB-Q does not move.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
@@ -312,6 +321,7 @@ checked lang/g2s-constructs.rktd compiler/lang/g2s-coverage.rkt checks/mutants/C
 checked compiler/codec-ref.rkt checks/check-codec.sh checks/mutants/QM-46.patch
 checked compiler/lang/dsl-read.rkt compiler/lang/g2s-kx.rkt checks/mutants/RD-1.patch
 checked lang/shen/kernel/sir.shen compiler/lang/g2s-kx.rkt checks/mutants/RD-2.patch
+checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
@@ -478,6 +488,7 @@ untrusted nix/shen-jit.nix
 untrusted nix/thorn-run.sh
 untrusted checks/check-g2s-toolchain.sh
 untrusted checks/check-g2s-thorn.sh
+untrusted checks/q-import-diff.rkt
 trusted-q compiler/q-core.rkt
 trusted-q compiler/q-interp.rkt
 trusted-q compiler/q-dom.rkt

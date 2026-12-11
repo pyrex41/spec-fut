@@ -67,6 +67,12 @@
         # the codec-key leg reads checks/codec/key-corpus.tsv.
         ./compiler/q-coll.rkt ./compiler/collation ./checks/codec/key-corpus.tsv
       ] ++ codecMutants;
+      # G2-19: q-import (checked), its differential harness, fixture, mutant and 0900 control.
+      qImport = [
+        ./compiler/q-import.rkt ./compiler/test-fixtures/q-import-schema.json
+        ./checks/q-import-diff.rkt ./checks/check-q-import.sh
+        ./checks/mutants/QI-1.patch ./checks/mutants/QI-0900.patch
+      ];
       # G2-02: pre-initialized data dirs, built once per (server package, nix/db-sandbox.sh) and
       # copied per run. Each output holds data/, its SHA256SUMS manifest and the server-version line;
       # db-sandbox.sh refuses a copy whose manifest or server version does not match (see its header).
@@ -106,6 +112,8 @@
         (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler/lang)
         ./compiler/kir-sig.rkt ./compiler/diagnostics.rkt
         ./specs/c7-shaped.g2s.shen
+        # G2-19: g2s-decl.rkt's L4.2 judgments are q-import's (compiler/q-import.rkt, checked)
+        ./compiler/q-import.rkt
       ] ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
@@ -263,7 +271,11 @@
         # are in the .rkt fileFilter and the raco list; lang/shen/kernel/sir.shen (checked) and
         # lang/shen/kx/gread/edge.g2s.shen (out) are in the .shen fileFilter; RD-1/2/3/7 and SB-1/2/3
         # are in g2sKxMutants. G-READ and the live SB runs are checks.g2s's (suites gread, bridge).
-        kir = check "kir-check" (core ++ posix ++ [
+        # G2-19: compiler/q-import.rkt (checked; in the .rkt fileFilter) and its unit tests, with the
+        # fixture compiler/test-fixtures/q-import-schema.json; the differential checks/check-q-import.sh,
+        # its harness and the QI-1 mutant are listed for tcb-report's existence test (qImport). kir
+        # runs none of them (checks.db-sandbox does).
+        kir = check "kir-check" (core ++ posix ++ qImport ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
@@ -286,7 +298,7 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/q-import.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
             racket compiler/lang/g2s-coverage.rkt
@@ -383,11 +395,14 @@
         ]) ([ p.beam27Packages.erlang p.pkg-config ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.
-        db-sandbox = check "db-sandbox-check" (dbSandbox ++ [ ./checks/check-db-sandbox.sh ./checks/lib-s0.sh ])
-          (pgDeps p ++ mysqlDeps p) [] ''
+        # G2-19: then the q-import differential, the QI-1 mutant and the QI-0900 control
+        # (checks/check-q-import.sh) on a fresh MySQL sandbox from the same cached data dir.
+        db-sandbox = check "db-sandbox-check" (dbSandbox ++ qImport ++ [ ./checks/check-db-sandbox.sh ./checks/lib-s0.sh ])
+          (pgDeps p ++ mysqlDeps p ++ [ p.patch ]) [] ''
             export SPEC_FUT_PG_DATADIR=${pgDatadir p}
             export SPEC_FUT_MYSQL_DATADIR=${mysqlDatadir p}
             sh checks/check-db-sandbox.sh
+            sh checks/check-q-import.sh
           '';
         # G2-30a (G2-DAG row G2-30a, Critic C9/C13): compiler/codec-ref.rkt, class `checked` in
         # tcb-report.sh (differential checks/check-codec.sh, mutant QM-46). The check runs its unit
@@ -434,7 +449,7 @@
         # G2S-11: suite doc lints specs/c7-shaped.g2s.shen and lang/shen/kx/doc/c5-list.g2s.shen
         # (G2S-02), types c7-shaped (PASS, inference count printed, <= 3M), requires each deviation's
         # replace target to occur exactly once in its op (K11), and requires each control of
-        # lang/shen/kx/doc/controls.rktd (NL-1, Doc-1..4, SW-2, G5-AMB, G5-COL) to be REJECTed by its
+        # lang/shen/kx/doc/controls.rktd (NL-1, Doc-1..4, SW-2, G5-AMB, G5-COL; G2-19: L42-1, L42-2) to be REJECTed by its
         # named definition (the Shen error tail of each is printed).
         # G2S-03b stage b-kir: suite kir (twins vs kir-sig verdicts, both directions; KIR-1..3 killed).
         # G2S-04a: suite gread (G-READ: dsl-read.rkt vs lang/shen/kernel/sir.shen, byte-equal S-IR over

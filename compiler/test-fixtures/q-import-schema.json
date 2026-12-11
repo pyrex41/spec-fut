@@ -1,0 +1,606 @@
+{
+ "source": "synthetic FG-shaped fixture for compiler/q-import.rkt (G2-19); not the v3 schema (lane rule, G2-DAG \u00a70.8)",
+ "tables": {
+  "project": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": true,
+     "on_update": null
+    },
+    {
+     "name": "default_issue_code",
+     "type": "varchar(10)",
+     "nullable": false,
+     "default": "'GI'",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "show_issue_lessons_learned",
+     "type": "tinyint(1)",
+     "nullable": false,
+     "default": "'0'",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "cx_company_id",
+     "type": "int",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "lessons_mode",
+     "type": "enum('free_text','list')",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "megawatts",
+     "type": "decimal(5,1)",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "completion",
+     "type": "double(8,2)",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "ratio",
+     "type": "float(8,2)",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    }
+   ],
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "indexes": [],
+   "fks": [],
+   "charset": "utf8mb3",
+   "collation": null,
+   "engine": "InnoDB"
+  },
+  "issue": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": true,
+     "on_update": null
+    },
+    {
+     "name": "uuid",
+     "type": "char(36)",
+     "nullable": true,
+     "default": "NULL",
+     "collation": "utf8mb4_unicode_ci",
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "name",
+     "type": "varchar(127)",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "status",
+     "type": "tinyint",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "state",
+     "type": "tinyint",
+     "nullable": false,
+     "default": "'0'",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "seq_num",
+     "type": "int",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "proj_seq_num",
+     "type": "int unsigned",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "lessons_learned",
+     "type": "enum('Yes','No')",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "reported_on",
+     "type": "date",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "created",
+     "type": "datetime",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "modified",
+     "type": "timestamp",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "synced_at",
+     "type": "datetime(6)",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "description",
+     "type": "text",
+     "nullable": true,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "notes",
+     "type": "mediumtext",
+     "nullable": true,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "small_code",
+     "type": "smallint",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "mid_code",
+     "type": "mediumint unsigned",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "big_ref",
+     "type": "bigint",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "project_id",
+     "type": "int",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    }
+   ],
+   "primary": [
+    "id"
+   ],
+   "unique": [
+    {
+     "name": "issue_uuid_unique",
+     "cols": [
+      "uuid"
+     ]
+    },
+    {
+     "name": "issue_project_name_unique",
+     "cols": [
+      "project_id",
+      "name"
+     ]
+    }
+   ],
+   "indexes": [],
+   "fks": [
+    {
+     "name": "issue_FK_2",
+     "raw": "CONSTRAINT `issue_FK_2` FOREIGN KEY (`project_id`) REFERENCES `project` (`id`) ON DELETE CASCADE",
+     "on_delete": "CASCADE"
+    }
+   ],
+   "charset": "utf8mb3",
+   "collation": null,
+   "engine": "InnoDB"
+  },
+  "issue_followers": {
+   "columns": [
+    {
+     "name": "issue_id",
+     "type": "int",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "user_id",
+     "type": "int",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    }
+   ],
+   "primary": [
+    "issue_id",
+    "user_id"
+   ],
+   "unique": [],
+   "indexes": [],
+   "fks": [
+    {
+     "name": "issue_followers_issue_id_foreign",
+     "raw": "CONSTRAINT `issue_followers_issue_id_foreign` FOREIGN KEY (`issue_id`) REFERENCES `issue` (`id`)",
+     "on_delete": null
+    }
+   ],
+   "charset": null,
+   "collation": null,
+   "engine": "InnoDB"
+  },
+  "legacy_codes": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "code",
+     "type": "varchar(10)",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "label",
+     "type": "char(3)",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    }
+   ],
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "indexes": [],
+   "fks": [],
+   "charset": "latin1",
+   "collation": null,
+   "engine": "InnoDB"
+  },
+  "jobs": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "bigint unsigned",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": true,
+     "on_update": null
+    },
+    {
+     "name": "status",
+     "type": "enum('pending','processing','completed')",
+     "nullable": false,
+     "default": "'pending'",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "output",
+     "type": "longtext",
+     "nullable": true,
+     "default": null,
+     "collation": "utf8mb4_bin",
+     "charset": "utf8mb4",
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "input",
+     "type": "longtext",
+     "nullable": true,
+     "default": null,
+     "collation": "utf8mb4_bin",
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    }
+   ],
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "indexes": [],
+   "fks": [],
+   "charset": "utf8mb3",
+   "collation": null,
+   "engine": "InnoDB"
+  },
+  "webhook_events": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "bigint unsigned",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": true,
+     "on_update": null
+    },
+    {
+     "name": "url",
+     "type": "text",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "status",
+     "type": "enum('pending','held','delivering')",
+     "nullable": false,
+     "default": "'pending'",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "payload",
+     "type": "json",
+     "nullable": true,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "attempts",
+     "type": "tinyint unsigned",
+     "nullable": false,
+     "default": "'0'",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "event_type",
+     "type": "varchar(64)",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    }
+   ],
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "indexes": [],
+   "fks": [],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_unicode_ci",
+   "engine": "InnoDB"
+  },
+  "settings": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "k",
+     "type": "varchar(64)",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "v",
+     "type": "json",
+     "nullable": true,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    }
+   ],
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "indexes": [],
+   "fks": [],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_0900_ai_ci",
+   "engine": "InnoDB"
+  },
+  "tokens": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "char(26)",
+     "nullable": false,
+     "default": null,
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    },
+    {
+     "name": "secret",
+     "type": "varchar(255)",
+     "nullable": true,
+     "default": "NULL",
+     "collation": null,
+     "charset": null,
+     "auto_increment": false,
+     "on_update": null
+    }
+   ],
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "indexes": [],
+   "fks": [],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_bin",
+   "engine": "InnoDB"
+  }
+ }
+}

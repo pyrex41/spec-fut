@@ -1,0 +1,17 @@
+QI-1 (G2-DAG row G2-19, Critic C9): the q-import mutant, one nullable flag flipped. In
+compiler/q-import.rkt the importer reads the nullability of every column named `status`
+inverted. Importer only: no fixture, harness or check file changes. Killed by the
+differential (checks/check-q-import.sh, in checks.db-sandbox): information_schema's
+IS_NULLABLE for the fixture's issue.status / jobs.status / webhook_events.status no longer
+equals q-import's fact (MISMATCH, exit 1).
+--- a/compiler/q-import.rkt
++++ b/compiler/q-import.rkt
+@@ -174,7 +174,7 @@
+       (define who (format "~a.~a" name cname))
+       (define raw (hash-ref c 'type))
+       (define type (parse-mysql-type raw))
+-      (define nullable? (hash-ref c 'nullable))
++      (define nullable? (let ([n (hash-ref c 'nullable)]) (if (equal? cname "status") (not n) n)))
+       (unless (boolean? nullable?) (fail "~a: nullable must be a boolean" who))
+       (define-values (cs coll) (resolve-collation type (jstr (hash-ref c 'charset #f)) (jstr (hash-ref c 'collation #f)) tcs tcoll who))
+       (imp-col cname type nullable? cs coll (hash-ref c 'default #f) (eq? (hash-ref c 'auto_increment #f) #t))))

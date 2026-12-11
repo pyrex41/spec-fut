@@ -45,4 +45,15 @@
   ;; G5-COL (DECIDE ruling 2026-12-10, must-fail 1): the orphan UPDATE assigns a column the table lacks
   (G5-COL "(paused_reason (some \"Owning OAuth"
           "(pause_reason (some \"Owning OAuth"
-          g2s.op.c7-create-issue)))
+          g2s.op.c7-create-issue)
+  ;; L42-1 (G2-19; DECIDE orchestrator note 2026-12-10d, must-fail 1): the option refine of the
+  ;; nullable project.cx_company_id replaced by a legacy predicate that mentions the column but states
+  ;; no NULL handling for it; under the retired M1a approximation (G2S-LANGUAGE D8) it was exempt
+  (L42-1 "(refine (show_issue_lessons_learned bool01) (cx_company_id (option company-id))))"
+         "(refine (show_issue_lessons_learned bool01)))\n(legacy lr-cx project (in cx_company_id (lits 1 2)) refuse (why \"synthetic\"))"
+         g2s.nullable-unrefined.project.cx_company_id)
+  ;; L42-2 (G2-19; DECIDE orchestrator note 2026-12-10d, must-fail 2): an (option T') refine whose T'
+  ;; (text255) is not the column type (company-id) or a narrowing of it
+  (L42-2 "(cx_company_id (option company-id))"
+         "(cx_company_id (option text255))"
+         g2s.refine-widens.project.cx_company_id)))
