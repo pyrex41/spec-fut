@@ -74,11 +74,13 @@
   (define tags (hash-ref j 'tags '()))
   (unless (and (list? tags) (andmap (lambda (t) (and (string? t) (set-member? allowed-tags t))) tags))
     (error 'q-schema "invalid tags ~s on column ~a" tags name))
-  (unless (or (eq? not-null? #t)
-              (and (eq? not-null? #f) (not (ormap (lambda (t) (regexp-match? key-tag-rx t)) tags))))
-    (error 'q-schema "column ~a: not_null must be true or false, and true on a context key" name))
-  (define check (parse-check (hash-ref j 'check #f) type name))
   (define pk? (and (hash-ref j 'primary_key #f) #t))
+  ;; A primary key must be NOT NULL: PostgreSQL/MySQL force it, SQLite's INTEGER
+  ;; PRIMARY KEY turns a NULL into a rowid, so a nullable PK has no shared meaning.
+  (unless (or (eq? not-null? #t)
+              (and (eq? not-null? #f) (not (ormap (lambda (t) (regexp-match? key-tag-rx t)) tags)) (not pk?)))
+    (error 'q-schema "column ~a: not_null must be true or false, and true on a context key or primary key" name))
+  (define check (parse-check (hash-ref j 'check #f) type name))
   (q-col name type not-null? (remove-duplicates tags) check pk?))
 
 (define (parse-table allowed-tags j)
@@ -207,7 +209,8 @@
                    (hasheq 'name "x" 'type "int" 'not_null "false")
                    (hasheq 'name "x" 'type "int" 'not_null (json-null))
                    (hasheq 'name "x" 'type "int" 'not_null #f 'tags '("tenant-key"))
-                   (hasheq 'name "x" 'type "int" 'not_null #f 'tags '("project-key")))])
+                   (hasheq 'name "x" 'type "int" 'not_null #f 'tags '("project-key"))
+                   (hasheq 'name "x" 'type "int" 'not_null #f 'primary_key #t))])
     (check-exn #rx"not_null must be true or false" (lambda () (one-col bad))))
   (check-exn #rx"invalid table identifier"
              (lambda ()

@@ -41,6 +41,8 @@
 ;; with one (ERROR 1525). Q-IR has no date type and no text literal yet, so such a
 ;; string could only be read as a column reference; this rule names the ban before
 ;; typing does. The pattern also covers a datetime's date part.
+;; TODO(date type, owner of the 1525 row): once Q-IR has a typed date literal, add a
+;; QM-27 case where this ban is the ONLY rejection (today schema-check also rejects).
 (define (zero-date-literal? x)
   (and (string? x)
        (let ([m (regexp-match #px"^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[ T].*)?$" x)])
@@ -299,6 +301,19 @@
   (test-case "QM-28 is-null on a nullable base column is accepted"
     (check-equal? (rule-of "admin" '(filter (is-null "owner") (scan "items"))) 'pass)
     (check-equal? (rule-of "admin" '(filter (or (not-null "label") (is-null "score")) (scan "items"))) 'pass))
+
+  ;; 10b. A pii tag that a rotating fixpoint step carries into column "a" after 3
+  ;;     rounds is seen by no-pii-leak (fixpoint typing iterates to convergence).
+  (define rps (parse-q-schema
+              (hasheq 'tables (list (hasheq 'name "p" 'columns
+                                            (list (hasheq 'name "a" 'type "text") (hasheq 'name "b" 'type "text")
+                                                  (hasheq 'name "c" 'type "text") (hasheq 'name "d" 'type "text" 'tags '("pii"))))))))
+  (define (rot-pii out)
+    `(project (,out) (fixpoint "rec" (project ("a" "b" "c" "d") (scan "p"))
+                               (project ("b" "c" "d" "a") (scan "rec")))))
+  (test-case "pii rotated into column a by a fixpoint step is rejected by no-pii-leak"
+    (check-exn (lambda (e) (and (exn:diagnostic? e) (equal? (hash-ref (exn:diagnostic-payload e) 'rule) "no-pii-leak")))
+               (lambda () (check-query-policy "public" (rot-pii "a") rps '()))))
 
   ;; 11. QM-27: a zero-date literal (zero year, month or day; a datetime too) is
   ;;     rejected by no-zero-date-literal, before typing would call it an unknown

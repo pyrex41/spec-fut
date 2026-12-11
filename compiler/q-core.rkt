@@ -206,16 +206,21 @@
                       [tags (remove-duplicates (append (q-col-tags c1) (q-col-tags c2)))]
                       [check #f]
                       [pk? #f]))
-       ;; Two passes reach tag fixpoint because there are only finite security tags.
-       (define pass1-cols
-         (let* ([ext1 (schema-extend sch (q-table name bcols))]
-                [scols1 (infer step ext1)])
-           (unless (= (length bcols) (length scols1))
-             (error 'q-core "fixpoint step arity mismatch (~a vs ~a)" (length bcols) (length scols1)))
-           (map merge-tags bcols scols1)))
-       (let* ([ext2 (schema-extend sch (q-table name pass1-cols))]
-              [scols2 (infer step ext2)])
-         (map merge-tags pass1-cols scols2))]
+       ;; Iterate to the type-level fixpoint: each round re-infers step over the
+       ;; current CTE columns and merges. not-null? only falls and tags only grow,
+       ;; so this terminates within arity*(1+|tags|)+1 rounds. A fixed number of
+       ;; passes is unsound: a step that rotates columns moves nullability / a pii
+       ;; tag one position per round (G2-20 review).
+       (let loop ([cols bcols])
+         (define scols (infer step (schema-extend sch (q-table name cols))))
+         (unless (= (length cols) (length scols))
+           (error 'q-core "fixpoint step arity mismatch (~a vs ~a)" (length cols) (length scols)))
+         (define cols* (map merge-tags cols scols))
+         (if (andmap (lambda (a b) (and (eq? (q-col-not-null? a) (q-col-not-null? b))
+                                        (equal? (sort (q-col-tags a) string<?) (sort (q-col-tags b) string<?))))
+                     cols cols*)
+             cols*
+             (loop cols*)))]
       [_ (error 'q-core "unknown relational operator: ~s" node)])))
 
 (define (query-referenced-tables q [bound (set)])
@@ -1011,6 +1016,19 @@
   (check-exn #rx"in expects" (lambda () (infer-q-schema '(filter (in "owner" ()) (scan "items")) ns params)))
   (check-exn #rx"in expects" (lambda () (infer-q-schema '(filter (in "owner" ("label")) (scan "items")) ns params)))
   (check-exn exn:fail? (lambda () (infer-q-schema '(filter (= "owner" null) (scan "items")) ns params)))
+  ;; Fixpoint nullability iterates to convergence: a step rotating 4 columns moves
+  ;; owner's NULL one position per round, so after 3 rounds every rotated column
+  ;; is nullable and a group-sum over "id" is rejected (two fixed passes said id
+  ;; NOT NULL, Q-conc then produced (null 5 10 1) and crashed in SUM).
+  (define rot-fx
+    '(fixpoint "rec"
+       (project ("id" "tenant_id" "item_id" "owner")
+         (join (scan "tags") (scan "items") (= (col "l" "item_id") (col "r" "id"))))
+       (project ("tenant_id" "item_id" "owner" "id") (scan "rec"))))
+  (check-equal? (map (lambda (c) (cons (q-col-name c) (q-col-not-null? c))) (infer-q-schema rot-fx ns params))
+                '(("id" . #f) ("tenant_id" . #f) ("item_id" . #f) ("owner" . #f)))
+  (check-exn #rx"must have type int and be NOT NULL"
+             (lambda () (infer-q-schema `(group-sum ("tenant_id") "id" "s" ,rot-fx) ns params)))
   ;; Tenant non-interference over a left-join: a tenant-filtered right side is
   ;; isolated; an unfiltered one lets another tenant's tag hide a row (anti-join).
   (define nctx (schema-context ns "tenant"))
