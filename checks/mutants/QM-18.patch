@@ -7,7 +7,7 @@ for compiler/q-core.rkt. Applied in a scratch copy by checks/check-q-mutants.sh.
 
 --- a/compiler/q-core.rkt
 +++ b/compiler/q-core.rkt
-@@ -531,6 +531,123 @@
+@@ -557,6 +557,123 @@
    #t)
  
  ;; ---------------------------------------------------------------------------
