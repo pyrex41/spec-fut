@@ -13,6 +13,17 @@ raco test compiler/q-schema.rkt compiler/q-interp.rkt compiler/q-dom.rkt compile
 # 2. Compile verified PostgreSQL and SQLite artifacts.
 racket compiler/q-compiler.rkt specs/q-schema.json specs/queries.json "$out"
 
+# 2b. G2-27 (F7; PLAN S04): non-interference is over the schema's declared context key. Project NI
+# is proved on FG-shaped slice queries and every leak is refuted (checks/q-ni-project.rkt), and
+# no `tenant_id` literal is left in the code of q-core.rkt or cegis.rkt (test submodules aside).
+racket checks/q-ni-project.rkt checks/q-ni-project.schema.json checks/q-ni-project.queries.json \
+  checks/q-ni-project-leaks.queries.json
+for f in compiler/q-core.rkt compiler/cegis.rkt; do
+  if sed '/^(module+ test/,$d' "$f" | grep -n 'tenant_id' >&2; then
+    echo "FAIL: tenant_id literal in the code of $f (G2-27)" >&2; exit 1
+  fi
+done
+
 # 3. Apply generated SQLite DDL and assert CHECK + NOT NULL constraints fail closed.
 db="$out/ledger.sqlite"
 sqlite3 "$db" < "$out/schema_sqlite.sql"

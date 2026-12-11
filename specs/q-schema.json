@@ -1,4 +1,7 @@
 {
+  "context": {
+    "tenant": { "param": "tenant_id", "type": "int", "tag": "tenant-key" }
+  },
   "tables": [
     {
       "name": "accounts",

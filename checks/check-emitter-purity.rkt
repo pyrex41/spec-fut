@@ -22,7 +22,8 @@
 ;;       K-IR specs (a `signature` key): state field names, diag stems, conserved
 ;;         deltas, the selector and input names, contract names, transition
 ;;         names and `module`;
-;;       Q-IR schema (`tables`): table and column names;
+;;       Q-IR schema (`tables`, optionally `context`): table and column names, and
+;;         each context entry's scope name and `param` (G2-27);
 ;;       Q-IR queries (`queries`): query names and parameter names;
 ;;       harness sidecars (`dst`, optionally with `probe`; G2-11, G2-12): each
 ;;         dst.draws[].word, each {"len": f} modulus field f, the scalar names
@@ -205,14 +206,20 @@
         (unless (pair? r) (spec-error file "transitions[~a] must be a non-empty array" i))
         (nm (format "transitions[~a] name" i) (car r)))
       (if (hash-has-key? j 'module) (list (nm "module" (hash-ref j 'module))) '()))]
-    [(equal? keys '(tables))
-     (append* (for/list ([t (need-list file "tables" (hash-ref j 'tables))] [i (in-naturals)])
+    [(or (equal? keys '(tables)) (equal? keys '(context tables)))
+     (append
+      ;; G2-27: each context entry's scope name and param name (its type and key tag are not names)
+      (append* (for/list ([k (sort (hash-keys (need-hash file "context" (hash-ref j 'context (hash)))) symbol<?)])
+                 (define w (format "context.~a" k))
+                 (list (nm "context key" (symbol->string k))
+                       (nm (format "~a.param" w) (need-ref file w (hash-ref (hash-ref j 'context) k) 'param)))))
+      (append* (for/list ([t (need-list file "tables" (hash-ref j 'tables))] [i (in-naturals)])
                 (define w (format "tables[~a]" i))
                 (cons (nm (format "~a.name" w) (need-ref file w t 'name))
                       (for/list ([c (need-list file (format "~a.columns" w) (need-ref file w t 'columns))]
                                  [k (in-naturals)])
                         (define wc (format "~a.columns[~a]" w k))
-                        (nm (format "~a.name" wc) (need-ref file wc c 'name))))))]
+                        (nm (format "~a.name" wc) (need-ref file wc c 'name)))))))]
     [(equal? keys '(queries))
      (append* (for/list ([q (need-list file "queries" (hash-ref j 'queries))] [i (in-naturals)])
                 (define w (format "queries[~a]" i))
@@ -540,6 +547,11 @@
     (check-exn #rx"unrecognized spec shape" (lambda () (spec-names-of-file (build-path tmp "b.json"))))
     (put "c.json" "{\"tables\": [{\"name\": \"a-b\", \"columns\": []}]}")
     (check-exn #rx"must be a name" (lambda () (spec-names-of-file (build-path tmp "c.json"))))
+    (put "c2.json" (string-append "{\"context\": {\"project\": {\"param\": \"req_project\", \"type\": \"int\","
+                                  " \"tag\": \"project-key\"}}, \"tables\": [{\"name\": \"t\", \"columns\": [{\"name\": \"c\"}]}]}"))
+    (check-equal? (spec-names-of-file (build-path tmp "c2.json")) '("project" "req_project" "t" "c"))
+    (put "c3.json" "{\"context\": {\"project\": {\"type\": \"int\"}}, \"tables\": []}")
+    (check-exn #rx"param" (lambda () (spec-names-of-file (build-path tmp "c3.json"))))
     (put "d.json" "{\"tables\": [")
     (check-exn #rx"unreadable JSON" (lambda () (spec-names-of-file (build-path tmp "d.json"))))
     (put "h.json" (string-append "{\"dst\": {\"draws\": [{\"word\": \"kind\", \"mod\": 4},"

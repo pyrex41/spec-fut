@@ -30,6 +30,9 @@
 #           under Q-conc) against the SQLite answers of the UNMUTATED tree's SQL
 #           (rendered and run once, in the base step: under QM-00 q-compiler
 #           itself refuses to render). Fires when the oracle runs and differs.
+#   ni      G2-27: checks/q-ni-project.rkt on the checks/q-ni-project*.json fixture (project
+#           non-interference over the declared context key, Q-sym). Fires when exactly one
+#           leak, status_labels_unkeyed_join (through issue_status), is not refuted.
 #   gate    checks/check-q-single-semantics.sh (QM-18). Fires with the rules
 #           banned-name, pred-dispatch and db-scan for compiler/q-core.rkt.
 # Rules:
@@ -90,11 +93,23 @@ prop_gate() {
   return 2
 }
 
+prop_ni() {
+  T=$1
+  rc=0
+  (cd "$T" && racket checks/q-ni-project.rkt checks/q-ni-project.schema.json checks/q-ni-project.queries.json \
+     checks/q-ni-project-leaks.queries.json) > "$T/ni.out" 2>&1 || rc=$?
+  echo "  ni: q-ni-project rc=$rc: $(tail -1 "$T/ni.out")" >> "$T/asserts.txt"
+  [ $rc -eq 0 ] && grep -Fxq 'PASS q-ni-project' "$T/ni.out" && return 0
+  [ $rc -eq 1 ] && grep -Fxq 'LEAK NOT FOUND status_labels_unkeyed_join' "$T/ni.out" \
+    && grep -Fxq 'FAIL q-ni-project: 1' "$T/ni.out" && return 1
+  return 2
+}
+
 # ---- trees ----------------------------------------------------------------------
 # Compiled modules go under $PLTCOMPILEDROOTS, never into the tree; Rosette is
 # compiled once (by the base step) and shared by every tree.
 make_tree() {
-  (cd "$1" && raco make compiler/q-compiler.rkt checks/q-oracle.rkt) > "$1.make.log" 2>&1 || true
+  (cd "$1" && raco make compiler/q-compiler.rkt checks/q-oracle.rkt checks/q-ni-project.rkt) > "$1.make.log" 2>&1 || true
 }
 
 patched_tree() { # $1 id, $2 patch file name
@@ -142,7 +157,7 @@ one() {
   base)
     T="$W/t-base"; rm -rf "$T"; cp -R "$W/base" "$T"; make_tree "$T"
     fail=0
-    for p in qc_sym conc gate; do
+    for p in qc_sym conc ni gate; do
       "prop_$p" "$T"; r=$?
       if [ $r = 0 ]; then echo "  holds   $p"; else echo "  BROKEN  $p on the unmutated tree (rc=$r)"; fail=1; fi
     done
@@ -156,6 +171,9 @@ one() {
   QM-18)
     patched_tree QM-18 QM-18.patch
     verdict QM-18 "$T" gate -- qc_sym conc;;
+  QM-17)
+    patched_tree QM-17 QM-17.patch
+    verdict QM-17 "$T" ni -- qc_sym conc gate;;
   *) echo "harness: unknown id $id"; exit 2;;
   esac
 }
@@ -176,7 +194,7 @@ export PLTCOMPILEDROOTS="$W/zo:" PLTUSERHOME="$W/home"
 mkdir -p "$W/base"
 cp -R "$SRC/." "$W/base/"
 chmod -R u+w "$W/base"
-(cd "$W/base" && raco make compiler/q-compiler.rkt checks/q-oracle.rkt) \
+(cd "$W/base" && raco make compiler/q-compiler.rkt checks/q-oracle.rkt checks/q-ni-project.rkt) \
   || { echo "FAIL: raco make on the base tree"; exit 1; }
 
 # The unmutated tree's SQL, run once on SQLite over the seeded fixture: the
@@ -206,7 +224,7 @@ echo "base SQLite answers: $(grep -c '^CASE ' "$W/sqlite.out") cases, sha256 $(s
 
 overall=0
 summary=""
-for id in base QM-00 QM-18 qnoop; do
+for id in base QM-00 QM-18 QM-17 qnoop; do
   echo "== $id"
   t0=$(date +%s)
   rc=0
@@ -229,6 +247,6 @@ for id in base QM-00 QM-18 qnoop; do
 $line (${secs}s)"
 done
 echo "== q-mutants summary$summary"
-if [ $overall -eq 0 ]; then echo "PASS q-mutants: QM-00 killed in both domains (Q-sym and Q-conc), QM-18 killed by the single-semantics gate; qnoop not killed"
+if [ $overall -eq 0 ]; then echo "PASS q-mutants: QM-00 killed in both domains (Q-sym and Q-conc), QM-18 killed by the single-semantics gate, QM-17 killed by project non-interference (ni); qnoop not killed"
 else echo "FAIL q-mutants"; fi
 exit $overall

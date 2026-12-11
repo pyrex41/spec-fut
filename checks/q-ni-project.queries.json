@@ -1,0 +1,32 @@
+{
+  "queries": [
+    { "name": "list_project_issues", "scope": "project", "params": [["req_project", "int"]],
+      "spec": ["project", ["id", "name", "status"],
+               ["filter", ["and", ["=", "project_id", ["param", "req_project", "int"]], ["=", "state", 0]],
+                ["scan", "issue"]]] },
+    { "name": "issue_status_labels", "scope": "project", "params": [["req_project", "int"]],
+      "spec": ["project", ["id", "label"],
+               ["join",
+                ["filter", ["=", "project_id", ["param", "req_project", "int"]], ["scan", "issue"]],
+                ["filter", ["=", "project_id", ["param", "req_project", "int"]], ["scan", "issue_status"]],
+                ["=", ["col", "l", "status"], ["col", "r", "code"]]]] },
+    { "name": "issue_status_labels_keyjoin", "scope": "project", "params": [["req_project", "int"]],
+      "spec": ["project", ["id", "label"],
+               ["join",
+                ["filter", ["=", "project_id", ["param", "req_project", "int"]], ["scan", "issue"]],
+                ["scan", "issue_status"],
+                ["and", ["=", ["col", "l", "project_id"], ["col", "r", "project_id"]],
+                        ["=", ["col", "l", "status"], ["col", "r", "code"]]]]] },
+    { "name": "issue_priority_by_status", "scope": "project", "params": [["req_project", "int"]],
+      "spec": ["group-sum", ["status"], "priority", "priority_sum",
+               ["filter", ["=", "project_id", ["param", "req_project", "int"]], ["scan", "issue"]]] },
+    { "name": "is_project_member", "scope": "project", "params": [["req_project", "int"], ["req_user", "int"]],
+      "spec": ["project", ["user_id"],
+               ["filter", ["and", ["=", "project_id", ["param", "req_project", "int"]],
+                                  ["=", "user_id", ["param", "req_user", "int"]]],
+                ["scan", "user_project"]]] },
+    { "name": "project_row", "scope": "project", "params": [["req_project", "int"]],
+      "spec": ["project", ["id", "name"],
+               ["filter", ["=", "id", ["param", "req_project", "int"]], ["scan", "project"]]] }
+  ]
+}

@@ -29,6 +29,13 @@
         ./specs/q-schema.json ./specs/queries.json ./compiler/q-schema.rkt ./compiler/q-core.rkt
         ./compiler/q-interp.rkt ./compiler/q-dom.rkt ./compiler/q-rules.rkt ./compiler/q-datalog.rkt ./compiler/q-compiler.rkt
         ./compiler/sequent.rkt ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ./compiler/store-schema.rkt
+      ] ++ qNiProject;
+      # G2-27: the project non-interference fixture (FG-shaped, synthetic; lane rule) and its untrusted
+      # harness. query runs it (check-query.sh step 2b), q-mutants uses it as QM-17's catcher, and
+      # cegis.rkt's tests read the schema (so every check over qcore sees it).
+      qNiProject = [
+        ./checks/q-ni-project.rkt ./checks/q-ni-project.schema.json
+        ./checks/q-ni-project.queries.json ./checks/q-ni-project-leaks.queries.json
       ];
       native = [ ./worker/platform.h ./worker/worker_app.c ];
       posix = native ++ [ ./worker/platform_posix.c ];
@@ -275,7 +282,9 @@
         # fixture compiler/test-fixtures/q-import-schema.json; the differential checks/check-q-import.sh,
         # its harness and the QI-1 mutant are listed for tcb-report's existence test (qImport). kir
         # runs none of them (checks.db-sandbox does).
-        kir = check "kir-check" (core ++ posix ++ qImport ++ [
+        # G2-27: checks/q-ni-project.rkt (untrusted) and its three fixtures (out) are classified in
+        # tcb-report.sh and listed here (qNiProject) for its existence test only; query runs them.
+        kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
@@ -379,14 +388,16 @@
         # `or` in q-interp.rkt) killed in both domains (q-compiler's Q-sym proofs
         # and the Q-conc oracle against the unmutated SQL on SQLite), QM-18 (the
         # old concrete evaluator re-added to q-core.rkt) killed by the
-        # single-semantics gate, and the qnoop canary not killed. See
-        # checks/check-q-mutants.sh.
+        # single-semantics gate, and the qnoop canary not killed. G2-27: QM-17 (the
+        # non-interference key ignored for one table in q-core) killed by the
+        # project-NI harness (property ni). See checks/check-q-mutants.sh.
         q-mutants = check "q-mutants-check" (qcore ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./checks)
           ./checks/q-oracle.rkt ./checks/q_sqlite_runner.c
           ./checks/check-q-mutants.sh ./checks/check-q-single-semantics.sh
           ./checks/mutants/QM-00.patch ./checks/mutants/QM-18.patch ./checks/mutants/qnoop.patch
+          ./checks/mutants/QM-17.patch
         ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c

@@ -1,0 +1,56 @@
+{
+  "context": {
+    "project": { "param": "req_project", "type": "int", "tag": "project-key" },
+    "actor": { "param": "req_user", "type": "int" }
+  },
+  "tables": [
+    {
+      "name": "project",
+      "database": "tenant",
+      "columns": [
+        { "name": "id", "type": "int", "primary_key": true, "tags": ["project-key"] },
+        { "name": "company_id", "type": "int" },
+        { "name": "name", "type": "text" }
+      ]
+    },
+    {
+      "name": "issue",
+      "database": "tenant",
+      "columns": [
+        { "name": "id", "type": "int", "primary_key": true },
+        { "name": "project_id", "type": "int", "tags": ["project-key"] },
+        { "name": "status", "type": "int", "check": { "min": 0 } },
+        { "name": "state", "type": "int" },
+        { "name": "priority", "type": "int" },
+        { "name": "created_by", "type": "int" },
+        { "name": "name", "type": "text" }
+      ]
+    },
+    {
+      "name": "issue_status",
+      "database": "tenant",
+      "columns": [
+        { "name": "project_id", "type": "int", "tags": ["project-key"] },
+        { "name": "code", "type": "int" },
+        { "name": "label", "type": "text" }
+      ]
+    },
+    {
+      "name": "user_project",
+      "database": "tenant",
+      "columns": [
+        { "name": "user_id", "type": "int" },
+        { "name": "project_id", "type": "int", "tags": ["project-key"] }
+      ]
+    },
+    {
+      "name": "oauth_clients",
+      "database": "fg_config",
+      "columns": [
+        { "name": "id", "type": "int", "primary_key": true },
+        { "name": "company_id", "type": "int" },
+        { "name": "revoked", "type": "int" }
+      ]
+    }
+  ]
+}

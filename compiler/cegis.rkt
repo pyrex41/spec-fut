@@ -8,6 +8,7 @@
 (define-runtime-path default-policy "../specs/ledger-policy.rkt")
 (define-runtime-path default-checkout "../specs/checkout.json")
 (define-runtime-path default-queries "../specs/queries.json")
+(define-runtime-path project-q-schema "../checks/q-ni-project.schema.json")
 
 ;; A proposer reads {diagnostic,spec} and returns one replacement spec as JSON.
 (define (invoke executable args input)
@@ -19,8 +20,9 @@
       (apply system*/exit-code executable args)))
   (values status (get-output-string out) (get-output-string err)))
 
-(define (inject-tenant-filter ast)
-  (define tpred '("=" "tenant_id" ("param" "tenant_id" "int")))
+;; tpred is the key conjunct the diagnostic names (G2-27: its context param and the leaking
+;; table's key column, from the counterexample model; nothing here names a tenant).
+(define (inject-key-filter ast tpred)
   (match ast
     [(list "project" cols (list "filter" pred rel))
      (list "project" cols (list "filter" (list "and" tpred pred) rel))]
@@ -60,17 +62,22 @@
      (hash-set spec 'minViewport (+ (* 2 (hash-ref spec 'padding))
                                     (apply + (hash-ref spec 'buttons)) (hash-ref spec 'minGap)))]
     ["query-sequent"
-     (unless (equal? (hash-ref diagnostic 'rule) "tenant-isolation")
+     (unless (regexp-match? #rx"-isolation$" (hash-ref diagnostic 'rule))
        (error 'mock "unsupported query-sequent rule: ~a" (hash-ref diagnostic 'rule)))
      (define m (hash-ref diagnostic 'model))
      (define leaking (hash-ref m 'leaking_tables '()))
      (when (null? leaking)
        (error 'mock "expected concrete leaking_tables counterexample"))
+     (define ctx (hash-ref m 'context))
+     (define key-col (hash-ref (hash-ref ctx 'key_columns) (string->symbol (first leaking)) #f))
+     (unless (string? key-col)
+       (error 'mock "leaking table ~a has no key column" (first leaking)))
+     (define tpred (list "=" key-col (list "param" (hash-ref ctx 'param) (hash-ref ctx 'type))))
      (define target-name (hash-ref diagnostic 'transition))
      (hash-set spec 'queries
                (for/list ([q (hash-ref spec 'queries)])
                  (if (equal? (hash-ref q 'name) target-name)
-                     (hash-set q 'spec (inject-tenant-filter (hash-ref q 'spec)))
+                     (hash-set q 'spec (inject-key-filter (hash-ref q 'spec) tpred))
                      q)))]
     ["query-equiv"
      (define m (hash-ref diagnostic 'model))
@@ -202,6 +209,19 @@
                                      ("filter" ("=" "frozen" 0)
                                        ("scan" "accounts")))))))
     (check-equal? (search tenant-leak-spec dir (path->string default-q-schema) 2 mock q-compiler) 2)
+
+    ;; 4b. G2-27: the same repair under a project scope keyed by `project_id` / `req_project`
+    ;; (checks/q-ni-project.schema.json): the conjunct comes from the diagnostic's context.
+    (define project-leak-spec
+      (hasheq 'queries
+              (list (hasheq 'name "issues_any_project"
+                            'scope "project"
+                            'params '(("req_project" "int"))
+                            'spec '("project" ("id" "status") ("filter" ("=" "state" 0) ("scan" "issue")))))))
+    (check-equal? (search project-leak-spec dir (path->string project-q-schema) 2 mock q-compiler) 2)
+    (check-equal? (hash-ref (car (hash-ref (call-with-input-file (build-path dir "verified.json") read-json) 'queries)) 'spec)
+                  '("project" ("id" "status")
+                    ("filter" ("and" ("=" "project_id" ("param" "req_project" "int")) ("=" "state" 0)) ("scan" "issue"))))
 
     ;; 5. Q-IR CEGIS Loop 2: Cosette Query-Optimization Equivalence Repair
     ;; 5a) opt drops `distinct` on a join -> verify-q-equiv emits concrete counterexample -> repaired in 2 iters

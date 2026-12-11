@@ -222,7 +222,8 @@
 # G2-27) adds both.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
-#   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
+#   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
+#                              declared context key (G2-27; was tenant NI) and SQL
 #                              rendering. Until G2-05 it also held both Q-IR
 #                              evaluators (symbolic eval-krel and the concrete
 #                              oracle eval-q-concrete); the whole module is still
@@ -246,7 +247,11 @@
 #                              (check-emitter-purity.rkt, check-kir-lint.rkt): it
 #                              is not counted, and its own fail-closed self-test
 #                              and the QM-18 mutant (check-q-mutants.sh) check it
-#   q-rules.rkt     support-q  sequent policy judgments (cf. protocol-rules)
+#   q-rules.rkt     support-q  sequent policy judgments (cf. protocol-rules); G2-27:
+#                              scope -> context key, one database per query
+#   checks/q-ni-project.rkt untrusted  G2-27: drives q-compiler over the project-NI
+#                              fixture checks/q-ni-project*.json (out; FG-shaped,
+#                              synthetic); `query` runs it, and it is QM-17's catcher
 #   q-datalog.rkt   support-q  Datalog elaborator; its output is re-checked by
 #                              q-rules (G2-DESIGN §7.2 support class)
 #   q-coll.rkt      trusted-q  G2-22a: the collation core: key_c / le_c / rtrim_sp as
@@ -492,6 +497,10 @@ untrusted nix/thorn-run.sh
 untrusted checks/check-g2s-toolchain.sh
 untrusted checks/check-g2s-thorn.sh
 untrusted checks/q-import-diff.rkt
+untrusted checks/q-ni-project.rkt
+out checks/q-ni-project.schema.json
+out checks/q-ni-project.queries.json
+out checks/q-ni-project-leaks.queries.json
 trusted-q compiler/q-core.rkt
 trusted-q compiler/q-interp.rkt
 trusted-q compiler/q-dom.rkt

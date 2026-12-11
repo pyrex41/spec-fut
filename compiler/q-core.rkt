@@ -22,11 +22,11 @@
          query-contains-fixpoint?
          query-contains-group-sum?
          verify-q-equiv
-         verify-tenant-noninterference
+         verify-noninterference
          render-sql-ddl
          render-sql-query)
 
-;; Q-IR typing, the Q-sym proofs (bag equivalence, tenant non-interference) and
+;; Q-IR typing, the Q-sym proofs (bag equivalence, non-interference over a declared context key) and
 ;; the SQL renderer. The meaning of a query is q-interp.rkt, run here under
 ;; Q-sym (q-dom.rkt); since G2-05 this module has no evaluator of its own.
 
@@ -426,18 +426,20 @@
       (raise-diagnostic "optimized query is not bag-equivalent to specification" model)))
   #t)
 
-(define (verify-tenant-noninterference q schema params
-                                       #:bound [bound #f]
-                                       #:depth [depth 3])
+;; Non-interference over the declared context key ctx (G2-27, F7; G2-DESIGN §3.9): rows whose
+;; ctx-tag column differs from the bound ctx-param may not change the result.
+(define (verify-noninterference q schema params ctx
+                                #:bound [bound #f]
+                                #:depth [depth 3])
   (assert-concrete-ast! q)
   (define norm-params (normalize-params params))
   (define out-cols (infer-q-schema q schema norm-params))
-  (define tenant-param (assoc "tenant_id" norm-params))
-  (unless (and tenant-param (eq? (cdr tenant-param) 'int))
-    (parameterize ([current-stage "query-sequent"]
-                   [current-rule "tenant-isolation"]
-                   [current-expr (~s q)])
-      (raise-diagnostic "tenant-scoped query must declare int bind parameter tenant_id")))
+  (define pname (q-context-param ctx))
+  (define rule (format "~a-isolation" (q-context-name ctx)))
+  (unless (and (q-context-tag ctx) (equal? (assoc pname norm-params) (cons pname (q-context-type ctx))))
+    (parameterize ([current-stage "query-sequent"] [current-rule rule] [current-expr (~s q)])
+      (raise-diagnostic (format "~a-scoped query must declare ~a bind parameter ~a"
+                                (q-context-name ctx) (q-context-type ctx) pname))))
   (define has-fp? (query-contains-fixpoint? q))
   (define M (or bound (if has-fp? 2 3)))
   (define m-in (max 1 (sub1 M)))
@@ -447,14 +449,14 @@
          (not (query-contains-group-sum? q))))
   (define tables (query-referenced-tables q))
   (define-values (params-env p-vars p-cond) (make-symbolic-params norm-params))
-  (define ctx-tenant (hash-ref params-env "tenant_id"))
+  (define ctx-key (hash-ref params-env pname))
   (define all-vars p-vars)
   (define all-conds (list p-cond))
   (define db1 (make-hash))
   (define db2 (make-hash))
   (for ([tname (sort (set->list tables) string<?)])
     (define tbl (schema-table schema tname))
-    (define tcol (table-tenant-col tbl))
+    (define tcol (table-key-col tbl (q-context-tag ctx)))
     (cond
       [tcol
        (define tidx (table-col-index tbl (q-col-name tcol)))
@@ -462,19 +464,19 @@
          (for/list ([i (in-range m-in)])
            (define-values (row vars cond) (make-symbolic-row tbl (format "sh_~a_r~a" tname i)))
            (set! all-vars (append vars all-vars))
-           (set! all-conds (cons (&& cond (= (list-ref (krow-tuple row) tidx) ctx-tenant)) all-conds))
+           (set! all-conds (cons (&& cond (= (list-ref (krow-tuple row) tidx) ctx-key)) all-conds))
            row))
        (define out1-rows
          (for/list ([i (in-range m-out)])
            (define-values (row vars cond) (make-symbolic-row tbl (format "o1_~a_r~a" tname i)))
            (set! all-vars (append vars all-vars))
-           (set! all-conds (cons (&& cond (! (= (list-ref (krow-tuple row) tidx) ctx-tenant))) all-conds))
+           (set! all-conds (cons (&& cond (! (= (list-ref (krow-tuple row) tidx) ctx-key))) all-conds))
            row))
        (define out2-rows
          (for/list ([i (in-range m-out)])
            (define-values (row vars cond) (make-symbolic-row tbl (format "o2_~a_r~a" tname i)))
            (set! all-vars (append vars all-vars))
-           (set! all-conds (cons (&& cond (! (= (list-ref (krow-tuple row) tidx) ctx-tenant))) all-conds))
+           (set! all-conds (cons (&& cond (! (= (list-ref (krow-tuple row) tidx) ctx-key))) all-conds))
            row))
        (hash-set! db1 tname (append shared-rows out1-rows))
        (hash-set! db2 tname (append shared-rows out2-rows))]
@@ -518,12 +520,14 @@
             (hasheq 'params (extract-params-model norm-params params-env full)
                     'db1 m-db1
                     'db2 m-db2
-                    'leaking_tables leaking))
+                    'leaking_tables leaking
+                    'context (hasheq 'param pname 'type (symbol->string (q-context-type ctx))
+                                     'key_columns (for/hasheq ([t leaking])
+                                                    (define c (table-key-col (schema-table schema t) (q-context-tag ctx)))
+                                                    (values (string->symbol t) (and c (q-col-name c)))))))
           (hash)))
-    (parameterize ([current-stage "query-sequent"]
-                   [current-rule "tenant-isolation"]
-                   [current-expr (~s q)])
-      (raise-diagnostic "query violates semantic tenant non-interference" model)))
+    (parameterize ([current-stage "query-sequent"] [current-rule rule] [current-expr (~s q)])
+      (raise-diagnostic (format "query violates semantic ~a non-interference" (q-context-name ctx)) model)))
   #t)
 
 ;; ---------------------------------------------------------------------------

@@ -1,0 +1,19 @@
+QM-17 (G2-DAG G2-27; G2-DESIGN §6.4 table; F7): the non-interference key is ignored for one table.
+In verify-noninterference, DB_2 reuses DB_1's out-of-key rows for `issue_status`, so the two
+databases never differ outside the key on that table and a leak through it is not found (the
+unsound direction: every other table is still separated). Required catcher: the `ni` property of
+checks/check-q-mutants.sh (checks/q-ni-project.rkt), whose leak `status_labels_unkeyed_join`
+(issue filtered by project, issue_status joined on code only) must then be NOT refuted.
+Applied in a scratch copy by checks/check-q-mutants.sh.
+
+--- a/compiler/q-core.rkt
++++ b/compiler/q-core.rkt
+@@ -479,7 +479,7 @@
+            (set! all-conds (cons (&& cond (! (= (list-ref (krow-tuple row) tidx) ctx-key))) all-conds))
+            row))
+        (hash-set! db1 tname (append shared-rows out1-rows))
+-       (hash-set! db2 tname (append shared-rows out2-rows))]
++       (hash-set! db2 tname (append shared-rows (if (equal? tname "issue_status") out1-rows out2-rows)))]
+       [else
+        (define rows1
+          (for/list ([i (in-range M)])
