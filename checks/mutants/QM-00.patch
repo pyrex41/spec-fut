@@ -8,16 +8,16 @@ independently (checks/check-q-mutants.sh):
             filter split is no longer bag-equivalent) fails too;
   concrete  the Q-conc oracle (checks/q-oracle.rkt --expected) differs from the
             unmutated tree's SQLite answers (the bag differential's cmp).
-(Kleene 3VL arrives with G2-20; QM-00 then flips the Kleene AND.)
+(Since G2-20 the connectives are Kleene: QM-00 makes the Kleene AND the Kleene OR.)
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -209,7 +209,7 @@
+@@ -246,7 +246,7 @@
      [(list (app op-sym 'not) a)
-      (define-values (va _) (eval-pred D a params-env resolve-val))
-      (values (! va) 'bool)]
--    [(list (app op-sym 'and) a b) (binop a b (lambda (x y _t) (&& x y)))]
-+    [(list (app op-sym 'and) a b) (binop a b (lambda (x y _t) (|| x y)))]
-     [(list (app op-sym 'or) a b) (binop a b (lambda (x y _t) (|| x y)))]
-     [(list (app op-sym '=) a b) (binop a b key=)]
-     [(list (app op-sym '!=) a b) (binop a b (lambda (x y t) (! (key= x y t))))]
+      (define-values (va _) (ev a))
+      (values (k3-not (->k3 va)) 'bool)]
+-    [(list (app op-sym 'and) a b) (conn a b k3-and)]
++    [(list (app op-sym 'and) a b) (conn a b k3-or)]
+     [(list (app op-sym 'or) a b) (conn a b k3-or)]
+     [(list (app op-sym (and o (or 'is-null 'not-null))) a)
+      (define-values (va _) (ev a))

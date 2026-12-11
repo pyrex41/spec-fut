@@ -78,10 +78,20 @@
 
 (define (sql-escape-val v)
   (cond
+    [(eq? v 'null) "NULL"]
     [(exact-integer? v) (~a v)]
     [(boolean? v) (if v "1" "0")]
     [(string? v) (format "'~a'" (string-replace v "'" "''"))]
     [else (error 'q-oracle "unsupported value: ~s" v)]))
+
+;; G2-20: a corpus file (checks/qnull/corpus.json) replaces the built-in seed
+;; and cases: {"seed": {table: [row, ...]}, "cases": [[query, [[p, type, v], ...]], ...]}.
+;; JSON null is SQL NULL ('null), seeded as NULL and printed as \N, the marker
+;; q_sqlite_runner.c and q_pg_runner.c print for an SQL NULL.
+(define (load-corpus path)
+  (define j (call-with-input-file path read-json))
+  (set! seed-db (for/hash ([(k v) (in-hash (hash-ref j 'seed))]) (values (symbol->string k) v)))
+  (set! test-cases (hash-ref j 'cases)))
 
 (define (emit-seed-sql schema-path)
   (define schema (load-q-schema schema-path))
@@ -111,6 +121,7 @@
   (string-join
    (for/list ([v tup])
      (cond [(boolean? v) (if v "1" "0")]
+           [(eq? v 'null) "\\N"]
            [else (~a v)]))
    "|"))
 
@@ -139,4 +150,11 @@
     [(list "--seed-sql" schema-path) (emit-seed-sql schema-path)]
     [(list "--plan") (emit-plan)]
     [(list "--expected" schema-path queries-path) (emit-expected schema-path queries-path)]
+    [(list "--corpus" corpus-path more ...)
+     (load-corpus corpus-path)
+     (match more
+       [(list "--seed-sql" schema-path) (emit-seed-sql schema-path)]
+       [(list "--plan") (emit-plan)]
+       [(list "--expected" schema-path queries-path) (emit-expected schema-path queries-path)]
+       [other (error 'q-oracle "usage: q-oracle.rkt --corpus <corpus.json> (--seed-sql <schema> | --plan | --expected <schema> <queries>), got ~s" other)])]
     [other (error 'q-oracle "usage: q-oracle.rkt (--seed-sql <schema> | --plan | --expected <schema> <queries>), got ~s" other)]))

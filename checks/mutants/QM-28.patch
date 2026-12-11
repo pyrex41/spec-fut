@@ -1,0 +1,18 @@
+QM-28 (G2-DAG G2-20, Critic C14 and C18): `no-is-null-on-not-null` applied to
+a base column in an anti-join. The typing (q-core.rkt infer-q-schema) stops
+deriving the left-join's NULL-extension, so the ban reads tags.id's base NOT
+NULL and rejects the anti-join `left-join ... (is-null r_id)`. Caught by the
+q-rules unit "QM-28 anti-join is-null on a NULL-extended column is accepted".
+Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-28).
+
+--- a/compiler/q-core.rkt
++++ b/compiler/q-core.rkt
+@@ -155,7 +155,7 @@
+                             (q-col-type c))))
+        (unless (eq? pt 'bool) (error 'q-core "join predicate must be bool: ~s" on-pred))
+        ;; G2-20 derived nullability: left-join NULL-extends its right side.
+-       (join-output-cols lcols (if (eq? kind 'left-join) (map (lambda (c) (struct-copy q-col c [not-null? #f])) rcols) rcols))]
++       (join-output-cols lcols rcols)]
+       [(list (app op-sym 'distinct) rel)
+        (infer rel sch)]
+       [(list (app op-sym 'group-sum) key-cols sum-col alias rel)

@@ -58,4 +58,20 @@ cc -std=c99 -Wall -Wextra -Werror $sq_cflags checks/q_sqlite_runner.c $sq_ldflag
 "$out/q-sqlite" "$db" "$out/queries_sqlite.sql" "$out/plan.tsv" > "$out/sqlite.out"
 
 cmp "$out/oracle.out" "$out/sqlite.out"
+
+# 6. G2-20 NULL/3VL corpus (checks/qnull): nullable columns, NOT IN / IN with a NULL
+#    member, NOT over U, Kleene AND/OR, IS [NOT] NULL ('' is not NULL), a LEFT JOIN
+#    anti-join, DISTINCT and GROUP BY over NULL keys, NULL passing a CHECK. q-compiler
+#    proves each query's tenant non-interference (and each `opt`) under Q-sym; then
+#    q-interp under Q-conc must equal SQLite exactly, NULL printed as \N by both.
+n="$out/qnull"
+racket compiler/q-compiler.rkt checks/qnull/schema.json checks/qnull/queries.json "$n"
+sqlite3 "$n/qnull.sqlite" < "$n/schema_sqlite.sql"
+racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --seed-sql checks/qnull/schema.json | sqlite3 "$n/qnull.sqlite"
+racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --plan > "$n/plan.tsv"
+racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --expected checks/qnull/schema.json checks/qnull/queries.json > "$n/oracle.out"
+"$out/q-sqlite" "$n/qnull.sqlite" "$n/queries_sqlite.sql" "$n/plan.tsv" > "$n/sqlite.out"
+grep -q '\\N' "$n/oracle.out" || { echo "NULL corpus: no NULL cell in the expected answers (vacuous)" >&2; exit 1; }
+cmp "$n/oracle.out" "$n/sqlite.out"
+echo "PASS NULL corpus: Q-conc == SQLite on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Q-IR Rosette verification, CEGIS loops, SQLite CHECK constraints, and exact bag differential check"

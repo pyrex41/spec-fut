@@ -35,6 +35,17 @@
 #           leak, status_labels_unkeyed_join (through issue_status), is not refuted.
 #   gate    checks/check-q-single-semantics.sh (QM-18). Fires with the rules
 #           banned-name, pred-dispatch and db-scan for compiler/q-core.rkt.
+#   (G2-20, the NULL/3VL corpus checks/qnull; check-query.sh step 6)
+#   nsym    Q-sym on the NULL corpus: q-compiler --json on checks/qnull. Fires on
+#           query-equiv / bag-equivalence for not_in_null_sym (its `opt` is the
+#           always-empty filter, valid only if NOT over U is U and NOT IN with a
+#           NULL member is never T).
+#   nconc   Q-conc on the NULL corpus: checks/q-oracle.rkt --corpus against the
+#           SQLite answers of the UNMUTATED tree's SQL (rendered once, in the base
+#           step). Fires when the oracle runs and differs.
+#   rules   the q-rules units (raco test compiler/q-rules.rkt). Fires when they
+#           fail with a failing test case named for the mutant ($RULES_SIG, e.g.
+#           "QM-27 ..."), the static-judgment catchers of G2-DAG G2-20.
 # Rules:
 #   base   every property HOLDS on the unmutated tree (no catcher is vacuous),
 #          and the base Q-conc oracle equals the base SQLite answers;
@@ -42,6 +53,10 @@
 #          properties hold; otherwise "NOT KILLED";
 #   qnoop  a comment-only patch to q-interp.rkt, run with QM-00's catchers, must
 #          be NOT KILLED with no catcher fired (control of the controls).
+# G2-20: QM-01 (NOT U = T) and QM-02 (NOT IN ignores NULL members), both in
+# q-interp.rkt, must be killed by nsym and nconc; QM-27 (no-zero-date-literal
+# disabled, q-rules.rkt) and QM-28 (left-join NULL-extension not derived, so the
+# is-null ban reads a base column, q-core.rkt) by the q-rules units.
 # QM-00 (`and` as `or` in q-interp.rkt) must be killed in BOTH domains: qc_sym
 # (Q-sym) and conc (Q-conc) fire independently. (The `query` check's unit tests,
 # step 1, also fail on it, in q-core.rkt tests 1 and 5; the check owner's
@@ -77,6 +92,41 @@ prop_conc() {
   fi
   echo "  conc: Q-conc oracle differs from base SQLite: $(cmp "$W/sqlite.out" "$T/oracle.out" 2>&1 | head -1)" >> "$T/asserts.txt"
   return 1
+}
+
+prop_nsym() {
+  T=$1
+  rc=0
+  (cd "$T" && racket compiler/q-compiler.rkt --json checks/qnull/schema.json checks/qnull/queries.json "$T/nqc-out") \
+    > "$T/nqc.out" 2> "$T/nqc.err" || rc=$?
+  echo "  nsym: q-compiler (NULL corpus) rc=$rc stdout '$(head -c 80 "$T/nqc.out")' stderr '$(head -c 160 "$T/nqc.err")'" >> "$T/asserts.txt"
+  [ $rc -eq 0 ] && [ "$(cat "$T/nqc.out")" = '{"ok":true}' ] && return 0
+  [ $rc -eq 1 ] && grep -Fq '"stage":"query-equiv"' "$T/nqc.err" && grep -Fq '"rule":"bag-equivalence"' "$T/nqc.err" \
+    && grep -Fq '"transition":"not_in_null_sym"' "$T/nqc.err" && grep -Fq '"ok":false' "$T/nqc.err" && return 1
+  return 2
+}
+
+prop_nconc() {
+  T=$1
+  rc=0
+  (cd "$T" && racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --expected checks/qnull/schema.json checks/qnull/queries.json) \
+    > "$T/noracle.out" 2> "$T/noracle.err" || rc=$?
+  [ $rc -eq 0 ] && [ -s "$T/noracle.out" ] || { echo "  nconc: q-oracle rc=$rc: $(head -c 160 "$T/noracle.err")" >> "$T/asserts.txt"; return 2; }
+  if cmp -s "$W/nsqlite.out" "$T/noracle.out"; then
+    echo "  nconc: Q-conc oracle = base SQLite on the NULL corpus ($(grep -c '^CASE ' "$T/noracle.out") cases)" >> "$T/asserts.txt"; return 0
+  fi
+  echo "  nconc: Q-conc oracle differs from base SQLite on the NULL corpus: $(cmp "$W/nsqlite.out" "$T/noracle.out" 2>&1 | head -1)" >> "$T/asserts.txt"
+  return 1
+}
+
+prop_rules() {
+  T=$1
+  [ -f "$T/rules.log" ] || { (cd "$T" && raco test compiler/q-rules.rkt) > "$T/rules.log" 2>&1; echo $? > "$T/rules.rc"; }
+  rc=$(cat "$T/rules.rc")
+  echo "  rules: raco test compiler/q-rules.rkt rc=$rc: $(tail -1 "$T/rules.log")" >> "$T/asserts.txt"
+  [ "$rc" -eq 0 ] && grep -Eq '^[0-9]+ tests? passed' "$T/rules.log" && return 0
+  [ "$rc" -ne 0 ] && [ -n "${RULES_SIG:-}" ] && grep -B1 -A0 '^FAILURE' "$T/rules.log" | grep -q "^$RULES_SIG " && return 1
+  return 2
 }
 
 prop_gate() {
@@ -150,6 +200,7 @@ verdict() { # $1 id, $2 tree; then FIRE list, "--", HOLD list
 
 QM00_FIRE="qc_sym conc"
 QM00_HOLD="gate"
+NULL_HOLD="qc_sym conc gate rules"
 
 one() {
   id=$1
@@ -157,7 +208,7 @@ one() {
   base)
     T="$W/t-base"; rm -rf "$T"; cp -R "$W/base" "$T"; make_tree "$T"
     fail=0
-    for p in qc_sym conc ni gate; do
+    for p in qc_sym conc ni gate nsym nconc rules; do
       "prop_$p" "$T"; r=$?
       if [ $r = 0 ]; then echo "  holds   $p"; else echo "  BROKEN  $p on the unmutated tree (rc=$r)"; fail=1; fi
     done
@@ -174,13 +225,25 @@ one() {
   QM-17)
     patched_tree QM-17 QM-17.patch
     verdict QM-17 "$T" ni -- qc_sym conc gate;;
+  QM-01|QM-02)
+    patched_tree "$id" "$id.patch"
+    # shellcheck disable=SC2086
+    verdict "$id" "$T" nsym nconc -- $NULL_HOLD;;
+  QM-27)
+    patched_tree QM-27 QM-27.patch
+    RULES_SIG=QM-27 verdict QM-27 "$T" rules -- qc_sym conc gate nsym nconc;;
+  QM-28)
+    # The typing mutant also makes q-compiler reject checks/qnull's anti_join, so
+    # nsym is not a must-hold here.
+    patched_tree QM-28 QM-28.patch
+    RULES_SIG=QM-28 verdict QM-28 "$T" rules -- qc_sym conc gate nconc;;
   *) echo "harness: unknown id $id"; exit 2;;
   esac
 }
 
 # ---- entry ------------------------------------------------------------------------
 if [ "${1:-}" = --one ]; then
-  [ -n "${W:-}" ] && [ -d "$W/base" ] && [ -s "$W/sqlite.out" ] || { echo "harness: --one runs only under the suite"; exit 2; }
+  [ -n "${W:-}" ] && [ -d "$W/base" ] && [ -s "$W/sqlite.out" ] && [ -s "$W/nsqlite.out" ] || { echo "harness: --one runs only under the suite"; exit 2; }
   one "$2"
   exit $?
 fi
@@ -194,7 +257,7 @@ export PLTCOMPILEDROOTS="$W/zo:" PLTUSERHOME="$W/home"
 mkdir -p "$W/base"
 cp -R "$SRC/." "$W/base/"
 chmod -R u+w "$W/base"
-(cd "$W/base" && raco make compiler/q-compiler.rkt checks/q-oracle.rkt checks/q-ni-project.rkt) \
+(cd "$W/base" && raco make compiler/q-compiler.rkt checks/q-oracle.rkt checks/q-ni-project.rkt compiler/q-rules.rkt) \
   || { echo "FAIL: raco make on the base tree"; exit 1; }
 
 # The unmutated tree's SQL, run once on SQLite over the seeded fixture: the
@@ -222,9 +285,24 @@ cc -std=c99 -Wall -Wextra -Werror $sq_cflags "$B/checks/q_sqlite_runner.c" $sq_l
 [ -s "$W/sqlite.out" ] || { echo "FAIL: empty base SQLite answers"; exit 1; }
 echo "base SQLite answers: $(grep -c '^CASE ' "$W/sqlite.out") cases, sha256 $(sha "$W/sqlite.out")"
 
+# G2-20: the same for the NULL/3VL corpus (checks/qnull): the reference answers
+# of the `nconc` catcher (check-query.sh step 6).
+N="$W/nsql"
+mkdir -p "$N"
+(cd "$B" && racket compiler/q-compiler.rkt checks/qnull/schema.json checks/qnull/queries.json "$N") > "$W/nsql.log" 2>&1 \
+  || { echo "FAIL: q-compiler on the base tree (NULL corpus): $(head -5 "$W/nsql.log")"; exit 1; }
+sqlite3 "$N/qnull.sqlite" < "$N/schema_sqlite.sql" \
+  && (cd "$B" && racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --seed-sql checks/qnull/schema.json) | sqlite3 "$N/qnull.sqlite" \
+  && (cd "$B" && racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --plan) > "$N/plan.tsv" \
+  || { echo "FAIL: seeding the base SQLite database (NULL corpus)"; exit 1; }
+"$W/q-sqlite" "$N/qnull.sqlite" "$N/queries_sqlite.sql" "$N/plan.tsv" > "$W/nsqlite.out" \
+  || { echo "FAIL: running the base SQL on SQLite (NULL corpus)"; exit 1; }
+grep -q '\\N' "$W/nsqlite.out" || { echo "FAIL: no NULL cell in the base NULL-corpus answers"; exit 1; }
+echo "base SQLite answers (NULL corpus): $(grep -c '^CASE ' "$W/nsqlite.out") cases, sha256 $(sha "$W/nsqlite.out")"
+
 overall=0
 summary=""
-for id in base QM-00 QM-18 QM-17 qnoop; do
+for id in base QM-00 QM-18 QM-17 QM-01 QM-02 QM-27 QM-28 qnoop; do
   echo "== $id"
   t0=$(date +%s)
   rc=0
@@ -247,6 +325,6 @@ for id in base QM-00 QM-18 QM-17 qnoop; do
 $line (${secs}s)"
 done
 echo "== q-mutants summary$summary"
-if [ $overall -eq 0 ]; then echo "PASS q-mutants: QM-00 killed in both domains (Q-sym and Q-conc), QM-18 killed by the single-semantics gate, QM-17 killed by project non-interference (ni); qnoop not killed"
+if [ $overall -eq 0 ]; then echo "PASS q-mutants: QM-00 killed in both domains (Q-sym and Q-conc), QM-18 killed by the single-semantics gate, QM-17 killed by project non-interference (ni), QM-01 and QM-02 killed on the NULL corpus in both domains, QM-27 and QM-28 killed by the q-rules units; qnoop not killed"
 else echo "FAIL q-mutants"; fi
 exit $overall

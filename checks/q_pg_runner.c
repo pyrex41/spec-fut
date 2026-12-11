@@ -158,7 +158,8 @@ int main(int argc, char **argv) {
       if (!rbuf) die("out of memory");
       rbuf[0] = '\0';
       for (int c = 0; c < ncols; c++) {
-        const char *s = PQgetisnull(res, r, c) ? "" : PQgetvalue(res, r, c);
+        /* G2-20: SQL NULL prints as \N (q-oracle.rkt prints the same), never as "". */
+        const char *s = PQgetisnull(res, r, c) ? "\\N" : PQgetvalue(res, r, c);
         size_t sl = strlen(s);
         if (blen + sl + 2 > bcap) {
           bcap = (blen + sl + 2) * 2;

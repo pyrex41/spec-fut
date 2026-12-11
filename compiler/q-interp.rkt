@@ -28,9 +28,26 @@
 ;;   dedupe      DISTINCT and fixpoint dedupe, built on the domain's key_c:
 ;;               Q-sym keeps every row position (multiplicity 0 or 1), Q-conc
 ;;               keeps the first occurrence of each tuple and drops the rest.
-;; Boolean connectives are the same 2-valued && || ! in both domains (Kleene 3VL
-;; arrives with G2-20). `support-only?` is a mode of the Q-sym proofs (a
-;; DISTINCT-topped query compared by support), not a domain parameter.
+;; Three-valued logic (G2-20; G2-DESIGN §3.2, DIALECT §2). SQL NULL is the value
+;; 'null (JSON null) in both domains; in Q-sym a nullable column's cell is the
+;; union (if is-null 'null v), and a NOT NULL column's cell is v alone, so specs
+;; without nullable columns build exactly the terms they built before. A
+;; predicate denotes a Kleene value, the pair (t? . f?) with not (t? and f?):
+;; T = (#t . #f), F = (#f . #t), U = (#f . #f). The Kleene connectives and the
+;; NULL lifting are defined once, below, for both domains: they are not a domain
+;; parameter (and they cannot live in q-dom.rkt, which requires this module).
+;;   comparison  U if either side is NULL, else the domain's key_c / le_c;
+;;   in          the Kleene OR of `e = m` over the members (U unless a match
+;;               exists when a member or e is NULL); NOT IN is (not (in ...)),
+;;               so with a NULL member it is never T;
+;;   is-null, not-null  total;
+;;   WHERE, the ON of join and left-join  keep T only;
+;;   left-join   the inner rows, plus each live left row NULL-extended when no
+;;               live right row's ON is T;
+;;   key_c       under tuple-key=? (DISTINCT, GROUP BY keys, union/fixpoint
+;;               dedupe, bag equality) NULL equals NULL and nothing else.
+;; `support-only?` is a mode of the Q-sym proofs (a DISTINCT-topped query
+;; compared by support), not a domain parameter.
 ;;
 ;; Name resolution (columns, join sides, projections) is static and lives here
 ;; too, because it is part of the meaning; q-core.rkt's typing and SQL renderer
@@ -53,6 +70,7 @@
          all-and
          tuple-key=?
          tuple-equal?
+         sql-null?
          q-interp)
 
 (current-bitwidth #f)
@@ -172,7 +190,7 @@
     [(list (app op-sym 'project) _ rel) (count-scans target rel)]
     [(list (app op-sym 'distinct) rel) (count-scans target rel)]
     [(list (app op-sym 'group-sum) _ _ _ rel) (count-scans target rel)]
-    [(list (app op-sym 'join) lhs rhs _) (+ (count-scans target lhs) (count-scans target rhs))]
+    [(list (app op-sym (or 'join 'left-join)) lhs rhs _) (+ (count-scans target lhs) (count-scans target rhs))]
     [(list (app op-sym 'union-all) lhs rhs) (+ (count-scans target lhs) (count-scans target rhs))]
     [(list (app op-sym 'fixpoint) name base step)
      (+ (count-scans target base) (if (equal? name target) 0 (count-scans target step)))]
@@ -185,32 +203,60 @@
 (define (all-and xs)
   (if (null? xs) #t (apply && xs)))
 
+(define (sql-null? v) (eq? v 'null))
+(define (k3 b) (cons b (! b)))
+(define k3-u (cons #f #f))
+(define (->k3 v) (cond [(pair? v) v] [(sql-null? v) k3-u] [else (k3 v)]))
+(define (k3->v a) (if (pair? a) (if (car a) #t (if (cdr a) #f 'null)) a))
+(define (k3-not a) (cons (cdr a) (car a)))
+(define (k3-and a b) (cons (&& (car a) (car b)) (|| (cdr a) (cdr b))))
+(define (k3-or a b) (cons (|| (car a) (car b)) (&& (cdr a) (cdr b))))
+
 (define (tuple-key=? key= t1 t2 types)
-  (all-and (for/list ([a t1] [b t2] [ty types]) (key= a b ty))))
+  (all-and (for/list ([a t1] [b t2] [ty types])
+             (if (|| (sql-null? a) (sql-null? b)) (&& (sql-null? a) (sql-null? b)) (key= a b ty)))))
 
 (define (tuple-equal? D t1 t2 types)
   (tuple-key=? (qdom-key= D) t1 t2 types))
 
-;; Predicate -> (values D-value type). The type is the left operand's, as the
-;; typing in q-core.rkt requires both operands of = != < <= > >= to agree.
+;; Predicate -> (values D-value type): a Kleene pair for a predicate, else a
+;; value. The type is the left operand's, as the typing in q-core.rkt requires
+;; both operands of = != < <= > >= (and an `in` and its members) to agree.
 (define (eval-pred D expr params-env resolve-val)
   (define key= (qdom-key= D))
   (define le (qdom-le D))
+  (define (ev e) (eval-pred D e params-env resolve-val))
+  (define (cmp f va vb ta)
+    (if (|| (sql-null? va) (sql-null? vb)) k3-u (k3 (f va vb ta))))
   (define (binop a b f)
-    (define-values (va ta) (eval-pred D a params-env resolve-val))
-    (define-values (vb _tb) (eval-pred D b params-env resolve-val))
-    (values (f va vb ta) 'bool))
+    (define-values (va ta) (ev a))
+    (define-values (vb _tb) (ev b))
+    (values (cmp f (k3->v va) (k3->v vb) ta) 'bool))
+  (define (conn a b f)
+    (define-values (va _a) (ev a))
+    (define-values (vb _b) (ev b))
+    (values (f (->k3 va) (->k3 vb)) 'bool))
   (match expr
     [(? boolean? b) (values b 'bool)]
     [(? exact-integer? n) (values n 'int)]
+    ['null (values 'null 'null)]
     [(list (app op-sym 'param) name type)
      (define n (if (symbol? name) (symbol->string name) name))
      (values (hash-ref params-env n) (parse-q-type type))]
     [(list (app op-sym 'not) a)
-     (define-values (va _) (eval-pred D a params-env resolve-val))
-     (values (! va) 'bool)]
-    [(list (app op-sym 'and) a b) (binop a b (lambda (x y _t) (&& x y)))]
-    [(list (app op-sym 'or) a b) (binop a b (lambda (x y _t) (|| x y)))]
+     (define-values (va _) (ev a))
+     (values (k3-not (->k3 va)) 'bool)]
+    [(list (app op-sym 'and) a b) (conn a b k3-and)]
+    [(list (app op-sym 'or) a b) (conn a b k3-or)]
+    [(list (app op-sym (and o (or 'is-null 'not-null))) a)
+     (define-values (va _) (ev a))
+     (values (k3 (if (eq? o 'is-null) (sql-null? va) (! (sql-null? va)))) 'bool)]
+    [(list (app op-sym 'in) a (? list? ms))
+     (define-values (va ta) (ev a))
+     (values (for/fold ([acc (k3 #f)]) ([m ms])
+               (define-values (vm _) (ev m))
+               (k3-or acc (cmp key= va vm ta)))
+             'bool)]
     [(list (app op-sym '=) a b) (binop a b key=)]
     [(list (app op-sym '!=) a b) (binop a b (lambda (x y t) (! (key= x y t))))]
     [(list (app op-sym '<) a b) (binop a b (lambda (x y t) (! (le y x t))))]
@@ -237,7 +283,7 @@
                         (lambda (ref)
                           (define-values (idx c) (resolve-single-col ref cols))
                           (values (list-ref tup idx) (q-col-type c)))))
-           (krow tup (if ok (krow-mult r) 0))))
+           (krow tup (if (car (->k3 ok)) (krow-mult r) 0))))
        (values out cols)]
       [(list (app op-sym 'project) items rel)
        (define-values (rows cols) (go rel cur-db cur-schema))
@@ -251,26 +297,35 @@
            (define tup (krow-tuple r))
            (krow (for/list ([idx idxs]) (list-ref tup idx)) (krow-mult r))))
        (values out out-cols)]
-      [(list (app op-sym 'join) lhs rhs on-pred)
+      [(list (app op-sym (and kind (or 'join 'left-join))) lhs rhs on-pred)
        (define-values (lrows lcols) (go lhs cur-db cur-schema))
        (define-values (rrows rcols) (go rhs cur-db cur-schema))
        (define out-cols (join-output-cols lcols rcols))
+       (define (on? lt rt)
+         (define-values (ok _)
+           (eval-pred D on-pred params-env
+                      (lambda (ref)
+                        (define-values (side idx c) (resolve-join-col ref lcols rcols))
+                        (values (list-ref (if (eq? side 'left) lt rt) idx)
+                                (q-col-type c)))))
+         (car (->k3 ok)))
        (define out
          (for*/list ([lr lrows] [rr rrows])
            (define lt (krow-tuple lr))
            (define rt (krow-tuple rr))
-           (define-values (ok _)
-             (eval-pred D on-pred params-env
-                        (lambda (ref)
-                          (define-values (side idx c) (resolve-join-col ref lcols rcols))
-                          (values (list-ref (if (eq? side 'left) lt rt) idx)
-                                  (q-col-type c)))))
+           (define ok (on? lt rt))
            (define mult
              (if support-only?
                  (if (&& ok (> (krow-mult lr) 0) (> (krow-mult rr) 0)) 1 0)
                  (if ok (* (krow-mult lr) (krow-mult rr)) 0)))
            (krow (append lt rt) mult)))
-       (values out out-cols)]
+       (define ext
+         (for/list ([lr (if (eq? kind 'left-join) lrows '())])
+           (define hit (for/fold ([h #f]) ([rr rrows])
+                         (|| h (&& (> (krow-mult rr) 0) (on? (krow-tuple lr) (krow-tuple rr))))))
+           (krow (append (krow-tuple lr) (map (lambda (_c) 'null) rcols))
+                 (if (|| hit (<= (krow-mult lr) 0)) 0 (if support-only? 1 (krow-mult lr))))))
+       (values (append out ext) out-cols)]
       [(list (app op-sym 'distinct) rel)
        (define-values (rows cols) (go rel cur-db cur-schema))
        (if support-only?

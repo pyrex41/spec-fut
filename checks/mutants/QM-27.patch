@@ -1,0 +1,17 @@
+QM-27 (G2-DAG G2-20, Critic C14): the `no-zero-date-literal` judgment disabled
+(compiler/q-rules.rkt: zero-date-literal? never holds). Caught by the q-rules
+unit "QM-27 zero-date literal rejected by no-zero-date-literal": the zero-date
+query is then rejected by typing (rule schema-check) instead of by the ban.
+Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-27).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -31,7 +31,7 @@
+ ;; string could only be read as a column reference; this rule names the ban before
+ ;; typing does. The pattern also covers a datetime's date part.
+ (define (zero-date-literal? x)
+-  (and (string? x)
++  (and #f (string? x)
+        (let ([m (regexp-match #px"^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[ T].*)?$" x)])
+          (and m (or (equal? (cadr m) "0000") (equal? (caddr m) "00") (equal? (cadddr m) "00"))))))
+ 

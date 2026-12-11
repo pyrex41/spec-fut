@@ -98,6 +98,27 @@ if command -v sqlite3 >/dev/null 2>&1; then
   "$out/q-sqlite" "$sqdb" "$out/queries_sqlite.sql" "$out/plan.tsv" > "$out/sqlite.out"
   cmp "$out/sqlite.out" "$out/pg.out"
 fi
+
+# G2-20 NULL/3VL corpus (checks/qnull, see check-query.sh step 6) in its own database:
+# q-interp under Q-conc == PostgreSQL exactly (and == SQLite when sqlite3 is present),
+# NULL printed as \N by the oracle and both runners.
+n="$out/qnull"
+psql -X -v ON_ERROR_STOP=1 -h "$pgsock" -p 5432 -d postgres -c "CREATE DATABASE qnull;" >/dev/null
+racket compiler/q-compiler.rkt checks/qnull/schema.json checks/qnull/queries.json "$n"
+psql -X -v ON_ERROR_STOP=1 -h "$pgsock" -p 5432 -d qnull -f "$n/schema_pg.sql" >/dev/null
+racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --seed-sql checks/qnull/schema.json | psql -X -v ON_ERROR_STOP=1 -h "$pgsock" -p 5432 -d qnull >/dev/null
+racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --plan > "$n/plan.tsv"
+racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --expected checks/qnull/schema.json checks/qnull/queries.json > "$n/oracle.out"
+"$out/q-pg" "host=$pgsock port=5432 dbname=qnull" "$n/queries_pg.sql" "$n/plan.tsv" > "$n/pg.out"
+grep -q '\\N' "$n/oracle.out" || { echo "NULL corpus: no NULL cell in the expected answers (vacuous)" >&2; exit 1; }
+cmp "$n/oracle.out" "$n/pg.out"
+if command -v sqlite3 >/dev/null 2>&1; then
+  sqlite3 "$n/qnull.sqlite" < "$n/schema_sqlite.sql"
+  racket checks/q-oracle.rkt --corpus checks/qnull/corpus.json --seed-sql checks/qnull/schema.json | sqlite3 "$n/qnull.sqlite"
+  "$out/q-sqlite" "$n/qnull.sqlite" "$n/queries_sqlite.sql" "$n/plan.tsv" > "$n/sqlite.out"
+  cmp "$n/sqlite.out" "$n/pg.out"
+fi
+echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
 
 # ---------------------------------------------------------------------------

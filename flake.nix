@@ -30,7 +30,12 @@
       ];
       layout = [ ./compiler/layout.rkt ./specs/checkout.json ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ];
       rollout = [ ./compiler/rollout-compiler.rkt ./specs/rollout-spec.rkt ./compiler/diagnostics.rkt ];
-      qcore = [
+      # G2-20: the NULL/3VL corpus (schema with nullable columns, queries, seed and
+      # cases), read by check-query.sh step 6, check-postgres.sh, check-q-mutants.sh
+      # (nsym, nconc) and the q-dom/q-core/q-rules unit tests; classified `out` in
+      # tcb-report.sh, so kir carries it for the classification gate's existence test.
+      qnull = [ ./checks/qnull/schema.json ./checks/qnull/queries.json ./checks/qnull/corpus.json ];
+      qcore = qnull ++ [
         ./specs/q-schema.json ./specs/queries.json ./compiler/q-schema.rkt ./compiler/q-core.rkt
         ./compiler/q-interp.rkt ./compiler/q-dom.rkt ./compiler/q-rules.rkt ./compiler/q-datalog.rkt ./compiler/q-compiler.rkt
         ./compiler/sequent.rkt ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ./compiler/store-schema.rkt
@@ -300,7 +305,7 @@
         # G2-15: compiler/kir-erase-check.rkt (trusted; in `core`, which every K-IR check
         # loads, with codec-ref.rkt, which the elaborator requires) and the type
         # elaborator's tests in compiler/kir-rules.rkt (support) join the raco list.
-        kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ [
+        kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ qnull ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
@@ -410,7 +415,10 @@
         # old concrete evaluator re-added to q-core.rkt) killed by the
         # single-semantics gate, and the qnoop canary not killed. G2-27: QM-17 (the
         # non-interference key ignored for one table in q-core) killed by the
-        # project-NI harness (property ni). See checks/check-q-mutants.sh.
+        # project-NI harness (property ni). G2-20 adds QM-01 (NOT U = T) and QM-02
+        # (NOT IN ignores NULL members), killed on the NULL corpus in both domains,
+        # and QM-27 / QM-28 (the no-zero-date-literal and derived-nullability is-null
+        # bans), killed by the q-rules units. See checks/check-q-mutants.sh.
         q-mutants = check "q-mutants-check" (qcore ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./checks)
@@ -418,6 +426,7 @@
           ./checks/check-q-mutants.sh ./checks/check-q-single-semantics.sh
           ./checks/mutants/QM-00.patch ./checks/mutants/QM-18.patch ./checks/mutants/qnoop.patch
           ./checks/mutants/QM-17.patch
+          ./checks/mutants/QM-01.patch ./checks/mutants/QM-02.patch ./checks/mutants/QM-27.patch ./checks/mutants/QM-28.patch
         ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c

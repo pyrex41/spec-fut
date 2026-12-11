@@ -1,0 +1,21 @@
+QM-01 (G2-DESIGN §6 mutant table; G2-20): 3VL `NOT U` evaluates to T. The
+Kleene NOT in q-interp.rkt maps U = (#f . #f) to T and keeps T -> F, F -> T.
+(The design table names q-dom.rkt; the Kleene connectives are defined once in
+q-interp.rkt, which q-dom.rkt requires, so the mutant patches q-interp.rkt.)
+Killed by checks/check-q-mutants.sh, on the NULL corpus (checks/qnull):
+  nsym   Q-sym: q-compiler on checks/qnull/queries.json rejects not_in_null_sym
+         (query-equiv / bag-equivalence: NOT over U now keeps rows);
+  nconc  Q-conc: the oracle on checks/qnull/corpus.json differs from the
+         unmutated tree's SQLite answers (not_eq, not_in_null, ...).
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -208,7 +208,7 @@
+ (define k3-u (cons #f #f))
+ (define (->k3 v) (cond [(pair? v) v] [(sql-null? v) k3-u] [else (k3 v)]))
+ (define (k3->v a) (if (pair? a) (if (car a) #t (if (cdr a) #f 'null)) a))
+-(define (k3-not a) (cons (cdr a) (car a)))
++(define (k3-not a) (cons (|| (cdr a) (! (car a))) (car a)))
+ (define (k3-and a b) (cons (&& (car a) (car b)) (|| (cdr a) (cdr b))))
+ (define (k3-or a b) (cons (|| (car a) (car b)) (&& (cdr a) (cdr b))))
+ 

@@ -1,0 +1,21 @@
+QM-02 (G2-DESIGN §6 mutant table; G2-20): `NOT IN` ignores NULL members. The
+`in` arm of q-interp.rkt skips a NULL member, so `x IN (1, NULL)` is F instead
+of U for x <> 1 and `x NOT IN (1, NULL)` becomes T. Killed by
+checks/check-q-mutants.sh, on the NULL corpus (checks/qnull):
+  nsym   Q-sym: q-compiler rejects not_in_null_sym (query-equiv /
+         bag-equivalence against the always-empty `opt`);
+  nconc  Q-conc: the oracle differs from the unmutated tree's SQLite answers
+         (not_in_null, in_param_null). checks.postgres compares the same corpus
+         with PostgreSQL on the unmutated tree.
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -253,7 +253,7 @@
+      (values (k3 (if (eq? o 'is-null) (sql-null? va) (! (sql-null? va)))) 'bool)]
+     [(list (app op-sym 'in) a (? list? ms))
+      (define-values (va ta) (ev a))
+-     (values (for/fold ([acc (k3 #f)]) ([m ms])
++     (values (for/fold ([acc (k3 #f)]) ([m ms] #:unless (eq? m 'null))
+                (define-values (vm _) (ev m))
+                (k3-or acc (cmp key= va vm ta)))
+              'bool)]

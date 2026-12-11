@@ -223,6 +223,13 @@
 # G2S-04b (G2S-DAG row G2S-04b): dsl-read.rkt gains S-IR -> typed core (stays `checked`; second
 # differential g2s-kx.rkt --suite core, mutants RD-4, RD-5, DV-1). The fixture
 # lang/shen/kx/gread/ledger-core.g2s.shen is test input (`out`).
+# G2-20 (G2-DAG row G2-20, Critic C14, C18): 3VL and nullable columns. Trusted-q growth is in
+# q-interp.rkt (the Kleene connectives, NULL lifting, `in`, is-null/not-null, left-join),
+# q-core.rkt (typing with derived nullability, nullable Q-sym cells, the renderer's IS NULL /
+# IN / LEFT JOIN / nullable DDL) and q-schema.rkt (not_null false admitted). The static bans
+# no-is-null-on-not-null and no-zero-date-literal are q-rules.rkt (support-q). The NULL corpus
+# checks/qnull/*.json is test input (`out`); its differential runs in checks.query (SQLite),
+# checks.postgres (PostgreSQL) and checks.q-mutants (QM-01, QM-02, QM-27, QM-28).
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
@@ -240,7 +247,8 @@
 #   q-dom.rkt       trusted-q  G2-05: its two domains, Q-sym (the proofs) and
 #                              Q-conc (the differentials' oracle), i.e. the
 #                              instances of those five parameters
-#   q-schema.rkt    trusted-q  schema facts the proofs rely on
+#   q-schema.rkt    trusted-q  schema facts the proofs rely on (G2-20: nullable
+#                              columns admitted; a tenant key stays NOT NULL)
 #   q-compiler.rkt  trusted-q  driver (policy, verified opt, rendering), the Q
 #                              analogue of compiler.rkt
 #   store-schema.rkt trusted-q journal DDL appended to the rendered pg DDL
@@ -524,6 +532,9 @@ untrusted checks/extract-collation.sh
 untrusted checks/check-coll-axioms.sh
 support-q compiler/q-rules.rkt
 support-q compiler/q-datalog.rkt
+out checks/qnull/schema.json
+out checks/qnull/queries.json
+out checks/qnull/corpus.json
 out compiler/rollout-compiler.rkt
 out compiler/layout.rkt
 out compiler/test-fixtures/legacy-signature.rkt

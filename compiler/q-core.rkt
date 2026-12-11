@@ -106,6 +106,14 @@
      (unless (and (eq? ta 'int) (eq? tb 'int))
        (error 'q-core "comparison operator expects int operands: ~s" expr))
      'bool]
+    ;; G2-20: is-null / not-null, and `in` over a non-empty list of literals or
+    ;; params of e's type, where NULL (JSON null) may be a member and nothing else.
+    [(list (app op-sym (or 'is-null 'not-null)) a) (infer-expr-type a norm-params resolve-col-type) 'bool]
+    [(list (app op-sym 'in) a (? list? ms))
+     (define ta (infer-expr-type a norm-params resolve-col-type))
+     (unless (and (pair? ms) (andmap (lambda (m) (or (eq? m 'null) (and (or (boolean? m) (exact-integer? m) (and (pair? m) (eq? (op-sym (car m)) 'param))) (eq? (infer-expr-type m norm-params resolve-col-type) ta)))) ms))
+       (error 'q-core "in expects a non-empty list of ~a literals, params or null: ~s" ta expr))
+     'bool]
     [ref (resolve-col-type ref)]))
 
 (define (infer-q-schema q schema params)
@@ -137,7 +145,7 @@
        (unless (= (length out-names) (length (remove-duplicates out-names)))
          (error 'q-core "duplicate projected column names: ~s" out-names))
        out-cols]
-      [(list (app op-sym 'join) lhs rhs on-pred)
+      [(list (app op-sym (and kind (or 'join 'left-join))) lhs rhs on-pred)
        (define lcols (infer lhs sch))
        (define rcols (infer rhs sch))
        (define pt
@@ -146,7 +154,8 @@
                             (define-values (_1 _2 c) (resolve-join-col ref lcols rcols))
                             (q-col-type c))))
        (unless (eq? pt 'bool) (error 'q-core "join predicate must be bool: ~s" on-pred))
-       (join-output-cols lcols rcols)]
+       ;; G2-20 derived nullability: left-join NULL-extends its right side.
+       (join-output-cols lcols (if (eq? kind 'left-join) (map (lambda (c) (struct-copy q-col c [not-null? #f])) rcols) rcols))]
       [(list (app op-sym 'distinct) rel)
        (infer rel sch)]
       [(list (app op-sym 'group-sum) key-cols sum-col alias rel)
@@ -164,8 +173,8 @@
            (define-values (_ c) (col-index-and-spec cols k))
            (struct-copy q-col c [check #f] [pk? #f])))
        (define-values (_ scol) (col-index-and-spec cols sum-col))
-       (unless (eq? (q-col-type scol) 'int)
-         (error 'q-core "group-sum sum column ~a must have type int" sum-col))
+       (unless (and (eq? (q-col-type scol) 'int) (q-col-not-null? scol))
+         (error 'q-core "group-sum sum column ~a must have type int and be NOT NULL" sum-col))
        (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
        (append kcols (list (q-col alias 'int #t sum-tags #f #f)))]
       [(list (app op-sym 'union-all) lhs rhs)
@@ -177,6 +186,7 @@
          (unless (eq? (q-col-type lc) (q-col-type rc))
            (error 'q-core "union-all column type mismatch (~a vs ~a)" (q-col-type lc) (q-col-type rc)))
          (struct-copy q-col lc
+                      [not-null? (and (q-col-not-null? lc) (q-col-not-null? rc))]
                       [tags (remove-duplicates (append (q-col-tags lc) (q-col-tags rc)))]
                       [check #f]
                       [pk? #f]))]
@@ -192,6 +202,7 @@
          (unless (eq? (q-col-type c1) (q-col-type c2))
            (error 'q-core "fixpoint step column type mismatch (~a vs ~a)" (q-col-type c1) (q-col-type c2)))
          (struct-copy q-col c1
+                      [not-null? (and (q-col-not-null? c1) (q-col-not-null? c2))]
                       [tags (remove-duplicates (append (q-col-tags c1) (q-col-tags c2)))]
                       [check #f]
                       [pk? #f]))
@@ -215,7 +226,7 @@
     [(list (app op-sym 'project) _ rel) (query-referenced-tables rel bound)]
     [(list (app op-sym 'distinct) rel) (query-referenced-tables rel bound)]
     [(list (app op-sym 'group-sum) _ _ _ rel) (query-referenced-tables rel bound)]
-    [(list (app op-sym 'join) lhs rhs _)
+    [(list (app op-sym (or 'join 'left-join)) lhs rhs _)
      (set-union (query-referenced-tables lhs bound) (query-referenced-tables rhs bound))]
     [(list (app op-sym 'union-all) lhs rhs)
      (set-union (query-referenced-tables lhs bound) (query-referenced-tables rhs bound))]
@@ -231,7 +242,7 @@
     [(list (app op-sym 'project) _ rel) (query-contains-fixpoint? rel)]
     [(list (app op-sym 'distinct) rel) (query-contains-fixpoint? rel)]
     [(list (app op-sym 'group-sum) _ _ _ rel) (query-contains-fixpoint? rel)]
-    [(list (app op-sym 'join) lhs rhs _)
+    [(list (app op-sym (or 'join 'left-join)) lhs rhs _)
      (or (query-contains-fixpoint? lhs) (query-contains-fixpoint? rhs))]
     [(list (app op-sym 'union-all) lhs rhs)
      (or (query-contains-fixpoint? lhs) (query-contains-fixpoint? rhs))]
@@ -243,7 +254,7 @@
     [(list (app op-sym 'filter) _ rel) (query-contains-group-sum? rel)]
     [(list (app op-sym 'project) _ rel) (query-contains-group-sum? rel)]
     [(list (app op-sym 'distinct) rel) (query-contains-group-sum? rel)]
-    [(list (app op-sym 'join) lhs rhs _)
+    [(list (app op-sym (or 'join 'left-join)) lhs rhs _)
      (or (query-contains-group-sum? lhs) (query-contains-group-sum? rhs))]
     [(list (app op-sym 'union-all) lhs rhs)
      (or (query-contains-group-sum? lhs) (query-contains-group-sum? rhs))]
@@ -277,6 +288,16 @@
   (define vals
     (for/list ([c cols])
       (make-symbolic-val (q-col-type c) (format "~a_~a" prefix (q-col-name c)))))
+  ;; G2-20: a nullable column's cell is (if is-null 'null v); the range and CHECK
+  ;; conditions constrain v only (CHECK rejects only F, so NULL passes).
+  (define nulls
+    (for/list ([c cols] #:unless (q-col-not-null? c))
+      (constant (string->symbol (format "~a_~a__null" prefix (q-col-name c))) boolean?)))
+  (define cells
+    (let loop ([vs vals] [cs cols] [ns nulls])
+      (cond [(null? vs) '()]
+            [(q-col-not-null? (car cs)) (cons (car vs) (loop (cdr vs) (cdr cs) ns))]
+            [else (cons (if (car ns) 'null (car vs)) (loop (cdr vs) (cdr cs) (cdr ns)))])))
   (define mult (constant (string->symbol (format "~a__mult" prefix)) integer?))
   (define range-conds
     (for/list ([v vals] [c cols] #:when (memq (q-col-type c) '(int text)))
@@ -287,7 +308,7 @@
   (define domain-cond
     (&& (>= mult 0)
         (=> (> mult 0) (all-and (append range-conds check-conds)))))
-  (values (krow vals mult) (cons mult vals) domain-cond))
+  (values (krow cells mult) (cons mult (append nulls vals)) domain-cond))
 
 (define (make-symbolic-db schema tables bound tag)
   (define all-vars '())
@@ -346,9 +367,9 @@
                             (sum-mult Q r2 (krow-tuple row) types))))))))
 
 (define (format-model-val v type)
-  (case type
-    [(text) (format "text_~a" v)]
-    [else v]))
+  (cond [(eq? v 'null) 'null]
+        [(eq? type 'text) (format "text_~a" v)]
+        [else v]))
 
 (define (extract-db-model db schema sol)
   (for/hasheq ([tname (sort (hash-keys db) string<?)])
@@ -566,7 +587,7 @@
           (unless (valid-ident? cname) (error 'q-core "invalid column name: ~s" cname))
           (string-append
            "  " cname " " (sql-type-name (q-col-type c) dialect)
-           " NOT NULL"
+           (if (q-col-not-null? c) " NOT NULL" "")
            (if (q-col-pk? c) " PRIMARY KEY" "")
            (if (and (eq? dialect 'sqlite) (eq? (q-col-type c) 'bool))
                (format " CHECK (~a IN (0, 1))" cname)
@@ -604,6 +625,12 @@
     [(list (app op-sym 'param) name _type)
      (define n (if (symbol? name) (symbol->string name) name))
      (render-param-token (hash-ref param-idx-map n) dialect)]
+    ['null "NULL"]
+    [(list (app op-sym (and o (or 'is-null 'not-null))) a)
+     (format "(~a IS ~aNULL)" (render-sql-expr a param-idx-map dialect resolve-sql-col) (if (eq? o 'is-null) "" "NOT "))]
+    [(list (app op-sym 'in) a (? list? ms))
+     (format "(~a IN (~a))" (render-sql-expr a param-idx-map dialect resolve-sql-col)
+             (string-join (for/list ([m ms]) (render-sql-expr m param-idx-map dialect resolve-sql-col)) ", "))]
     [(list (app op-sym 'not) a)
      (format "(NOT ~a)" (render-sql-expr a param-idx-map dialect resolve-sql-col))]
     [(list (app op-sym 'and) a b)
@@ -663,7 +690,7 @@
        (define-values (sql cols) (render-node node cur-schema))
        (values (format "(~a)" sql) cols)]))
 
-  (define (render-flat-join lhs rhs on-pred maybe-filter maybe-proj cur-schema)
+  (define (render-flat-join kind lhs rhs on-pred maybe-filter maybe-proj cur-schema)
     (define-values (lsrc lcols) (render-source lhs cur-schema))
     (define-values (rsrc rcols) (render-source rhs cur-schema))
     (define lalias (fresh-alias "l"))
@@ -698,8 +725,8 @@
                      (format "~a AS ~a" (hash-ref col-map (q-col-name oc)) (q-col-name oc)))
                    ", ")
                   out-cols)))
-    (values (format "SELECT ~a FROM ~a AS ~a INNER JOIN ~a AS ~a ON ~a~a"
-                    select-list lsrc lalias rsrc ralias on-sql where-sql)
+    (values (format "SELECT ~a FROM ~a AS ~a ~a JOIN ~a AS ~a ON ~a~a"
+                    select-list lsrc lalias (if (eq? kind 'left-join) "LEFT" "INNER") rsrc ralias on-sql where-sql)
             final-cols))
 
   (define (render-node node cur-schema)
@@ -709,14 +736,14 @@
        (values (format "SELECT ~a FROM ~a" (string-join (map q-col-name cols) ", ") tbl)
                cols)]
       ;; Flat join forms keep recursive CTE references directly in FROM/JOIN (no subquery).
-      [(list (app op-sym 'project) items (list (app op-sym 'join) lhs rhs on-pred))
-       (render-flat-join lhs rhs on-pred #f items cur-schema)]
-      [(list (app op-sym 'project) items (list (app op-sym 'filter) fpred (list (app op-sym 'join) lhs rhs on-pred)))
-       (render-flat-join lhs rhs on-pred fpred items cur-schema)]
-      [(list (app op-sym 'filter) fpred (list (app op-sym 'join) lhs rhs on-pred))
-       (render-flat-join lhs rhs on-pred fpred #f cur-schema)]
-      [(list (app op-sym 'join) lhs rhs on-pred)
-       (render-flat-join lhs rhs on-pred #f #f cur-schema)]
+      [(list (app op-sym 'project) items (list (app op-sym (and k (or 'join 'left-join))) lhs rhs on-pred))
+       (render-flat-join k lhs rhs on-pred #f items cur-schema)]
+      [(list (app op-sym 'project) items (list (app op-sym 'filter) fpred (list (app op-sym (and k (or 'join 'left-join))) lhs rhs on-pred)))
+       (render-flat-join k lhs rhs on-pred fpred items cur-schema)]
+      [(list (app op-sym 'filter) fpred (list (app op-sym (and k (or 'join 'left-join))) lhs rhs on-pred))
+       (render-flat-join k lhs rhs on-pred fpred #f cur-schema)]
+      [(list (app op-sym (and k (or 'join 'left-join))) lhs rhs on-pred)
+       (render-flat-join k lhs rhs on-pred #f #f cur-schema)]
       [(list (app op-sym 'filter) pred (list (app op-sym 'scan) tbl))
        (define cols (q-table-cols (schema-table cur-schema tbl)))
        (define pred-sql
@@ -953,4 +980,48 @@
   (check-equal? (map q-col-name (infer-q-schema '(project ("id" "balance") (scan "accounts")) s params))
                 '("id" "balance"))
   (check-exn #rx"unknown column: nope"
-             (lambda () (infer-q-schema '(project ("nope") (scan "accounts")) s params))))
+             (lambda () (infer-q-schema '(project ("nope") (scan "accounts")) s params)))
+
+  ;; 10. G2-20 3VL under Q-sym, over the NULL corpus schema (checks/qnull).
+  (define-runtime-path qnull-path "../checks/qnull/schema.json")
+  (define ns (load-q-schema qnull-path))
+  (define (items p) `(project ("id") (filter (and (= "tenant_id" (param "tenant_id" "int")) ,p) (scan "items"))))
+  (define (equiv-fails? a b)
+    (with-handlers ([exn:diagnostic? (lambda (e) (equal? (hash-ref (exn:diagnostic-payload e) 'rule) "bag-equivalence"))])
+      (verify-q-equiv a b ns params) #f))
+  ;; NOT over U is U: (not (= score 5)) keeps no NULL score ...
+  (check-true (verify-q-equiv (items '(not (= "score" 5))) (items '(and (not-null "score") (!= "score" 5))) ns params))
+  ;; ... so adding the NULL rows back is a different query (red under QM-01).
+  (check-true (equiv-fails? (items '(not (= "score" 5))) (items '(or (not (= "score" 5)) (is-null "score")))))
+  ;; NOT IN with a NULL member is never T (red under QM-02); IN with one is U unless a match.
+  (check-true (verify-q-equiv (items '(not (in "owner" (1 null)))) '(project ("id") (filter #f (scan "items"))) ns params))
+  (check-true (verify-q-equiv (items '(in "owner" (1 null))) (items '(= "owner" 1)) ns params))
+  (check-true (verify-q-equiv (items '(not (in "owner" (1 2)))) (items '(and (!= "owner" 1) (!= "owner" 2))) ns params))
+  (check-true (equiv-fails? (items '(not (in "owner" (1 2)))) (items '(or (is-null "owner") (not (in "owner" (1 2)))))))
+  ;; Kleene: U OR T = T, U AND F = F.
+  (check-true (verify-q-equiv (items '(or (= "owner" 1) (= "id" "id"))) (items #t) ns params))
+  (check-true (verify-q-equiv (items '(and (= "owner" 1) (= 1 2))) '(project ("id") (filter #f (scan "items"))) ns params))
+  ;; Derived nullability: left-join NULL-extends its right side; union keeps nullable.
+  (define ti '(filter (= "tenant_id" (param "tenant_id" "int")) (scan "items")))
+  (define tt '(filter (= "tenant_id" (param "tenant_id" "int")) (scan "tags")))
+  (define lj `(left-join ,ti ,tt (= (col "r" "item_id") (col "l" "id"))))
+  (check-equal? (map q-col-not-null? (infer-q-schema lj ns params)) '(#t #t #f #f #f #f #f #f #f))
+  (check-equal? (map q-col-not-null? (infer-q-schema `(union-all (project ("id") (scan "items")) (project ("owner") (scan "items"))) ns params)) '(#f))
+  (check-exn #rx"must have type int and be NOT NULL" (lambda () (infer-q-schema '(group-sum ("id") "score" "t" (scan "items")) ns params)))
+  (check-exn #rx"in expects" (lambda () (infer-q-schema '(filter (in "owner" ()) (scan "items")) ns params)))
+  (check-exn #rx"in expects" (lambda () (infer-q-schema '(filter (in "owner" ("label")) (scan "items")) ns params)))
+  (check-exn exn:fail? (lambda () (infer-q-schema '(filter (= "owner" null) (scan "items")) ns params)))
+  ;; Tenant non-interference over a left-join: a tenant-filtered right side is
+  ;; isolated; an unfiltered one lets another tenant's tag hide a row (anti-join).
+  (define nctx (schema-context ns "tenant"))
+  (check-true (verify-noninterference `(project ("id") (filter (is-null "r_id") ,lj)) ns params nctx))
+  (check-exn exn:diagnostic?
+             (lambda () (verify-noninterference
+                         `(project ("id") (filter (is-null "r_id") (left-join ,ti (scan "tags") (= (col "r" "item_id") (col "l" "id")))))
+                         ns params nctx)))
+  ;; Rendering: nullable DDL, IS [NOT] NULL, IN with NULL, LEFT JOIN.
+  (check-regexp-match #rx"owner INTEGER,\n" (render-sql-ddl ns 'sqlite))
+  (check-regexp-match #rx"\\(owner IN \\(1, NULL\\)\\)" (render-sql-query (items '(in "owner" (1 null))) ns params 'pg))
+  (check-regexp-match #rx"\\(label IS NOT NULL\\)" (render-sql-query (items '(not-null "label")) ns params 'sqlite))
+  (check-regexp-match #rx"LEFT JOIN .* WHERE \\(_r1.id IS NULL\\)"
+                      (render-sql-query `(project ("id") (filter (is-null "r_id") ,lj)) ns params 'pg)))

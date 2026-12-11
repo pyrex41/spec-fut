@@ -22,6 +22,10 @@
 ;;          dedupe      the first live occurrence of each tuple (under key_c),
 ;;                      multiplicity 1; later and dead rows dropped.
 ;;  contains_c is unused before G2-26 in both domains (the slot fails if called).
+;;  G2-20: SQL NULL is 'null in both domains (a nullable Q-sym cell is the union
+;;  (if is-null 'null v), built in q-core.rkt). key_c is never called on NULL:
+;;  q-interp's tuple-key=? makes NULL equal to NULL only, and its comparisons are U
+;;  on NULL. The Kleene connectives are q-interp's, shared by both domains.
 ;;
 ;; run-q-conc is the concrete entry point of the differentials: a database of
 ;; plain tuples (a table absent from the hash is empty) in, the result bag out,
@@ -135,4 +139,28 @@
   (define rows (list (krow '(1) 1) (krow '(2) 0) (krow '(1) 2) (krow '(3) 1)))
   (check-equal? (map krow-tuple (filter (lambda (r) (> (krow-mult r) 0))
                                         ((qdom-dedupe (make-Q-sym 3)) rows '(int))))
-                (map krow-tuple ((qdom-dedupe Q-conc) rows '(int)))))
+                (map krow-tuple ((qdom-dedupe Q-conc) rows '(int))))
+
+  ;; 8. G2-20 3VL under Q-conc (checks/qnull schema): NULL is 'null.
+  (define-runtime-path qnull-path "../checks/qnull/schema.json")
+  (define ns (load-q-schema qnull-path))
+  (define ndb (hash "items" '((1 10 1 5 "a") (2 10 2 null "") (3 10 null 7 null))
+                    "tags" '((101 10 1 "x"))))
+  (define (ids p) (map car (run-q-conc `(filter ,p (scan "items")) ndb ns (hash "o" 2))))
+  (check-equal? (ids '(= "score" 5)) '(1))
+  (check-equal? (ids '(not (= "score" 5))) '(3))               ; NOT U = U: row 2 dropped
+  (check-equal? (ids '(or (= "score" 5) (= "owner" 2))) '(1 2)) ; T, U OR T = T
+  (check-equal? (ids '(and (= "owner" 2) (= "score" 7))) '())   ; U AND F = F, T AND U = U
+  (check-equal? (ids '(not (and (= "owner" 9) (= "score" 7)))) '(1 2)) ; NOT(F AND U) = T; NOT(U AND T) = U
+  (check-equal? (ids '(in "owner" (1 null))) '(1))
+  (check-equal? (ids '(not (in "owner" (1 null)))) '())        ; NOT IN with NULL: never T
+  (check-equal? (ids '(not (in "owner" (1 9)))) '(2))          ; NULL owner: U
+  (check-equal? (ids '(in "owner" ((param "o" "int")))) '(2))
+  (check-equal? (ids '(is-null "label")) '(3))                  ; '' is not NULL
+  (check-equal? (ids '(not-null "score")) '(1 3))
+  (check-equal? (run-q-conc '(distinct (project ("owner") (scan "items")))
+                            (hash "items" '((1 10 null 0 "a") (2 10 null 0 "b") (3 10 4 0 "c"))) ns (hash))
+                '((null) (4)))
+  (check-equal? (run-q-conc '(project ("id" "tag") (left-join (scan "items") (scan "tags") (= (col "r" "item_id") (col "l" "id"))))
+                            ndb ns (hash))
+                '((1 "x") (2 null) (3 null))))

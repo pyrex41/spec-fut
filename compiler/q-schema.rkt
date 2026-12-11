@@ -67,15 +67,19 @@
   (unless (valid-ident? name)
     (error 'q-schema "invalid column identifier: ~s" name))
   (define type (parse-q-type (hash-ref j 'type (lambda () (error 'q-schema "column ~a missing type" name)))))
+  ;; G2-20: nullable columns (3VL). `not_null` is a JSON boolean, default true;
+  ;; a context key (any `<x>-key` tag, G2-27) must be NOT NULL (non-interference
+  ;; reads it as a value).
   (define not-null? (hash-ref j 'not_null #t))
-  (unless (eq? not-null? #t)
-    (error 'q-schema "column ~a must be NOT NULL for 2-valued q-core logic" name))
   (define tags (hash-ref j 'tags '()))
   (unless (and (list? tags) (andmap (lambda (t) (and (string? t) (set-member? allowed-tags t))) tags))
     (error 'q-schema "invalid tags ~s on column ~a" tags name))
+  (unless (or (eq? not-null? #t)
+              (and (eq? not-null? #f) (not (ormap (lambda (t) (regexp-match? key-tag-rx t)) tags))))
+    (error 'q-schema "column ~a: not_null must be true or false, and true on a context key" name))
   (define check (parse-check (hash-ref j 'check #f) type name))
   (define pk? (and (hash-ref j 'primary_key #f) #t))
-  (q-col name type #t (remove-duplicates tags) check pk?))
+  (q-col name type not-null? (remove-duplicates tags) check pk?))
 
 (define (parse-table allowed-tags j)
   (unless (hash? j) (error 'q-schema "table entry must be an object"))
@@ -190,11 +194,21 @@
                                                              (list (hasheq 'name "a" 'type "int" 'tags '("project-key"))
                                                                    (hasheq 'name "b" 'type "int" 'tags '("project-key")))))))))
   (check-true (col-has-tag? (table-col accts "owner_email") "pii"))
-  (check-exn #rx"NOT NULL"
-             (lambda ()
-               (parse-q-schema
-                (hasheq 'tables (list (hasheq 'name "bad"
-                                              'columns (list (hasheq 'name "x" 'type "int" 'not_null #f))))))))
+  ;; G2-20: not_null false parses as a nullable column; a non-boolean not_null,
+  ;; or a nullable context key (tenant or project), is still rejected.
+  (define (one-col c)
+    (parse-q-schema (hasheq 'context (hasheq 'tenant (hasheq 'param "tenant_id" 'type "int" 'tag "tenant-key")
+                                             'project (hasheq 'param "req_project" 'type "int" 'tag "project-key"))
+                            'tables (list (hasheq 'name "t" 'columns (list c))))))
+  (define (nn? c) (q-col-not-null? (car (q-table-cols (car (q-schema-tables (one-col c)))))))
+  (check-false (nn? (hasheq 'name "x" 'type "int" 'not_null #f)))
+  (check-true (nn? (hasheq 'name "x" 'type "int")))
+  (for ([bad (list (hasheq 'name "x" 'type "int" 'not_null 0)
+                   (hasheq 'name "x" 'type "int" 'not_null "false")
+                   (hasheq 'name "x" 'type "int" 'not_null (json-null))
+                   (hasheq 'name "x" 'type "int" 'not_null #f 'tags '("tenant-key"))
+                   (hasheq 'name "x" 'type "int" 'not_null #f 'tags '("project-key")))])
+    (check-exn #rx"not_null must be true or false" (lambda () (one-col bad))))
   (check-exn #rx"invalid table identifier"
              (lambda ()
                (parse-q-schema

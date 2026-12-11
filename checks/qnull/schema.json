@@ -1,0 +1,26 @@
+{
+  "context": {
+    "tenant": { "param": "tenant_id", "type": "int", "tag": "tenant-key" }
+  },
+  "tables": [
+    {
+      "name": "items",
+      "columns": [
+        { "name": "id", "type": "int", "not_null": true, "primary_key": true },
+        { "name": "tenant_id", "type": "int", "not_null": true, "tags": ["tenant-key"] },
+        { "name": "owner", "type": "int", "not_null": false },
+        { "name": "score", "type": "int", "not_null": false, "check": { "min": 0 } },
+        { "name": "label", "type": "text", "not_null": false }
+      ]
+    },
+    {
+      "name": "tags",
+      "columns": [
+        { "name": "id", "type": "int", "not_null": true, "primary_key": true },
+        { "name": "tenant_id", "type": "int", "not_null": true, "tags": ["tenant-key"] },
+        { "name": "item_id", "type": "int", "not_null": true },
+        { "name": "tag", "type": "text", "not_null": true }
+      ]
+    }
+  ]
+}

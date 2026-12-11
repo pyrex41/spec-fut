@@ -163,8 +163,10 @@ int main(int argc, char **argv) {
       if (!rbuf) die("out of memory");
       rbuf[0] = '\0';
       for (int c = 0; c < ncols; c++) {
+        /* G2-20: SQL NULL prints as \N (q-oracle.rkt prints the same), never as "". */
+        int is_null = sqlite3_column_type(stmt, c) == SQLITE_NULL; /* before any conversion */
         const unsigned char *txt = sqlite3_column_text(stmt, c);
-        const char *s = txt ? (const char *)txt : "";
+        const char *s = is_null ? "\\N" : (txt ? (const char *)txt : "");
         size_t sl = strlen(s);
         if (blen + sl + 2 > bcap) {
           bcap = (blen + sl + 2) * 2;
