@@ -10,12 +10,15 @@
 ;;   attrs  (codec-attrs) every string of checks/codec/text-corpus.tsv, attribute by
 ;;          attribute, against MySQL 8.0.46 under S0: CHAR_LENGTH, LENGTH, the
 ;;          trailing-space probe and the max-code-point probe.
-;; Mutants: QM-46 (byte counted as char), QM-47 (trail_sp off by one) and VT17-F2
-;; (F2 emits +00:00 for Z), each killed by check-codec.sh.
+;;   key    (codec-key) every pair of checks/codec/key-corpus.tsv strings per
+;;          collation: text-key equality against MySQL `=` under that column collation.
+;; Mutants: QM-46 (byte counted as char), QM-47 (trail_sp off by one), VT17-F2
+;; (F2 emits +00:00 for Z) and QM-22 (unicode_ci `ascii` key without rtrim, applied to
+;; q-coll, whose key the codec interns), each killed by check-codec.sh.
 ;;
 ;; What it computes:
-;;   text attributes   char_len byte_len trail_sp max_cp (the K-IR text words but the
-;;                     key, §2.2), the text domains and len_ok (§1.3);
+;;   text attributes   char_len byte_len trail_sp max_cp (the K-IR text words other
+;;                     than the key, §2.2), the text domains and len_ok (§1.3);
 ;;   wire serializers  the closed registry of G2-LANGUAGE §2 (VT-17 F1-F8 and the
 ;;                     named spellings); F7 is [OPEN] and refuses;
 ;;   request rules     empty_to_null, trim, floor, clamp, max_len, default (A10), and
@@ -26,17 +29,21 @@
 ;;                     payloadKey), including its error messages;
 ;;   decode policies   refuse | quarantine | map | report over a 3VL verdict (§4.1);
 ;;   literals          fixture/scenario literal -> words (consumer only, G2S-DAG).
-;; The collation key function is an interface stub (text-key): G2-30b defines it as
-;; intern(q-coll key_c), the one key function (Critic C8).
+;;   collation key     text-key (G2-30b): key = intern(q-coll key_c(x)) under the column
+;;                     collation. There is no second key function (Critic C8): the key
+;;                     bytes are q-coll's coll-key; this module only interns them, per
+;;                     request (make-key-interner), into the K-IR `key` word. Its
+;;                     differential is the codec-key leg of check-codec.sh (key equality ==
+;;                     MySQL `=` under the column collation, every corpus pair), mutant QM-22.
 ;;
 ;; PHP values: 'null, #t/#f, exact integers (PHP int, 64-bit), flonums (PHP float),
 ;; strings, and (parr pairs) for PHP arrays (ordered (key . value) pairs, keys an
 ;; exact integer or a string). 'absent is a request field that is not present.
-(require racket/list racket/string)
+(require racket/list racket/string "q-coll.rkt")
 (provide (struct-out exn:codec) (struct-out parr) (struct-out tattrs) (struct-out dres)
          parr-ref parr-has-key?
          php-json-decode php-json-encode php-numeric
-         text-attrs text-domain-ok? text-len-ok? text-key
+         text-attrs text-domain-ok? text-len-ok? make-key-interner key-interner? text-key
          days-from-civil civil-from-days date-in-range? datetime-in-range? timestamp-in-range?
          format-date format-datetime
          wire-formats serialize
@@ -345,10 +352,31 @@
 (define (text-len-ok? a n [unit 'char])
   (<= (- (if (eq? unit 'byte) (tattrs-byte-len a) (tattrs-char-len a)) (tattrs-trail-sp a)) n))
 
-;; Interface stub (G2-30a row: "Key function: an interface stub only").
-;; G2-30b: key = intern(q-coll key_c(x)) under the column collation.
-(define (text-key s collation)
-  (codec-fail 'not_implemented "text-key: the codec key function is G2-30b (intern(q-coll key_c))"))
+;; ---- collation key (G2-30b; §2.2, §2.7; Critic C8, C22) ---------------------
+;; key = intern(key_c(x)): key_c is q-coll's coll-key (the one key function); interning
+;; maps each distinct (collation, key bytes) of one request to a fresh natural number, so
+;; equal ids <=> equal keys under the same collation, and ids of different collations
+;; never coincide. A new interner per request (spec literals are interned through the
+;; same interner as declared input words, A5).
+(struct key-interner (table [next #:mutable]))
+(define (make-key-interner) (key-interner (make-hash) 0))
+;; utf8mb3 collations take `bmp` text only (bad_string before SQL, as text-attrs); a
+;; character outside q-coll's domain for the collation (table or `ascii`) fails closed
+;; with key_domain, never a guessed key.
+(define (text-key s collation ki)
+  (define c (with-handlers ([exn:fail? (lambda (e) (codec-fail 'unknown_collation "~a" (exn-message e)))])
+              (coll-named collation)))
+  (when (eq? (coll-charset c) 'utf8mb3) (text-attrs s 'utf8mb3))
+  (define k (with-handlers ([(lambda (e) (and (exn:fail? e) (not (exn:codec? e))))
+                             (lambda (e) (codec-fail 'key_domain "~a" (exn-message e)))])
+              (coll-key (coll-name c) s)))
+  (define t (key-interner-table ki))
+  (define ck (cons (coll-name c) k))
+  (or (hash-ref t ck #f)
+      (let ([id (key-interner-next ki)])
+        (hash-set! t ck id)
+        (set-key-interner-next! ki (add1 id))
+        id)))
 
 ;; ---- dates (§1.7) ----------------------------------------------------------
 ;; date: days since 1970-01-01 in 1000-01-01..9999-12-31; datetime: naive µs;
@@ -732,7 +760,32 @@
   (check-true (text-domain-ok? "0123ABCD-0123-abcd-0123-0123456789ab" 'format:uuid))
   (check-true (text-domain-ok? "01ARZ3NDEKTSV4RRFFQ69G5FAV" 'format:ulid))
   (check-false (text-domain-ok? "81ARZ3NDEKTSV4RRFFQ69G5FAV" 'format:ulid))
-  (fails 'not_implemented (text-key "a" 'utf8mb3_general_ci))
+;; collation key: q-coll's key, interned per request.
+  (let ([ki (make-key-interner)])
+    (define (k s c) (text-key s c ki))
+    (check-equal? (k "a" 'utf8mb3_general_ci) (k "A  " 'utf8mb3_general_ci))
+    (check-not-equal? (k "a\t" 'utf8mb3_general_ci) (k "a" 'utf8mb3_general_ci))
+    (check-equal? (k "a\t " 'utf8mb3_general_ci) (k "a\t" 'utf8mb3_general_ci))
+    (check-equal? (k "ß" 'utf8mb3_general_ci) (k "s" 'utf8mb3_general_ci))
+    (check-not-equal? (k "ß" 'utf8mb3_general_ci) (k "ss" 'utf8mb3_general_ci))
+    (check-not-equal? (k "a" 'utf8mb3_bin) (k "A" 'utf8mb3_bin))
+    (check-equal? (k "a " 'utf8mb4_bin) (k "a" 'utf8mb4_bin))
+    (check-equal? (k "x" 'utf8mb4_unicode_ci) (k "X " 'utf8mb4_unicode_ci))
+    (check-not-equal? (k "x" 'utf8mb4_0900_ai_ci) (k "x " 'utf8mb4_0900_ai_ci))
+    (check-equal? (k "x" 'utf8mb4_0900_ai_ci) (k "X" 'utf8mb4_0900_ai_ci))
+    (check-equal? (k "ü" 'latin1_swedish_ci) (k "Y" 'latin1_swedish_ci))
+    ;; same key, different collations: different ids (no cross-collation equality)
+    (check-not-equal? (k "a" 'utf8mb3_bin) (k "a" 'utf8mb4_bin))
+    ;; ids are dense from 0 in a fresh interner (request scope)
+    (check-equal? (text-key "z" 'utf8mb3_general_ci (make-key-interner)) 0)
+    (fails 'bad_string (k "😀" 'utf8mb3_general_ci))
+    (fails 'key_domain (k "😀" 'utf8mb4_bin))
+    (fails 'key_domain (k "é" 'utf8mb4_unicode_ci))
+    (fails 'key_domain (k "a\tb" 'utf8mb4_0900_ai_ci))
+    (fails 'key_domain (k "ā" 'latin1_swedish_ci))
+    (check-equal? (k "€" 'latin1_swedish_ci) (k "€ " 'latin1_swedish_ci))
+    (fails 'unknown_collation (k "a" 'utf8mb4_0900_bin))
+    (fails 'unknown_collation (k "a" 'utf8mb4_general_ci)))
   ;; dates
   (check-equal? (days-from-civil 1970 1 1) 0)
   (check-equal? (format-date (days-from-civil 2000 2 29)) "2000-02-29")

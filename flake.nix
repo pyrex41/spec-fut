@@ -58,11 +58,14 @@
       # G2-30a: the codec reference's differential (checks/check-codec.sh). PHP 8.2 from the same
       # pinned nixos-25.11 input as mysql80 (prod runs PHP 8.2.29; nixos-unstable dropped php82).
       phpRef = p: nixpkgs-mysql80.legacyPackages.${p.stdenv.hostPlatform.system}.php82;
-      codecMutants = map (m: ./checks/mutants + "/${m}.patch") [ "QM-46" "QM-47" "VT17-F2" ];
+      codecMutants = map (m: ./checks/mutants + "/${m}.patch") [ "QM-46" "QM-47" "VT17-F2" "QM-22" ];
       codecSrc = dbSandbox ++ [
         ./compiler/codec-ref.rkt ./checks/codec-diff.rkt ./checks/check-codec.sh ./checks/lib-s0.sh
         ./checks/codec/php-ref.php ./checks/codec/php-corpus.tsv ./checks/codec/php-fixtures.tsv
         ./checks/codec/text-corpus.tsv
+        # G2-30b: text-key is intern(q-coll key_c), so the codec loads q-coll and its pinned tables;
+        # the codec-key leg reads checks/codec/key-corpus.tsv.
+        ./compiler/q-coll.rkt ./compiler/collation ./checks/codec/key-corpus.tsv
       ] ++ codecMutants;
       # G2-02: pre-initialized data dirs, built once per (server package, nix/db-sandbox.sh) and
       # copied per run. Each output holds data/, its SHA256SUMS manifest and the server-version line;
@@ -383,8 +386,10 @@
         # tcb-report.sh (differential checks/check-codec.sh, mutant QM-46). The check runs its unit
         # tests, the php leg (PHP 8.2 over checks/codec/php-corpus.tsv, byte-equal with the recorded
         # php-fixtures.tsv and with the codec), the codec-attrs leg (MySQL 8.0.46 under S0: CHAR_LENGTH,
-        # LENGTH, the trailing-space and max-code-point probes over checks/codec/text-corpus.tsv), and
-        # kills QM-46, QM-47 and VT17-F2. kir takes check-codec.sh, codec-diff.rkt (classified
+        # LENGTH, the trailing-space and max-code-point probes over checks/codec/text-corpus.tsv), the
+        # codec-key leg (G2-30b: text-key = intern(q-coll key_c); key equality == MySQL `=` under the
+        # column collation for every pair of checks/codec/key-corpus.tsv, plus the one-key-function
+        # grep), and kills QM-46, QM-47, VT17-F2 and QM-22 (q-coll's unicode_ci key without rtrim). kir takes check-codec.sh, codec-diff.rkt (classified
         # untrusted) and QM-46.patch for the classification gate's existence test only.
         codec = check "codec-check" codecSrc (mysqlDeps p ++ [ (phpRef p) p.patch ]) [] ''
             export SPEC_FUT_MYSQL_DATADIR=${mysqlDatadir p}

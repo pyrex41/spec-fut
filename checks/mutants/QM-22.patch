@@ -1,0 +1,15 @@
+QM-22 (G2-DAG G2-30b; G2-DESIGN §6.4; Critic C8): the unicode_ci `ascii` key skips rtrim_sp (q-coll's
+key_c, which the codec key interns: a codec key that skips rtrim). Required catcher: the codec-key
+leg of checks/check-codec.sh (the x / x-sp pairs under utf8mb4_unicode_ci).
+
+--- a/compiler/q-coll.rkt
++++ b/compiler/q-coll.rkt
+@@ -161,7 +161,7 @@
+ ;; key_c: the weights of rtrim_sp(x) under PAD, of x under NO PAD, as one byte string.
+ (define (coll-key/table c t s)
+   (apply bytes-append
+-         (for/list ([ch (in-string (if (coll-pad? c) (rtrim-sp s) s))]) (char-weight c t ch))))
++         (for/list ([ch (in-string (if (and (coll-pad? c) (not (eq? (coll-kind c) (quote ascii)))) (rtrim-sp s) s))]) (char-weight c t ch))))
+ 
+ ;; Weight units as integers (big-endian), for pad-compare.
+ (define (units c t s)

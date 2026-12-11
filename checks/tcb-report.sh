@@ -193,11 +193,12 @@
 # suite doc) stay support; nothing here is counted in TCB-K or TCB-Q.
 #
 # G2-30a (G2-DAG row G2-30a; Critic C9, C13): compiler/codec-ref.rkt, the codec reference part 1
-# (text attributes, wire serializers, request rules, cursor codec, decode policies; the key
-# function is a stub until G2-30b), is `checked`: its differential is checks/check-codec.sh (the
-# `codec` flake check: the PHP 8.2 fixture leg and the codec-attrs leg against MySQL 8.0.46 under
-# S0) and its mutant checks/mutants/QM-46.patch (byte counted as char), killed there with QM-47
-# and VT17-F2. Not counted in TCB-K or TCB-Q. checks/codec-diff.rkt, the harness that compares
+# (text attributes, wire serializers, request rules, cursor codec, decode policies; G2-30b: the
+# collation key text-key = intern(q-coll key_c), no second key function), is `checked`: its
+# differential is checks/check-codec.sh (the `codec` flake check: the PHP 8.2 fixture leg, the
+# codec-attrs leg against MySQL 8.0.46 under S0, and the codec-key leg, key equality == MySQL `=`
+# under the column collation over checks/codec/key-corpus.tsv) and its mutant
+# checks/mutants/QM-46.patch (byte counted as char), killed there with QM-47, VT17-F2 and QM-22. Not counted in TCB-K or TCB-Q. checks/codec-diff.rkt, the harness that compares
 # the codec with PHP's and MySQL's outputs, is untrusted.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:

@@ -11,6 +11,11 @@
 ;;       codec-attrs: char_len byte_len trail_sp max_cp for utf8mb4 and utf8mb3, per
 ;;       string, against the MySQL rows; utf8mb3 bad_string iff MySQL refused the
 ;;       utf8mb3 copy with 1366.
+;;   racket checks/codec-diff.rkt key-sql KEY-CORPUS        MySQL load + query script on stdout
+;;   racket checks/codec-diff.rkt key KEY-CORPUS MYSQL-ROWS
+;;       codec-key (G2-30b): per collation, one interner (one request); for every pair
+;;       of `key` strings, text-key equality == MySQL `=` under a column of that
+;;       collation; every `refuse:<code>` string fails in the codec with <code>.
 ;; Exit 0 when every case agrees, 1 on any mismatch (each printed), 2 on bad usage.
 (require racket/list racket/string racket/file "../compiler/codec-ref.rkt")
 (provide php-case-output text-corpus)
@@ -82,8 +87,9 @@
 
 ;; ---- attrs leg (codec-attrs) ---------------------------------------------
 ;; (list label string) per corpus line.
-(define (text-corpus f)
-  (for/list ([l (data-lines f)])
+(define (text-corpus f) (text-corpus-lines (data-lines f)))
+(define (text-corpus-lines lines)
+  (for/list ([l lines])
     (define c (string-split l "\t" #:trim? #f))
     (list (car c)
           (bytes->string/utf-8
@@ -148,6 +154,75 @@
   (printf "codec attrs leg: ~a strings x 2 charsets, ~a mismatches\n" (length cs) bad)
   (if (zero? bad) 0 1))
 
+;; ---- key leg (codec-key, G2-30b) -----------------------------------------
+;; (list collation label string expect) per corpus line; expect is 'key or the refusal code.
+(define (key-corpus f)
+  (for/list ([l (data-lines f)])
+    (define c (string-split l "\t" #:trim? #f))
+    (unless (= (length c) 4) (error 'codec-diff "key corpus: bad line ~s" l))
+    (define s (cadr (car (text-corpus-lines (list (string-append (cadr c) "\t" (caddr c)))))))
+    (list (string->symbol (car c)) (cadr c) s
+          (if (string=? (cadddr c) "key") 'key
+              (let ([m (regexp-match #px"^refuse:(\\w+)$" (cadddr c))])
+                (unless m (error 'codec-diff "key corpus: bad expect ~s" (cadddr c)))
+                (string->symbol (cadr m)))))))
+(define (key-collations kc) (remove-duplicates (map car kc)))
+;; ids are corpus line numbers (1-based) of the `key` strings.
+(define (key-strings kc coll)
+  (for/list ([e kc] [i (in-naturals 1)] #:when (and (eq? (car e) coll) (eq? (cadddr e) 'key)))
+    (list i (cadr e) (caddr e))))
+(define (charset-of coll)
+  (define n (symbol->string coll))
+  (cond [(regexp-match? #rx"^utf8mb3_" n) "utf8mb3"] [(regexp-match? #rx"^utf8mb4_" n) "utf8mb4"]
+        [(regexp-match? #rx"^latin1_" n) "latin1"] [else (error 'codec-diff "charset of ~a" coll)]))
+
+(define (key-sql corpus)
+  (define kc (key-corpus corpus))
+  (printf "CREATE DATABASE IF NOT EXISTS codec_key;\nUSE codec_key;\n")
+  (for ([coll (key-collations kc)])
+    (printf "CREATE TABLE k_~a (id INT PRIMARY KEY, s VARCHAR(255) CHARACTER SET ~a COLLATE ~a NOT NULL);\n"
+            coll (charset-of coll) coll)
+    (for ([e (key-strings kc coll)])
+      (printf "INSERT INTO k_~a VALUES (~a, _utf8mb4 X'~a');\n" coll (car e) (hex-of (caddr e)))))
+  (for ([coll (key-collations kc)])
+    (printf "SELECT '~a', a.id, b.id, a.s = b.s FROM k_~a a JOIN k_~a b ON a.id < b.id ORDER BY a.id, b.id;\n"
+            coll coll coll)))
+
+(define (key-leg corpus rows-file)
+  (define kc (key-corpus corpus))
+  (define bad 0)
+  (define (miss fmt . a) (set! bad (add1 bad)) (apply printf (string-append "MISMATCH key " fmt "\n") a))
+  (define rows
+    (for/hash ([l (file->lines rows-file)] #:unless (string=? l ""))
+      (define f (string-split l "\t" #:trim? #f))
+      (values (list (string->symbol (car f)) (string->number (cadr f)) (string->number (caddr f)))
+              (string->number (cadddr f)))))
+  (define npairs 0)
+  (for ([coll (key-collations kc)])
+    (define ki (make-key-interner))
+    (define ks
+      (for/list ([e (key-strings kc coll)])
+        (list (car e) (cadr e)
+              (with-handlers ([exn:codec? (lambda (x) (miss "~a ~a: codec refuses an in-domain string (~a: ~a)"
+                                                            coll (cadr e) (exn:codec-code x) (exn-message x)) #f)])
+                (text-key (caddr e) coll ki)))))
+    (define eqs 0)
+    (for* ([a ks] [b ks] #:when (< (car a) (car b)))
+      (set! npairs (add1 npairs))
+      (define my (hash-ref rows (list coll (car a) (car b)) #f))
+      (define cd (and (caddr a) (caddr b) (if (= (caddr a) (caddr b)) 1 0)))
+      (when (eqv? my 1) (set! eqs (add1 eqs)))
+      (cond [(not my) (miss "~a ~a/~a: no MySQL row" coll (cadr a) (cadr b))]
+            [(not cd) (void)]
+            [(not (= my cd)) (miss "~a ~s/~s: mysql = ~a, codec key equal ~a" coll (cadr a) (cadr b) my cd)]))
+    (printf "codec key leg: ~a: ~a strings, ~a equal pairs under MySQL\n" coll (length ks) eqs)
+    (for ([e kc] #:when (and (eq? (car e) coll) (not (eq? (cadddr e) 'key))))
+      (define got (with-handlers ([exn:codec? exn:codec-code]) (text-key (caddr e) coll ki) 'accepted))
+      (unless (eq? got (cadddr e)) (miss "~a ~a: expected refusal ~a, codec ~a" coll (cadr e) (cadddr e) got))))
+  (unless (= npairs (hash-count rows)) (miss "MySQL rows ~a vs corpus pairs ~a" (hash-count rows) npairs))
+  (printf "codec key leg: ~a pairs over ~a collations, ~a mismatches\n" npairs (length (key-collations kc)) bad)
+  (if (zero? bad) 0 1))
+
 (module+ main
   (define args (vector->list (current-command-line-arguments)))
   (exit
@@ -160,4 +235,6 @@
     [(and (= (length args) 2) (equal? (car args) "attrs-update-sql")) (attrs-update-sql (cadr args)) 0]
     [(and (= (length args) 1) (equal? (car args) "attrs-query-sql")) (attrs-query-sql) 0]
     [(and (= (length args) 4) (equal? (car args) "attrs")) (attrs-leg (cadr args) (caddr args) (cadddr args))]
-    [else (eprintf "usage: codec-diff.rkt php FIXTURES [CORPUS] | attrs-sql C | attrs-update-sql C | attrs-query-sql | attrs C ROWS ERRS\n") 2]))
+    [(and (= (length args) 2) (equal? (car args) "key-sql")) (key-sql (cadr args)) 0]
+    [(and (= (length args) 3) (equal? (car args) "key")) (key-leg (cadr args) (caddr args))]
+    [else (eprintf "usage: codec-diff.rkt php FIXTURES [CORPUS] | attrs-sql C | attrs-update-sql C | attrs-query-sql | attrs C ROWS ERRS | key-sql K | key K ROWS\n") 2]))
