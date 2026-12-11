@@ -206,6 +206,13 @@
   (printf "DOC ~a verdict=~a inferences=~a (maxinferences 3000000)\n" mod v n)
   (unless (eq? v 'pass) (bad! "~a: Shen ~a~a" mod v (detail v out)))
   (unless (<= n 3000000) (bad! "~a: ~a inferences > 3M" mod n))
+  ;; K11 (DSL-KERNEL, normative via G2S-LANGUAGE §1): each deviation's replace target occurs exactly
+  ;; once in its op as written (before template expansion), compared as a form
+  (for ([f (cdr (assq 'lint C))])
+    (for ([m (deviation-target-counts (call-with-input-file (R f) read-shen-forms))])
+      (printf "DOC deviation ~a ~a replace#~a occurrences=~a\n" f (car m) (cadr m) (caddr m))
+      (unless (= (caddr m) 1)
+        (bad! "~a: deviation ~a replace #~a: its target occurs ~a times in the op (K11: exactly once)" f (car m) (cadr m) (caddr m)))))
   (for ([f (cdr (or (assq 'typecheck C) '(typecheck)))])
     (define-values (v1 who1 n1 out1) (type-module (R f) gen))
     (printf "DOC ~a verdict=~a~a inferences=~a (maxinferences 3000000)\n" f v1 (if who1 (format "/~a" who1) "") n1)
@@ -223,12 +230,29 @@
             (lambda (o) (write-string (string-replace src needle repl #:all? #f) o)))
           (define-values (v2 who2 n2 out2) (type-module p gen))
           (printf "DOC control ~a want=reject/~a shen=~a~a\n" id want v2 (if who2 (format "/~a" who2) ""))
+          ;; the Shen error tail, so the log shows what each control was rejected for
+          (for ([l (string-split (tail-lines out2 3) "\n")]) (printf "DOC control ~a | ~a\n" id l))
           (unless (and (eq? v2 'reject) (eq? who2 want))
             (bad! "~a: want REJECT by ~a, Shen ~a~a~a" id want v2 (if who2 (format " by ~a" who2) "") (detail v2 out2)))])]
       [_ (bad! "malformed control ~s" c)]))
   (reverse problems))
 
 (define (detail v out) (if (eq? v 'pass) "" (string-append "\n" (tail-lines out 6))))
+;; K11 counts: for each (deviation D (of OP) ... (replace TARGET NEW) ...) the number of subforms of
+;; (op OP ...) equal to TARGET, as (D index count); an op that is absent counts 0
+(define (deviation-target-counts forms)
+  (define (count x t)
+    (+ (if (equal? x t) 1 0)
+       (cond [(pair? t) (for/sum ([e t]) (count x e))]
+             [(bracket? t) (for/sum ([e (bracket-items t)]) (count x e))]
+             [else 0])))
+  (define (op-named o) (for/first ([f forms] #:when (and (pair? f) (eq? (car f) 'op) (pair? (cdr f)) (eq? (cadr f) o))) f))
+  (append*
+   (for/list ([d forms] #:when (and (pair? d) (eq? (car d) 'deviation) (pair? (cdr d))))
+     (define of (for/first ([c (cddr d)] #:when (and (pair? c) (eq? (car c) 'of) (pair? (cdr c)))) (cadr c)))
+     (define op (and of (op-named of)))
+     (for/list ([c (filter (lambda (c) (and (pair? c) (eq? (car c) 'replace) (pair? (cdr c)))) (cddr d))] [i (in-naturals 1)])
+       (list (cadr d) i (if op (count (cadr c) op) 0))))))
 (define (suite-c7 gen)
   (define-values (v who n out) (type-module (R "lang" "shen" "kx" "c7-k12.kx.shen") gen))
   (printf "C7 K12-closed verdict=~a inferences=~a (maxinferences 3000000)\n" v n)
@@ -484,4 +508,13 @@
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) (number->string (- (expt 2 63))))))
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) "RANGE")))
   (check-true (for/or ([c (text-cases)]) (string-contains? (car c) "\U1F600")))
-  (check-equal? (racket-print '(and a "\u00e9" 7)) "(and a (text 233) 7)"))
+  (check-equal? (racket-print '(and a "\u00e9" 7)) "(and a (text 233) 7)")
+  ;; K11 deviation targets: counted as forms in the op as written (G2S-11 review)
+  (define (k11 txt) (deviation-target-counts (read-shen-forms (string->bytes/utf-8 txt))))
+  (check-equal? (k11 "(op o (body (f (catches throwable)) \\\\ (catches throwable)\n (g [h (catches throwable)])))
+(deviation d (of o) (replace (catches throwable) (catches sql)) (replace (f (catches throwable)) (k)) (replace (zz) (k)))")
+                '((d 1 2) (d 2 1) (d 3 0)))
+  (check-equal? (k11 "(deviation d (of missing) (replace (x) (y)))") '((d 1 0)))
+  ;; the shipped example: every replace target of every deviation occurs once in its op
+  (for ([m (deviation-target-counts (call-with-input-file (R "specs" "c7-shaped.g2s.shen") read-shen-forms))])
+    (check-equal? (caddr m) 1 (format "~a replace #~a" (car m) (cadr m)))))

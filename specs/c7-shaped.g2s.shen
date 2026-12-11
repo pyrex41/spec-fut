@@ -292,6 +292,7 @@
 \\ E7, the writes: one webhook_events row per live subscription, paused ones `held` and never enqueued;
 \\ the enqueue is in the same catch as its INSERT (WebhookEventListener.php:145-157; WebhookDispatcher.php:58-78).
 \\ Catch is (catches throwable) as-is; Kick is the in-tx enqueue (both replaced by deviations below).
+\\ Catch also guards the synthetic follower write that ends the template (LOST-2, outside `(when wh ...)`).
 (syntax (c7-webhook-dispatch Catch IssueId Kick)
   (seq
     (when wh
@@ -313,7 +314,14 @@
         (swallow (as wh-dispatch-paused) Catch
           (insert wp webhook_events
             (values (webhook_subscription_id (sub-or-zero sp)) (issue_id IssueId) (event_type "issue.created")
-                    (status (enum wh-event-status held)))))))))
+                    (status (enum wh-event-status held)))))))
+    \\ [synthetic] LOST-2's continuation write (G8): after a lost tx it runs in autocommit, fails its FK
+    \\ to the rolled-back issue row (1452, fk-missing) and is swallowed, so nothing of it persists. Under
+    \\ Catch as-is (Throwable, as eq's per-template catch) a 1213 here loses the tx (500), a 1205 only the
+    \\ statement (lh-follow-swallowed-deadlock / -lock-wait). It is here, not in the op, so that the op
+    \\ text holds (catches throwable) exactly once (K11) and dev-wh-deadlock narrows it with the rest
+    (swallow (as follow-reporter) Catch
+      (insert fw issue_followers (values (issue_id IssueId) (user_id actor))))))
 
 \\ ================================================================== the op
 (op c7-create-issue
@@ -361,14 +369,9 @@
                     (reported_on (today-of now)))
             (on (sql-err s) (fail db-rejected (cause s))))
           (c7-webhook-scan)
+          \\ the synthetic follower write (LOST-2) is the template's last statement, under the same Catch
           (c7-webhook-dispatch (catches throwable) ins.last-id
-            (emit issue-events created (record (issue-id ins.last-id)) (phase legacy-in-tx)))
-          \\ [synthetic] LOST-2's continuation write (G8): after a lost tx it runs in autocommit, fails its FK
-          \\ to the rolled-back issue row (1452, fk-missing) and is swallowed, so nothing of it persists. The
-          \\ catch is Throwable, as eq's per-template catch: a 1213 here loses the tx (500), a 1205 only the
-          \\ statement (lh-follow-swallowed-deadlock / -lock-wait)
-          (swallow (as follow-reporter) (catches throwable)
-            (insert fw issue_followers (values (issue_id ins.last-id) (user_id actor)))))
+            (emit issue-events created (record (issue-id ins.last-id)) (phase legacy-in-tx))))
         (read-one created q-issue-by-id (ins.last-id) (or (fail server-error)))
         (respond 201 created.id (serialize (reported_on f1-ymd) (created_at f2-iso-zulu)))))))
 
@@ -400,7 +403,9 @@
            (seq (when (has-sub sa) (emit issue-events created (record (issue-id ins.last-id)) (phase post-commit)))
                 (respond 201 created.id (serialize (reported_on f1-ymd) (created_at f2-iso-zulu)))))
   (why "dispatch after commit: no job for a rolled-back row (lh-wh-ghost-job)"))
-\\ its (catches throwable) -> (catches sql) also narrows the orphan UPDATE (Catch) and the synthetic follower catch
+\\ K11: (catches throwable) occurs once in the op, as c7-webhook-dispatch's Catch argument, so the replace
+\\ narrows every Catch site of that template: the orphan UPDATE, both dispatch INSERTs and the synthetic
+\\ follower write. The wh-subscriptions read swallow (c7-webhook-scan) is template text and stays Throwable
 (deviation dev-wh-deadlock (of c7-create-issue) (status approved) (owner fg-f4) (requires dev-4224)
   (replace (catches throwable) (catches sql))
   (why "1213/1205 at a webhook statement reach the tx's on-env arms: 409, nothing persists; its no-job claim needs dev-4224 (DEVC-1)"))

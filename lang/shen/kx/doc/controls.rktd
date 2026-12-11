@@ -3,6 +3,10 @@
 ;; (the needle must occur exactly once), types it with the pinned Shen, and requires REJECT by the
 ;; named definition (an ERROR, an UNKNOWN or a rejection elsewhere is red). The unchanged module must
 ;; lint clean and type PASS in the same run, so each fixture differs from a PASS module in one place.
+;; The run prints each control's Shen error tail. The pinned Shen names only the rejecting definition
+;; ("type error in rule 1 of D"), not the rule that failed, so a control naming the whole-op definition
+;; shows that the op is ill-typed, and the single substitution against a PASS module is what ties the
+;; rejection to its target.
 ;; LINT lists the example modules that must lint clean; TYPECHECK the example modules (besides MODULE)
 ;; that must also type PASS within 3M inferences (c5-list, with the G2S-03c page schemas).
 ((module "specs/c7-shaped.g2s.shen")

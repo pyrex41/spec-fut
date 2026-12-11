@@ -367,8 +367,10 @@
         # domain, KS-1), and kills KX-1, KX-2, EM-LP1, SG-1, DF-1, SM-0, TXT-1, PR-1, KS-1, KS-2.
         # The unit tests of the three new support modules run in kir (no Shen needed there).
         # G2S-11: suite doc lints specs/c7-shaped.g2s.shen and lang/shen/kx/doc/c5-list.g2s.shen
-        # (G2S-02), types c7-shaped (PASS, inference count printed, <= 3M) and requires each control of
-        # lang/shen/kx/doc/controls.rktd (NL-1, Doc-1..4, SW-2) to be REJECTed by its named definition.
+        # (G2S-02), types c7-shaped (PASS, inference count printed, <= 3M), requires each deviation's
+        # replace target to occur exactly once in its op (K11), and requires each control of
+        # lang/shen/kx/doc/controls.rktd (NL-1, Doc-1..4, SW-2, G5-AMB, G5-COL) to be REJECTed by its
+        # named definition (the Shen error tail of each is printed).
         g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch ] [] ''
           racket compiler/lang/g2s-kx.rkt
         '';

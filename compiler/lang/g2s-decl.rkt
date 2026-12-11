@@ -268,6 +268,9 @@
 ;; or covered by a legacy predicate". A violation becomes a definition whose body cannot have its
 ;; declared type, so the module's typing leg REJECTs with the definition naming table and column
 ;; (g2s.nullable-unrefined.T.C), whether or not the column is used. q-import (G2-19) is the Racket side.
+;; M1a approximation (G2S-LANGUAGE D8): "covered by a legacy predicate" means any `legacy` form on the
+;; table whose predicate mentions the column anywhere, whatever it says about NULL (a like-param-refined
+;; C legacy exempts a nullable C). This is looser than K4's q-import rule; q-import (G2-19) tightens it.
 (define (nullable-unrefined d)
   (define (mentions? x c) (cond [(eq? x c) #t] [(pair? x) (or (mentions? (car x) c) (mentions? (cdr x) c))] [else #f]))
   (append*
