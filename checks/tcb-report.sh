@@ -204,9 +204,23 @@
 #   q-compiler.rkt  trusted-q  driver (policy, verified opt, rendering), the Q
 #                              analogue of compiler.rkt
 #   store-schema.rkt trusted-q journal DDL appended to the rendered pg DDL
+#   checks/check-q-single-semantics.sh  untrusted  G2-05's QM-18 gate (no
+#                              second Q-IR evaluator under compiler/ or checks/),
+#                              classed by G2-06b like the other gate scripts
+#                              (check-emitter-purity.rkt, check-kir-lint.rkt): it
+#                              is not counted, and its own fail-closed self-test
+#                              and the QM-18 mutant (check-q-mutants.sh) check it
 #   q-rules.rkt     support-q  sequent policy judgments (cf. protocol-rules)
 #   q-datalog.rkt   support-q  Datalog elaborator; its output is re-checked by
 #                              q-rules (G2-DESIGN §7.2 support class)
+#
+# G2-05 collapse delta (G2-06b). The report also prints the TCB-Q change made
+# by G2-05 (q-interp collapse; eval-q-concrete and eval-pred-concrete deleted),
+# and current TCB-Q minus the post-G2-05 figure. The sandbox has no .git, so
+# both ends are constants, measured by each commit's own tcb-report.sh on a
+# `git archive` copy: 42fbf33 (pre, = f9ee810^) TCB-Q 1383, f9ee810 (G2-05)
+# TCB-Q 1314. Per module, code-only: q-core 1166 -> 792, q-interp 0 -> 252,
+# q-dom 0 -> 53; q-schema 106, q-compiler 103, store-schema 8 unchanged.
 #
 # Frozen-lowering gate (G2-33; G2-DESIGN §1.2, §2.2, Critic C13). G2 adds no
 # emitter code: K-IR widening is by erasure in the interpreter, so the frozen
@@ -235,6 +249,11 @@ budget=800
 base_sha=75554b7
 base_tcbk=1236
 base_tcbq=1383
+# G2-05 collapse ends (G2-06b): pre = 42fbf33, post = f9ee810.
+g205_pre_sha=42fbf33
+g205_pre_tcbq=1383
+g205_sha=f9ee810
+g205_tcbq=1314
 
 # class  file  [baseline whole-file lines at 4fa3461, support class only]
 #        checked rows: checked file differential mutant
@@ -408,6 +427,7 @@ untrusted compiler/obligations-report.rkt
 untrusted compiler/harness-gen.rkt
 untrusted checks/check-kir-lint.rkt
 untrusted checks/check-emitter-purity.rkt
+untrusted checks/check-q-single-semantics.sh
 untrusted checks/purity-reserved-vocab.txt
 out checks/purity-fixture-state.json
 untrusted checks/mutant-build.rkt
@@ -555,6 +575,8 @@ printf '%-36s %8s %8s %8s\n' metric "base@${base_sha}" now delta
 printf '%-36s %8s %8s %8s\n' "TCB-K (trusted + sequent region)" "$base_tcbk" "$tcbk" "$(sgn $((tcbk - base_tcbk)))"
 printf '%-36s %8s %8s %8s\n' "TCB-Q (trusted-q)" "$base_tcbq" "$tcbq" "$(sgn $((tcbq - base_tcbq)))"
 printf '%-36s %8s %8s %8s\n' "combined TCB-K + TCB-Q" "$base_comb" "$comb" "$(sgn $((comb - base_comb)))"
+echo "TCB-Q delta from G2-05 (q-interp collapse, ${g205_pre_sha} -> ${g205_sha}): ${g205_pre_tcbq} -> ${g205_tcbq} ($(sgn $((g205_tcbq - g205_pre_tcbq))))"
+echo "TCB-Q since G2-05 (${g205_sha}): ${g205_tcbq} -> ${tcbq} ($(sgn $((tcbq - g205_tcbq))))"
 echo "support class, code-only (reported, not counted): K ${supk}, Q ${supq}"
 echo "checked class, code-only (not counted): ${chk}"
 nsrc=$(printf '%s\n' "$rows" | awk '$1 == "spec-source" {n++} END {print n + 0}')

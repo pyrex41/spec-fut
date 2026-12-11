@@ -233,6 +233,8 @@
         # controls.rktd} (out) are in the .shen/.rktd fileFilter above and classified in tcb-report.sh;
         # g2s-decl.rkt (L4.2 under the M1a column provision) and g2s-kx.rkt (--module, suite doc) keep
         # their raco entries. The Shen legs run in checks.g2s.
+        # G2-06b: checks/check-q-single-semantics.sh (G2-05's QM-18 gate) is classified
+        # `untrusted` in tcb-report.sh; it is here only for that existence test (query runs it).
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -250,6 +252,7 @@
           ./checks/check-emitter-purity.rkt ./compiler/test-fixtures/pe-c-test.rkt
           ./specs/ledger.harness.json
           ./nix/shen-jit.nix ./nix/thorn-run.sh ./checks/check-g2s-toolchain.sh ./checks/check-g2s-thorn.sh
+          ./checks/check-q-single-semantics.sh
         ]) [] []
           ''
             sh checks/tcb-report.sh
