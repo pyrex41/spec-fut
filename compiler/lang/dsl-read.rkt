@@ -260,10 +260,10 @@
 (define (int-of v)
   (match v
     [(? exact-integer?) v]
-    [(list 'i64 (? string? s)) (let ([n (string->number s 10)])
+    [(list 'i64 (? string? s)) (let ([n (and (regexp-match? #px"^-?[0-9]+$" s) (string->number s 10))])
                                  (unless (and (exact-integer? n) (<= (- (expt 2 63)) n int64-hi)) (fail "bad i64 ~s" s)) n)]
     [_ (fail "not an integer: ~a" (short v))]))
-(define (lit n) (if (< n 0) (list "-" 0 (- n)) n))
+(define (lit n) (cond [(>= n 0) n] [(= n (- (expt 2 63))) (list "-" (list "-" 0 int64-hi) 1)] [else (list "-" 0 (- n))]))
 (define (nwords c) (match c [(list 'opt u) (add1 (nwords u))] ['opaque 0] [_ 1]))
 (define (zeros c) (match c [(list 'opt u) (cons 0 (zeros u))] ['opaque '()] ['bool '(#f)] [_ '(0)]))
 (define (same-class? a b)
@@ -296,7 +296,9 @@
      [(? exact-integer?) (list I64 (lit e))]
      [(list 'i64 _) (list I64 (lit (int-of e)))]
      ['true '(bool #t)] ['false '(bool #f)]
-     [(? symbol?) (hash-ref env e (lambda () (fail "unbound name ~a" e)))]
+     [(? symbol?) (define v (hash-ref env e (lambda () (fail "unbound name ~a" e))))
+                  (when (eq? (car v) 'opaque) (fail "~a has a type with no words (opaque); a body may not use it" e))
+                  v]
      [(list 'ctor 'none) (unless (and want (eq? (car want) 'opt)) (fail "none needs an option type"))
                          (cons want (zeros want))]
      [(list 'ctor 'some x) (unless (and want (eq? (car want) 'opt)) (fail "some needs an option type"))
@@ -361,6 +363,7 @@
 (define (conj ts) (match ts ['() #t] [(list t) t] [_ (cons "and" ts)]))
 (define (match-tree cx f vals)
   (define rc (tclass (ctx-tys cx) (fn-result f)))
+  (when (eq? rc 'opaque) (fail "defn ~a returns a type with no words (opaque)" (cadr f)))
   (define arms
     (for/list ([c (fn-clauses f)])
       (match c
@@ -415,7 +418,7 @@
     (let walk ([x w])
       (match x
         [(cons (? string? h) args) (unless (member h heads) (fail "word head ~a outside ~a" h heads)) (for-each walk args)]
-        [(? exact-nonnegative-integer?) (void)] [(? boolean?) (void)] [(? string?) (void)]
+        [(? exact-nonnegative-integer?) #:when (<= x int64-hi) (void)] [(? boolean?) (void)] [(? string?) (void)]
         [_ (fail "word ~a is not K-IR" x)]))))
 
 ;; per-defn verdicts: (name covered words) | (name rejected message), in source order
@@ -613,6 +616,12 @@
                         'types (hasheq 'c (hasheq 'int (hasheq 'bits 8 'signed #f) 'max 9))))
   (check-exn #rx"unknown clause" (lambda () (dsl-core (dsl-read "(machine m (state) (zork 1))"))))
   (check-exn #rx"malformed machine" (lambda () (dsl-core (dsl-read "(machine m (state (xs (array i64 1) (diag x))) (selector s) (reject -1) (contracts) (transition t (guard)))"))))
+  (check-equal? (vs "(type w (int 64 signed)) (defn f {i64 --> boolean} N -> (k.fits? N w))")
+                '((covered (("and" ("<=" ("-" ("-" 0 9223372036854775807) 1) "f:0") ("<=" "f:0" 9223372036854775807))))))
+  (check-equal? (vs "(defn f {i64 --> i64} N -> (add N (i64 \"#x10\")))") '((rejected)))
+  (check-equal? (vs "(defn f {i64 --> i64} N -> (add N (i64 \"+5\")))") '((rejected)))
+  (check-equal? (vs "(type t (text (len 9 char) utf8mb4 utf8mb4_bin)) (defn f {(option t) --> t} [some X] -> X [none] -> X)") '((rejected)))
+  (check-equal? (vs "(type t (text (len 9 char) utf8mb4 utf8mb4_bin)) (defn f {(option t) --> i64} [some X] -> (g X) [none] -> 0) (defn g {i64 --> i64} N -> N)") '((rejected) (covered ("g:0"))))
   ;; the source hash
   (check-equal? (sir-module-sha256 (dsl-read "(op o)")) (bytes->hex-string (sha256-bytes #"(op o)")))
   ;; the shipped modules read, deterministically; no template use survives outside deviations

@@ -648,6 +648,7 @@
     ("RD-5/self" "(defn f {i64 --> i64} N -> (f N))" (rejected "defn call cycle f -> f [(]RD-5[)]"))
     ("RD-5/pass" "(defn g {i64 --> i64} N -> (add N 1))\n(defn f {i64 --> i64} N -> (g (g N)))" covered)
     ("DV-1" "(defn half {i64 --> i64} N -> (div N 2))\n(op o (body (let x (half 4)) (respond 200 x)))" (no-core "defn half rejected: dsl-read: div has no K-IR availability"))
+    ("OPQ-1" "(type t (text (len 9 char) utf8mb4 utf8mb4_bin))\n(defn f {(option t) --> i64} [some X] -> (add X 1) [none] -> 0)" (rejected "X has a type with no words"))
     ("DV-1/pass" "(defn twice {i64 --> i64} N -> (add N N))\n(op o (body (let x (twice 4)) (respond 200 x)))" core-ok)))
 (define (sig-erased s)
   (define (port p) (struct-copy sig-port p [type #f]))
@@ -655,7 +656,7 @@
                [selector (port (sig-selector s))] [inputs (map port (sig-inputs s))] [outputs (map port (sig-outputs s))]))
 (define (core-words-ok? ws)
   (for/and ([w ws]) (let ok? ([x w]) (match x [(cons (? string? h) a) (and (member h '("+" "-" "=" "!=" "<=" ">" "and" "if")) (andmap ok? a))]
-                                       [(? exact-nonnegative-integer?) #t] [(? boolean?) #t] [(? string?) #t] [_ #f]))))
+                                       [(? exact-nonnegative-integer?) (<= x (sub1 (expt 2 63)))] [(? boolean?) #t] [(? string?) #t] [_ #f]))))
 (define (suite-core gen)
   (define problems '())
   (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))

@@ -1,6 +1,6 @@
 --- a/compiler/lang/dsl-read.rkt
 +++ b/compiler/lang/dsl-read.rkt
-@@ -383,7 +383,7 @@
+@@ -386,7 +386,7 @@
                      ['true '(true . 0)] ['false '(false . 0)] [(? exact-integer?) (cons p 0)] [_ #f]))
  (define (psubs p) (match p [(list 'ctor 'some q) (list q)] [_ '()]))
  (define (exhaustive? rows n)

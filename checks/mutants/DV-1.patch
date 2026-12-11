@@ -1,6 +1,6 @@
 --- a/compiler/lang/dsl-read.rkt
 +++ b/compiler/lang/dsl-read.rkt
-@@ -307,7 +307,7 @@
+@@ -309,7 +309,7 @@
           => (lambda (f)
                (unless (= (length args) (length (fn-args f))) (fail "~a takes ~a arguments: ~a" h (length (fn-args f)) (short e)))
                (inline cx f (for/list ([a args] [ty (fn-args f)]) (ex cx env a (tclass (ctx-tys cx) ty)))))]

@@ -1,6 +1,6 @@
 --- a/compiler/lang/dsl-read.rkt
 +++ b/compiler/lang/dsl-read.rkt
-@@ -428,7 +428,7 @@
+@@ -431,7 +431,7 @@
      (define n (cadr f))
      (with-handlers ([exn:fail:dsl-read? (lambda (e) (list n 'rejected (exn-message e)))]
                      [exn:misc:match? (lambda (e) (list n 'rejected (format "dsl-read: malformed defn ~a" n)))])
