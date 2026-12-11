@@ -1,0 +1,16 @@
+QM-45 (G2-22a; G2-DAG row G2-22a, Critic C8): one perturbed weight. TAB (U+0009) in the
+pinned utf8mb3_general_ci table gets the pad weight 0020. checks/check-coll-axioms.sh applies it
+to a scratch copy and runs checks/coll-axioms.rkt there (no hash compare): the axiom check must
+fail with "FAIL utf8mb3_general_ci pad-unique".
+
+--- a/compiler/collation/utf8mb3_general_ci.tbl
++++ b/compiler/collation/utf8mb3_general_ci.tbl
+@@ -11,7 +11,7 @@
+ 0006 0006
+ 0007 0007
+ 0008 0008
+-0009 0009
++0009 0020
+ 000A 000A
+ 000B 000B
+ 000C 000C

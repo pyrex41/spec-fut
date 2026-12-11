@@ -238,6 +238,10 @@
         # grammar-directed lint of *.g2s.shen modules. Its test submodule carries the must-fail
         # snippet per ban, the allowed-form corpus and the DSL-KERNEL K12 excerpt as here-strings
         # (no .shen file lands), so raco test above is its only kir step.
+        # G2-22a: the collation tables compiler/collation/*.tbl, checks/coll-axioms.rkt,
+        # checks/extract-collation.sh and checks/check-coll-axioms.sh are classified in
+        # tcb-report.sh (q-coll.rkt is in the .rkt fileFilter); they are in this fileset only for
+        # its existence test. kir runs none of them (checks.coll-axioms does).
         # G2S-11: specs/c7-shaped.g2s.shen (spec-source) and lang/shen/kx/doc/{c5-list.g2s.shen,
         # controls.rktd} (out) are in the .shen/.rktd fileFilter above and classified in tcb-report.sh;
         # g2s-decl.rkt (L4.2 under the M1a column provision) and g2s-kx.rkt (--module, suite doc) keep
@@ -263,6 +267,7 @@
           ./specs/ledger.harness.json
           ./nix/shen-jit.nix ./nix/thorn-run.sh ./checks/check-g2s-toolchain.sh ./checks/check-g2s-thorn.sh
           ./checks/check-q-single-semantics.sh
+          ./compiler/collation ./checks/coll-axioms.rkt ./checks/extract-collation.sh ./checks/check-coll-axioms.sh
         ]) [] []
           ''
             sh checks/tcb-report.sh
@@ -374,6 +379,20 @@
         codec = check "codec-check" codecSrc (mysqlDeps p ++ [ (phpRef p) p.patch ]) [] ''
             export SPEC_FUT_MYSQL_DATADIR=${mysqlDatadir p}
             sh checks/check-codec.sh
+          '';
+        # G2-22a (G2-DAG row G2-22a; Critic C8, C20): q-coll's unit tests, the total axiom check
+        # of the pinned collation tables (checks/coll-axioms.rkt), the pin
+        # (checks/golden/collation.sha256), the re-extraction from the sandbox MySQL under S0
+        # (byte-compare against the pin), and the must-fail QM-45 (one perturbed weight, killed
+        # by the axiom check) with its no-op canary. See checks/check-coll-axioms.sh.
+        coll-axioms = check "coll-axioms-check" (dbSandbox ++ [
+          ./checks/lib-s0.sh ./checks/check-coll-axioms.sh ./checks/extract-collation.sh
+          ./checks/coll-axioms.rkt ./compiler/q-coll.rkt ./compiler/collation
+          ./checks/golden/collation.sha256
+          ./checks/mutants/QM-45.patch ./checks/mutants/collnoop.patch
+        ]) (mysqlDeps p) [] ''
+            export SPEC_FUT_MYSQL_DATADIR=${mysqlDatadir p}
+            sh checks/check-coll-axioms.sh
           '';
         docs = check "docs-check" (docsSrc ++ [ ./checks/check-docs.sh ])
           [] [] "sh checks/check-docs.sh";

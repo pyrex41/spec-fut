@@ -1,0 +1,13 @@
+collnoop (G2-22a, control of the controls for QM-45): a comment-only change to
+checks/coll-axioms.rkt. Applied like QM-45, the axiom check must still PASS (exit 0);
+checks/check-coll-axioms.sh fails unless it does.
+
+--- a/checks/coll-axioms.rkt
++++ b/checks/coll-axioms.rkt
+@@ -1,5 +1,5 @@
+ #lang racket/base
+-;; coll-axioms (G2-22a; G2-DESIGN §3.3, Critic C8 and C20). Trusted (TCB-Q).
++;; coll-axioms (G2-22a; G2-DESIGN §3.3, Critic C8 and C20). Trusted (TCB-Q). (collnoop: comment only.)
+ ;;
+ ;;   racket checks/coll-axioms.rkt      exit 0 = every axiom holds on every pinned table
+ ;;

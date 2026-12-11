@@ -221,6 +221,18 @@
 #   q-rules.rkt     support-q  sequent policy judgments (cf. protocol-rules)
 #   q-datalog.rkt   support-q  Datalog elaborator; its output is re-checked by
 #                              q-rules (G2-DESIGN §7.2 support class)
+#   q-coll.rkt      trusted-q  G2-22a: the collation core: key_c / le_c / rtrim_sp as
+#                              uninterpreted functions plus their ground axioms (Q-sym),
+#                              and the concrete key and pad-compare over the pinned
+#                              tables (Q-conc); named PAD / NO PAD collations (C20)
+#   checks/coll-axioms.rkt trusted-q  G2-22a: the total check of q-coll's concrete
+#                              instance against those axioms over every table entry
+#                              (Critic C8; must-fail QM-45, run by `coll-axioms`)
+#   compiler/collation/*.tbl untrusted  G2-22a: weight tables extracted from MySQL by
+#                              checks/extract-collation.sh (untrusted), pinned by
+#                              checks/golden/collation.sha256, re-extracted and
+#                              byte-compared, and re-checked by coll-axioms.rkt in the
+#                              `coll-axioms` check (checks/check-coll-axioms.sh, untrusted)
 #
 # G2-05 collapse delta (G2-06b). The report also prints the TCB-Q change made
 # by G2-05 (q-interp collapse; eval-q-concrete and eval-pred-concrete deleted),
@@ -451,6 +463,16 @@ trusted-q compiler/q-dom.rkt
 trusted-q compiler/q-schema.rkt
 trusted-q compiler/q-compiler.rkt
 trusted-q compiler/store-schema.rkt
+trusted-q compiler/q-coll.rkt
+trusted-q checks/coll-axioms.rkt
+untrusted compiler/collation/utf8mb3_general_ci.tbl
+untrusted compiler/collation/utf8mb3_bin.tbl
+untrusted compiler/collation/utf8mb4_bin.tbl
+untrusted compiler/collation/latin1_swedish_ci.tbl
+untrusted compiler/collation/utf8mb4_unicode_ci.tbl
+untrusted compiler/collation/utf8mb4_0900_ai_ci.tbl
+untrusted checks/extract-collation.sh
+untrusted checks/check-coll-axioms.sh
 support-q compiler/q-rules.rkt
 support-q compiler/q-datalog.rkt
 out compiler/rollout-compiler.rkt
