@@ -476,6 +476,10 @@
   (row transition:guard guard transition "K10" "L§10" ratified)
   (row transition:update update transition "K10" "L§10" ratified)
   (row transition:effects effects transition "K10" "L§10" ratified)
+  (row machine:reject reject machine "K10" "D§2.1" ratified
+       (note "(reject n): the output tag's reject value, n < 0 (G2S-04b; a state field also takes (diag D) and (conserved X))"))
+  (row machine:contracts contracts machine "K10" "D§2.1" ratified (note "(contracts (C k) ...): the coefficient table"))
+  (row transition:contract contract transition "K10" "D§2.1" ratified (note "(contract C): the row's contract column"))
   (row expr:get get expr "K10" "L§10" ratified)
   (row expr:put put expr "K10" "L§10" ratified
        (note "L§10 set, K-IR set; spelled put because set is a banned raw-Shen head (K13)"))
@@ -740,6 +744,8 @@
         stmt:emit emit:phase stmt:fail stmt:respond respond:headers)
   (item L "§10 machines" top:machine machine:state machine:selector machine:input machine:transition
         transition:guard transition:update transition:effects)
+  (item D "§2.1 signature keys output.tag.reject and contracts, and the row contract column" machine:reject
+        machine:contracts transition:contract)
   (item L "§10 get set sum if field record get_or" expr:get expr:put expr:sum expr:if expr:field
         expr:record expr:get-or)
   (item L "§11 example forms: has_permission map row link_header via on_bad"

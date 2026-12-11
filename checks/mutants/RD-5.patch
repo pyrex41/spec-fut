@@ -1,0 +1,11 @@
+--- a/compiler/lang/dsl-read.rkt
++++ b/compiler/lang/dsl-read.rkt
+@@ -428,7 +428,7 @@
+     (define n (cadr f))
+     (with-handlers ([exn:fail:dsl-read? (lambda (e) (list n 'rejected (exn-message e)))]
+                     [exn:misc:match? (lambda (e) (list n 'rejected (format "dsl-read: malformed defn ~a" n)))])
+-      (when (hash-ref cyc n #f) (fail "defn call cycle ~a (RD-5)" (string-join (map symbol->string (hash-ref cyc n)) " -> ")))
++      (when #f (fail "defn call cycle ~a (RD-5)" (string-join (map symbol->string (hash-ref cyc n)) " -> ")))
+       (define v (inline c f (for/list ([ty (fn-args f)] [i (in-naturals)])
+                               (define k (tclass (ctx-tys c) ty))
+                               (cons k (fresh-words k (format "~a:~a" n i))))))

@@ -220,6 +220,9 @@
 # covers the column facts only: q-import's key facts (primary, unique, FK incl. ON DELETE) and
 # defaults are UNCHECKED (no differential, no mutant) until the row that consumes them (G2S-07 /
 # G2-27) adds both.
+# G2S-04b (G2S-DAG row G2S-04b): dsl-read.rkt gains S-IR -> typed core (stays `checked`; second
+# differential g2s-kx.rkt --suite core, mutants RD-4, RD-5, DV-1). The fixture
+# lang/shen/kx/gread/ledger-core.g2s.shen is test input (`out`).
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
@@ -353,6 +356,7 @@ spec-source specs/c7-shaped.g2s.shen
 out lang/shen/kx/doc/c5-list.g2s.shen
 out lang/shen/kx/doc/controls.rktd
 out lang/shen/kx/gread/edge.g2s.shen
+out lang/shen/kx/gread/ledger-core.g2s.shen
 out lang/shen/kx/c7-k12.kx.shen
 out lang/shen/kx/c5-list.kx.shen
 out lang/shen/kx/c5-probe.kx.shen

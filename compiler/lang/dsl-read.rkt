@@ -5,7 +5,9 @@
 ;; reader lang/shen/kernel/sir.shen must print byte-identical S-IR for every synthetic module).
 ;; Mutants: checks/mutants/RD-1.patch (an `and` conjunct dropped), RD-3.patch (a defn's first two
 ;; clauses swapped), RD-7.patch (this printer nests a 3-conjunct `and`).
-;; S-IR -> typed core (match trees -> if chains, coverage, the per-IR availability check) is G2S-04b.
+;; S-IR -> typed core (G2S-04b, section at the end): differential compiler/lang/g2s-kx.rkt --suite
+;; core; mutants RD-4.patch (coverage dropped), RD-5.patch (call-cycle check dropped), DV-1.patch
+;; (K-IR availability check dropped).
 ;;
 ;; Reading. The bytes are tokenized by g2s-lint.rkt's tokenize+parse, whose token boundaries are the
 ;; pinned 43.7 reader's (see its header). Any finding of the tokenizer (a lexical error, a numeric
@@ -43,9 +45,13 @@
 ;;   racket compiler/lang/dsl-read.rkt FILE   -> stdout "SIR <form>" per form, then "SIR-END <n>";
 ;;                                               stderr "dsl-read: FILE sha256=H forms=N"
 ;;   racket compiler/lang/dsl-read.rkt --props   -> the Shen props the Shen reader loads (g2s.sir-*)
+;;   racket compiler/lang/dsl-read.rkt --core FILE -> "DEFN <name> covered|rejected <detail>" per defn,
+;;                                               then "CORE <machine> <jsexpr>" per machine (exit 1 if
+;;                                               the module has no typed core)
 (require racket/list racket/string racket/match racket/file file/sha1 "g2s-table.rkt" "g2s-lint.rkt")
-(provide (struct-out sir-module) (struct-out exn:fail:dsl-read)
-         dsl-read dsl-read-file sir->string sir-props-text top-heads)
+(provide (struct-out sir-module) (struct-out exn:fail:dsl-read) (struct-out sir-core)
+         dsl-read dsl-read-file sir->string sir-props-text top-heads
+         dsl-core defn-verdicts kir-word-heads)
 
 (struct exn:fail:dsl-read exn:fail ())
 (define (fail fmt . xs)
@@ -199,21 +205,337 @@
    (format "(set g2s.sir-ctors [~a])\n" (lst (map row-head (filter row-ctor? (table-rows t)))))
    (format "(set g2s.sir-tops [~a])\n" (lst (top-heads t)))))
 
+;; ---------------------------------------------------------------- S-IR -> typed core (G2S-04b)
+;; The typed core is the jsexpr G2-13's kir-sig reads (G2-LANGUAGE shapes, INTEGRATION §2-3 option
+;; A): a machine (K10) becomes {signature, transitions[, types]}; ops and queries pass through to
+;; their own consumers (G2-34 op-elab, q-compiler), which do not exist yet. A defn is not a core
+;; form: it is inlined at each call as an `if` chain over words (G2-DESIGN §2.3).
+;;   Values. Each type erases to words: i64, (int ...), (newtype (int ...)) and enum: one int word;
+;;   boolean: one bool word; (option T): a tag word (none 0, some 1) then T's words; any other type
+;;   is opaque (no words; a pattern may bind it, a body may not use it).
+;;   Body forms. A head is admitted iff the construct table gives it K-IR availability
+;;   (defn-admissible?, the operators section; DV-1): add sub eq ne le gt and -> + - = != <= > and;
+;;   lt ge -> argument swap onto > <=; or not -> if (kir-rules.rkt's derivations, G2-14); if per
+;;   word; let by substitution; some-is -> tag = 1 and payload = v; (k.fits? e T) -> lo <= e <= hi
+;;   of int type T; get put sum -> get set sum (machines). A negative literal is (- 0 n), (i64 "d")
+;;   its integer. Calls to defns are inlined. Anything else is rejected.
+;;   Clauses. Patterns: _, a variable (upper-case initial), an integer, true/false, (ctor none),
+;;   (ctor some P). A clause tests its patterns and then its guard; the chain is
+;;   (if c1 b1 (if c2 b2 ... bn)), the last clause untested, which coverage makes sound.
+;;   Coverage (RD-4; Racket alone, G2S-DESIGN §2.5): the unguarded clauses must be exhaustive over
+;;   the closed kernel types (Maranget's usefulness of the all-wildcard row; integer literals never
+;;   complete a type). A guarded clause covers nothing.
+;;   Termination (RD-5): the defn call graph must be acyclic.
+;;   Check: every word of a covered defn uses only + - = != <= > and if (kir-word-heads), integers
+;;   >= 0, #t, #f and argument names.
+;;   Machine clauses: (state (F (array T N) [(diag D)] [(conserved X)]) ...) (selector N [T])
+;;   (input (N T) ...) (reject n) (contracts (C k) ...) (transition N (guard e) [(update (F e) ...)]
+;;   (contract C) [(effects tok|(tok x) ...)]); the signature keys are D§2.1's. A bare effect token
+;;   names the transaction "tx" (protocol-rules.rkt default-effects); a field not updated keeps its
+;;   name as the column (identity). i64 means no bounds (full int64); a named type is emitted in
+;;   `types` and referenced, an inline type is emitted inline.
+(struct sir-core (sha256 machines defns) #:transparent)    ; machines ((name . jsexpr) ...)
+(define kir-word-heads '("+" "-" "=" "!=" "<=" ">" "and" "if"))
+(define int64-hi (sub1 (expt 2 63)))
+
+(define (type-env forms)
+  (for/hasheq ([f forms] #:when (match f [(list 'type (? symbol?) _) #t] [_ #f])) (values (cadr f) (caddr f))))
+;; class: (int lo hi) | bool | (opt C) | (arr) | opaque
+(define (tclass tys t [seen '()])
+  (match t
+    ['i64 `(int ,(- (expt 2 63)) ,int64-hi)]
+    ['boolean 'bool]
+    [(? symbol?) (when (memq t seen) (fail "type ~a is cyclic" t))
+                 (tclass tys (hash-ref tys t (lambda () (fail "unknown type ~a" t))) (cons t seen))]
+    [(list* 'int (? exact-integer? w) s opts)
+     (define lo0 (if (eq? s 'signed) (- (expt 2 (sub1 w))) 0))
+     (define hi0 (min int64-hi (sub1 (expt 2 (if (eq? s 'signed) (sub1 w) w)))))
+     `(int ,(opt-int opts 'min lo0) ,(opt-int opts 'max hi0))]
+    [(list 'newtype u) (tclass tys u seen)]
+    [(list* 'enum _) `(int ,(- (expt 2 63)) ,int64-hi)]
+    [(list 'option u) `(opt ,(tclass tys u seen))]
+    [_ 'opaque]))
+(define (opt-int opts k d)
+  (match (assq k (filter pair? opts)) [#f d] [(list _ v) (int-of v)] [x (fail "bad ~a ~a" k (short x))]))
+(define (int-of v)
+  (match v
+    [(? exact-integer?) v]
+    [(list 'i64 (? string? s)) (let ([n (string->number s 10)])
+                                 (unless (and (exact-integer? n) (<= (- (expt 2 63)) n int64-hi)) (fail "bad i64 ~s" s)) n)]
+    [_ (fail "not an integer: ~a" (short v))]))
+(define (lit n) (if (< n 0) (list "-" 0 (- n)) n))
+(define (nwords c) (match c [(list 'opt u) (add1 (nwords u))] ['opaque 0] [_ 1]))
+(define (zeros c) (match c [(list 'opt u) (cons 0 (zeros u))] ['opaque '()] ['bool '(#f)] [_ '(0)]))
+(define (same-class? a b)
+  (match* (a b) [((list 'int _ _) (list 'int _ _)) #t] [((list 'opt x) (list 'opt y)) (same-class? x y)]
+    [(x y) (equal? x y)]))
+(define (fresh-words c base)
+  (match c
+    [(list 'opt u) (cons (format "~a.tag" base) (fresh-words u (format "~a.1" base)))]
+    ['opaque '()]
+    [_ (list base)]))
+
+;; ctx (cx): tys (type env), fns (name -> fn S-IR), t (table), depth (inline depth)
+(struct ctx (tys fns t depth))
+(define (want-class! want v e)
+  (when (and want (not (same-class? want (car v)))) (fail "type mismatch at ~a: ~a, want ~a" (short e) (car v) want))
+  (if want (cons want (cdr v)) v))
+(define (int1 cx env e) (let ([v (ex cx env e #f)]) (unless (eq? (car (car v)) 'int) (fail "not an int: ~a" (short e))) (cadr v)))
+(define (bool1 cx env e) (let ([v (ex cx env e #f)]) (unless (eq? (car v) 'bool) (fail "not a boolean: ~a" (short e))) (cadr v)))
+(define (arr1 cx env e) (let ([v (ex cx env e #f)]) (unless (equal? (car v) '(arr)) (fail "not an array: ~a" (short e))) (cadr v)))
+(define (if-words c a b) (for/list ([x (cdr a)] [y (cdr b)]) (list "if" c x y)))
+(define I64 `(int ,(- (expt 2 63)) ,int64-hi))
+
+;; ex: S-IR expression -> value (class . words)
+(define (ex cx env e want)
+  (define (int2 op a b) (list I64 (list op (int1 cx env a) (int1 cx env b))))
+  (define (cmp op a b) (list 'bool (list op (int1 cx env a) (int1 cx env b))))
+  (want-class!
+   want
+   (match e
+     [(? exact-integer?) (list I64 (lit e))]
+     [(list 'i64 _) (list I64 (lit (int-of e)))]
+     ['true '(bool #t)] ['false '(bool #f)]
+     [(? symbol?) (hash-ref env e (lambda () (fail "unbound name ~a" e)))]
+     [(list 'ctor 'none) (unless (and want (eq? (car want) 'opt)) (fail "none needs an option type"))
+                         (cons want (zeros want))]
+     [(list 'ctor 'some x) (unless (and want (eq? (car want) 'opt)) (fail "some needs an option type"))
+                           (list* want 1 (cdr (ex cx env x (cadr want))))]
+     [(cons (? symbol? h) args)
+      (cond
+        [(hash-ref (ctx-fns cx) h #f)
+         => (lambda (f)
+              (unless (= (length args) (length (fn-args f))) (fail "~a takes ~a arguments: ~a" h (length (fn-args f)) (short e)))
+              (inline cx f (for/list ([a args] [ty (fn-args f)]) (ex cx env a (tclass (ctx-tys cx) ty)))))]
+        [(not (defn-admissible? (ctx-t cx) h))
+         (fail "~a has no K-IR availability (construct table operators~a; DV-1)" h (if (memq h (table-banned (ctx-t cx))) ", banned in defn" ""))]
+        [else
+         (match (cons h args)
+           [(list 'add a b) (int2 "+" a b)] [(list 'sub a b) (int2 "-" a b)]
+           [(list 'eq a b) (cmp "=" a b)] [(list 'ne a b) (cmp "!=" a b)]
+           [(list 'le a b) (cmp "<=" a b)] [(list 'gt a b) (cmp ">" a b)]
+           [(list 'lt a b) (cmp ">" b a)] [(list 'ge a b) (cmp "<=" b a)]
+           [(list* 'and (? pair? xs)) (list 'bool (cons "and" (for/list ([x xs]) (bool1 cx env x))))]
+           [(list* 'or (? pair? xs)) (list 'bool (let loop ([xs xs]) (if (null? (cdr xs)) (bool1 cx env (car xs))
+                                                                         (list "if" (bool1 cx env (car xs)) #t (loop (cdr xs))))))]
+           [(list 'not a) (list 'bool (list "if" (bool1 cx env a) #f #t))]
+           [(list 'if c a b) (define va (ex cx env a want)) (define vb (ex cx env b (or want (car va))))
+                             (cons (car va) (if-words (bool1 cx env c) va vb))]
+           [(list 'let (? symbol? x) v b) (ex cx (hash-set env x (ex cx env v #f)) b want)]
+           [(list 'some-is x v) (define o (ex cx env x #f))
+                                (unless (and (eq? (car (car o)) 'opt) (eq? (car (cadr (car o))) 'int)) (fail "some-is needs an option of an int: ~a" (short e)))
+                                (list 'bool (list "and" (list "=" (cadr o) 1) (list "=" (caddr o) (int1 cx env v))))]
+           [(list 'k.fits? x ty) (match (tclass (ctx-tys cx) ty)
+                                   [(list 'int lo hi) (define w (int1 cx env x)) (list 'bool (list "and" (list "<=" (lit lo) w) (list "<=" w (lit hi))))]
+                                   [c (fail "k.fits? needs an int type, ~a is ~a" ty c)])]
+           [(list 'get a i) (list I64 (list "get" (arr1 cx env a) (int1 cx env i)))]
+           [(list 'put a i v) (list '(arr) (list "set" (arr1 cx env a) (int1 cx env i) (int1 cx env v)))]
+           [(list 'sum a) (list I64 (list "sum" (arr1 cx env a)))]
+           [_ (fail "no typed-core form for ~a" (short e))])])]
+     [_ (fail "no typed-core form for ~a" (short e))])
+   e))
+
+;; defns: (fn N (sig (args T ...) R) (clause (pats P ...) B [(where G)]) ...)
+(define (fn-args f) (cdr (cadr (caddr f))))
+(define (fn-result f) (caddr (caddr f)))
+(define (fn-clauses f) (cdddr f))
+(define (inline cx f vals)
+  (when (> (ctx-depth cx) 64) (fail "inline depth exceeded at ~a" (cadr f)))
+  (unless (= (length vals) (length (fn-args f))) (fail "~a takes ~a arguments" (cadr f) (length (fn-args f))))
+  (match-tree (struct-copy ctx cx [depth (add1 (ctx-depth cx))]) f vals))
+;; a pattern against a value -> (values tests binds)
+(define (pat p v)
+  (match p
+    ['_ (values '() '())]
+    [(? symbol?) #:when (char-upper-case? (string-ref (symbol->string p) 0)) (values '() (list (cons p v)))]
+    [(? exact-integer?) (unless (eq? (car (car v)) 'int) (fail "integer pattern on ~a" (car v)))
+                        (values (list (list "=" (cadr v) (lit p))) '())]
+    ['true (unless (eq? (car v) 'bool) (fail "true pattern on ~a" (car v))) (values (list (cadr v)) '())]
+    ['false (unless (eq? (car v) 'bool) (fail "false pattern on ~a" (car v))) (values (list (list "if" (cadr v) #f #t)) '())]
+    [(list 'ctor 'none) (unless (eq? (car (car v)) 'opt) (fail "none pattern on ~a" (car v)))
+                        (values (list (list "=" (cadr v) 0)) '())]
+    [(list 'ctor 'some q) (unless (eq? (car (car v)) 'opt) (fail "some pattern on ~a" (car v)))
+                          (define-values (ts bs) (pat q (cons (cadr (car v)) (cddr v))))
+                          (values (cons (list "=" (cadr v) 1) ts) bs)]
+    [_ (fail "unsupported pattern ~a" (short p))]))
+(define (conj ts) (match ts ['() #t] [(list t) t] [_ (cons "and" ts)]))
+(define (match-tree cx f vals)
+  (define rc (tclass (ctx-tys cx) (fn-result f)))
+  (define arms
+    (for/list ([c (fn-clauses f)])
+      (match c
+        [(list* 'clause (cons 'pats ps) b g)
+         (define-values (ts env)
+           (for/fold ([ts '()] [env (hasheq)]) ([p ps] [v vals])
+             (define-values (t2 b2) (pat p v))
+             (for ([x b2]) (when (hash-ref env (car x) #f) (fail "~a bound twice in a clause of ~a" (car x) (cadr f))))
+             (values (append ts t2) (for/fold ([e env]) ([x b2]) (hash-set e (car x) (cdr x))))))
+         (define guard (match g ['() '()] [(list (list 'where e)) (list (bool1 cx env e))] [_ (fail "bad clause ~a" (short c))]))
+         (list ps (null? guard) (conj (append ts guard)) (ex cx env b rc))])))
+  (unless (exhaustive? (for/list ([a arms] #:when (cadr a)) (car a)) (length vals))
+    (fail "defn ~a is not exhaustive (RD-4)" (cadr f)))
+  (let chain ([as arms])
+    (if (null? (cdr as)) (cadddr (car as))
+        (cons rc (if-words (caddr (car as)) (cadddr (car as)) (chain (cdr as)))))))
+
+;; coverage: is the all-wildcard row useful against the unguarded rows?
+(define (phead p) (match p [(list 'ctor 'none) '(none . 0)] [(list 'ctor 'some _) '(some . 1)]
+                    ['true '(true . 0)] ['false '(false . 0)] [(? exact-integer?) (cons p 0)] [_ #f]))
+(define (psubs p) (match p [(list 'ctor 'some q) (list q)] [_ '()]))
+(define (exhaustive? rows n)
+  (not (useful? rows n)))
+(define (useful? rows n)
+  (let useful? ([rows rows] [n n])
+    (cond
+      [(zero? n) (null? rows)]
+      [else
+       (define hs (remove-duplicates (filter-map (lambda (r) (phead (car r))) rows)))
+       (define fam (for/first ([s '(((none . 0) (some . 1)) ((true . 0) (false . 0)))]
+                               #:when (andmap (lambda (h) (member h hs)) s)) s))
+       (if fam
+           (for/or ([h fam])
+             (useful? (for/list ([r rows] #:when (or (not (phead (car r))) (equal? (phead (car r)) h)))
+                        (append (if (phead (car r)) (psubs (car r)) (make-list (cdr h) '_)) (cdr r)))
+                      (+ (cdr h) (sub1 n))))
+           (useful? (for/list ([r rows] #:unless (phead (car r))) (cdr r)) (sub1 n)))])))
+(define (fn-calls f fns)
+  (remove-duplicates (let walk ([x (fn-clauses f)])
+                       (cond [(and (symbol? x) (hash-ref fns x #f)) (list x)] [(pair? x) (append-map walk x)] [else '()]))))
+;; the defns on a call cycle (RD-5): name -> the cycle as a list
+(define (cycles fns)
+  (for*/hash ([(n f) fns] [c (in-value (let dfs ([path (list n)])
+                                          (for/or ([m (fn-calls (hash-ref fns (car path)) fns)])
+                                            (cond [(eq? m n) (reverse (cons m path))]
+                                                  [(memq m path) #f]
+                                                  [else (dfs (cons m path))]))))]
+              #:when c)
+    (values n c)))
+(define (check-words! ws heads)
+  (for ([w ws])
+    (let walk ([x w])
+      (match x
+        [(cons (? string? h) args) (unless (member h heads) (fail "word head ~a outside ~a" h heads)) (for-each walk args)]
+        [(? exact-nonnegative-integer?) (void)] [(? boolean?) (void)] [(? string?) (void)]
+        [_ (fail "word ~a is not K-IR" x)]))))
+
+;; per-defn verdicts: (name covered words) | (name rejected message), in source order
+(define (defn-verdicts m #:table [t (read-table)])
+  (define forms (sir-module-forms m))
+  (define fns (for/hasheq ([f forms] #:when (eq? (car f) 'fn)) (values (cadr f) f)))
+  (define cyc (cycles fns))
+  (define c (ctx (type-env forms) fns t 0))
+  (for/list ([f forms] #:when (eq? (car f) 'fn))
+    (define n (cadr f))
+    (with-handlers ([exn:fail:dsl-read? (lambda (e) (list n 'rejected (exn-message e)))]
+                    [exn:misc:match? (lambda (e) (list n 'rejected (format "dsl-read: malformed defn ~a" n)))])
+      (when (hash-ref cyc n #f) (fail "defn call cycle ~a (RD-5)" (string-join (map symbol->string (hash-ref cyc n)) " -> ")))
+      (define v (inline c f (for/list ([ty (fn-args f)] [i (in-naturals)])
+                              (define k (tclass (ctx-tys c) ty))
+                              (cons k (fresh-words k (format "~a:~a" n i))))))
+      (check-words! (cdr v) kir-word-heads)
+      (list n 'covered (cdr v)))))
+
+;; the typed core of a module; any rejected defn rejects the module
+(define (dsl-core m #:table [t (read-table)])
+  (define vs (defn-verdicts m #:table t))
+  (for ([v vs] #:when (eq? (cadr v) 'rejected)) (fail "defn ~a rejected: ~a" (car v) (caddr v)))
+  (define forms (sir-module-forms m))
+  (define c (ctx (type-env forms) (for/hasheq ([f forms] #:when (eq? (car f) 'fn)) (values (cadr f) f)) t 0))
+  (sir-core (sir-module-sha256 m)
+            (for/list ([f forms] #:when (eq? (car f) 'machine))
+              (with-handlers ([exn:misc:match? (lambda (e) (fail "malformed machine ~a" (short f)))])
+                (cons (cadr f) (machine-core c f))))
+            vs))
+
+(define (machine-core c f)
+  (match-define (list* 'machine (? symbol? name) cls) f)
+  (define (one h [d #f]) (match (filter (lambda (x) (and (pair? x) (eq? (car x) h))) cls)
+                           ['() (or d (fail "machine ~a: no ~a" name h))] [(list x) x] [_ (fail "machine ~a: two ~a" name h)]))
+  (for ([x cls]) (unless (and (pair? x) (memq (car x) '(state selector input reject contracts transition)))
+                   (fail "machine ~a: unknown clause ~a" name (short x))))
+  (define tys (ctx-tys c))
+  (define used '())
+  (define (jtype ty)                                     ; S-IR type -> G2-13 type (a name is referenced)
+    (match ty
+      [(? symbol?) (set! used (cons ty used)) (symbol->string ty)]
+      [(list* 'int (? exact-integer? w) s opts)
+       (for/fold ([h (hasheq 'int (hasheq 'bits w 'signed (eq? s 'signed)))]) ([o opts])
+         (match o [(list (and k (or 'min 'max)) v) (hash-set h k (int-of v))] [_ (fail "bad int option ~a" (short o))]))]
+      [_ (fail "machine ~a: no typed-core form for type ~a" name (short ty))]))
+  (define (port n ty) (if (eq? ty 'i64) (hasheq 'name (symbol->string n)) (hasheq 'name (symbol->string n) 'type (jtype ty))))
+  (define fields
+    (match (one 'state)
+      [(list* 'state fs)
+       (for/list ([fd fs])
+         (match fd
+           [(list* (? symbol? fname) (list 'array ty (? exact-integer? len)) extra)
+            (define base (if (eq? ty 'i64) (hasheq 'min (- (expt 2 63)) 'max int64-hi) (hasheq 'type (jtype ty))))
+            (for/fold ([h (hash-set* base 'name (symbol->string fname) 'len len)]) ([x extra])
+              (match x [(list 'diag (? symbol? d)) (hash-set h 'diag (symbol->string d))]
+                       [(list 'conserved (? symbol? d)) (hash-set h 'conserved (hasheq 'delta (symbol->string d)))]
+                       [_ (fail "state field ~a: unknown clause ~a" fname (short x))]))]
+           [_ (fail "machine ~a: bad state field ~a" name (short fd))]))]))
+  (define selector (match (one 'selector) [(list 'selector (? symbol? n)) (port n 'i64)] [(list 'selector (? symbol? n) ty) (port n ty)]
+                     [x (fail "bad selector ~a" (short x))]))
+  (define inputs (match (one 'input '(input)) [(list* 'input ps) (for/list ([p ps]) (match p [(list (? symbol? n) ty) (port n ty)] [_ (fail "bad input ~a" (short p))]))]))
+  (define reject (match (one 'reject) [(list 'reject n) (int-of n)] [x (fail "bad reject ~a" (short x))]))
+  (define contracts (match (one 'contracts) [(list* 'contracts cs) (for/hasheq ([x cs]) (match x [(list (? symbol? k) v) (values k (int-of v))] [_ (fail "bad contract ~a" (short x))]))]))
+  (define fnames (for/list ([fd fields]) (string->symbol (hash-ref fd 'name))))
+  (define env (for/fold ([e (for/hasheq ([n fnames]) (values n (list '(arr) (symbol->string n))))])
+                        ([p (cons selector inputs)])
+                (hash-set e (string->symbol (hash-ref p 'name)) (list I64 (hash-ref p 'name)))))
+  (define rows
+    (for/list ([x cls] #:when (eq? (car x) 'transition))
+      (match-define (list* 'transition (? symbol? tn) tcls) x)
+      (define (tone h [d #f]) (match (filter (lambda (y) (and (pair? y) (eq? (car y) h))) tcls)
+                                ['() (or d (fail "transition ~a: no ~a" tn h))] [(list y) y] [_ (fail "transition ~a: two ~a" tn h)]))
+      (for ([y tcls]) (unless (and (pair? y) (memq (car y) '(guard update contract effects))) (fail "transition ~a: unknown clause ~a" tn (short y))))
+      (define guard (match (tone 'guard) [(list 'guard e) (bool1 c env e)]))
+      (define ups (match (tone 'update '(update)) [(list* 'update us) us]))
+      (for ([u ups]) (unless (and (list? u) (= (length u) 2) (memq (car u) fnames)) (fail "transition ~a: bad update ~a" tn (short u))))
+      (define cols (for/list ([n fnames]) (match (assq n ups) [#f (symbol->string n)] [(list _ e) (arr1 c env e)])))
+      (define contract (match (tone 'contract) [(list 'contract (? symbol? k)) (symbol->string k)] [y (fail "bad contract ~a" (short y))]))
+      (define effects (match (tone 'effects '(effects))
+                        [(list* 'effects es) (for/list ([y es]) (match y [(? symbol?) (list (symbol->string y) "tx")]
+                                                                     [(list (? symbol? a) (? symbol? b)) (list (symbol->string a) (symbol->string b))]
+                                                                     [_ (fail "bad effect ~a" (short y))]))]))
+      (check-words! (list guard) (list* "get" "set" "sum" kir-word-heads))
+      (check-words! cols (list* "get" "set" "sum" kir-word-heads))
+      (append (list (symbol->string tn) guard) cols (list contract effects))))
+  (define sig (hasheq 'state fields 'selector selector 'input inputs 'output (hasheq 'tag (hasheq 'reject reject)) 'contracts contracts))
+  (define types (let loop ([todo used] [acc (hasheq)])
+                  (cond [(null? todo) acc]
+                        [(hash-ref acc (car todo) #f) (loop (cdr todo) acc)]
+                        [else (define u (hash-ref tys (car todo) (lambda () (fail "unknown type ~a" (car todo)))))
+                              (define j (match u [(list 'newtype x) (hasheq 'newtype (symbol->string (car todo)) 'of (jtype x))] [_ (jtype u)]))
+                              (loop (append (cdr todo) used) (hash-set acc (car todo) j))])))
+  (if (zero? (hash-count types))
+      (hasheq 'signature sig 'transitions rows)
+      (hasheq 'signature sig 'transitions rows 'types types)))
+
 (module+ main
-  (require racket/cmdline)
+  (require racket/cmdline json)
   (define props? #f)
+  (define core? #f)
   (command-line
    #:program "dsl-read"
    #:once-each [("--props") "print the Shen props of the Shen reader" (set! props? #t)]
+               [("--core") "print the typed core (G2S-04b)" (set! core? #t)]
    #:args args
    (match (cons props? args)
      [(list #t) (display (sir-props-text (read-table)))]
+     [(list #f file) #:when core?
+      (define m (dsl-read-file file))
+      (for ([v (defn-verdicts m)])
+        (printf "DEFN ~a ~a ~a\n" (car v) (cadr v) (if (eq? (cadr v) 'covered) (jsexpr->string (caddr v)) (caddr v))))
+      (with-handlers ([exn:fail:dsl-read? (lambda (e) (printf "NO-CORE ~a\n" (exn-message e)) (exit 1))])
+        (for ([mc (sir-core-machines (dsl-core m))]) (printf "CORE ~a ~a\n" (car mc) (jsexpr->string (cdr mc)))))]
      [(list #f file)
       (define m (dsl-read-file file))
       (for ([l (sir-module-lines m)]) (printf "SIR ~a\n" l))
       (printf "SIR-END ~a\n" (length (sir-module-lines m)))
       (eprintf "dsl-read: ~a sha256=~a forms=~a\n" file (sir-module-sha256 m) (length (sir-module-lines m)))]
-     [_ (eprintf "usage: dsl-read FILE | --props\n") (exit 2)])))
+     [_ (eprintf "usage: dsl-read [--core] FILE | --props\n") (exit 2)])))
 
 (module+ test
   (require rackunit racket/runtime-path)
@@ -262,6 +584,35 @@
   (check-true (bad? "(op o 9223372036854775807)"))
   (check-true (bad? "(op o \"a c#34; b\")"))
   (check-equal? (rd "\\\\ c\n(op o \"\\\\ not a comment\")") '("(op o (text 92 92 32 110 111 116 32 97 32 99 111 109 109 101 110 116))"))
+  ;; G2S-04b typed core: match trees as if chains over words, coverage, cycles, availability
+  (define (vs s) (map (lambda (v) (if (eq? (cadr v) 'covered) (cdr v) (list 'rejected))) (defn-verdicts (dsl-read s))))
+  (check-equal? (vs "(defn f {(option i64) --> i64} [none] -> 0 [some M] -> (sub M (neg-free)))") '((rejected)))
+  (check-equal? (vs "(defn f {(option i64) --> i64} [none] -> -2 [some M] -> (if (lt M 3) M 3))")
+                '((covered (("if" ("=" "f:0.tag" 0) ("-" 0 2) ("if" (">" 3 "f:0.1") "f:0.1" 3))))))
+  (check-equal? (vs "(defn f {i64 --> boolean} N -> (or (ge N 1) (not (eq N 0))))")
+                '((covered (("if" ("<=" 1 "f:0") #t ("if" ("=" "f:0" 0) #f #t))))))
+  (check-equal? (vs "(defn f {i64 --> (option i64)} 0 -> [none] N -> [some N])")
+                '((covered (("if" ("=" "f:0" 0) 0 1) ("if" ("=" "f:0" 0) 0 "f:0")))))
+  (check-equal? (vs "(defn f {i64 --> i64} 0 -> 1)") '((rejected)))                          ; RD-4
+  (check-equal? (vs "(defn f {boolean --> i64} true -> 1 false -> 0)") '((covered (("if" "f:0" 1 0)))))
+  (check-equal? (vs "(defn f {i64 --> i64} N -> (g N)) (defn g {i64 --> i64} N -> (f N))") '((rejected) (rejected)))  ; RD-5
+  (check-equal? (vs "(defn f {i64 --> i64} N -> (mul N 2))") '((rejected)))                  ; banned
+  (check-equal? (vs "(defn f {i64 --> i64} N -> (min2 N 2))") '((rejected)))                 ; kir no
+  (check-equal? (vs "(defn f {i64 --> i64} n -> 1)") '((rejected)))                          ; a symbol pattern
+  (check-equal? (vs "(defn f {i64 --> i64} N -> (g N 1)) (defn g {i64 --> i64} N -> N)") '((rejected) (covered ("g:0"))))  ; arity
+  (check-exn #rx"div has no K-IR availability"
+             (lambda () (dsl-core (dsl-read "(defn h {i64 --> i64} N -> (div N 2)) (op o (body (let x (h 4))))"))))
+  (define mc (dsl-core (dsl-read "(type c (int 8 unsigned (max 9)))
+(defn inc {i64 --> i64} N -> (add N 1))
+(machine m (state (xs (array c 2) (diag x))) (selector op) (input (k i64)) (reject -1) (contracts (keep 0))
+  (transition t (guard (lt (inc k) 2)) (update (xs (put xs k (inc (get xs k))))) (contract keep) (effects begin (commit tx))))")))
+  (check-equal? (cdar (sir-core-machines mc))
+                (hasheq 'signature (hasheq 'state (list (hasheq 'name "xs" 'len 2 'diag "x" 'type "c")) 'selector (hasheq 'name "op")
+                                           'input (list (hasheq 'name "k")) 'output (hasheq 'tag (hasheq 'reject -1)) 'contracts (hasheq 'keep 0))
+                        'transitions '(("t" (">" 2 ("+" "k" 1)) ("set" "xs" "k" ("+" ("get" "xs" "k") 1)) "keep" (("begin" "tx") ("commit" "tx"))))
+                        'types (hasheq 'c (hasheq 'int (hasheq 'bits 8 'signed #f) 'max 9))))
+  (check-exn #rx"unknown clause" (lambda () (dsl-core (dsl-read "(machine m (state) (zork 1))"))))
+  (check-exn #rx"malformed machine" (lambda () (dsl-core (dsl-read "(machine m (state (xs (array i64 1) (diag x))) (selector s) (reject -1) (contracts) (transition t (guard)))"))))
   ;; the source hash
   (check-equal? (sir-module-sha256 (dsl-read "(op o)")) (bytes->hex-string (sha256-bytes #"(op o)")))
   ;; the shipped modules read, deterministically; no template use survives outside deviations

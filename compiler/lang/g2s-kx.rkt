@@ -41,6 +41,11 @@
 ;;   bridge    (G2S-04a) shen-bridge.rkt's verdict mapping on live runs of the pinned shen-jit: SB-1 a
 ;;             trapped type error (exit 0, sentinel printed) is reject, never pass; SB-2 an exhausted
 ;;             maxinferences is unknown; SB-3 an exit-0 run without this run's sentinel is error
+;;   core      (G2S-04b) dsl-read's typed core: the ledger fixture lang/shen/kx/gread/ledger-core.g2s.shen
+;;             gives kir-sig's sig of specs/ledger.json (type slots erased) and its transition rows
+;;             exactly; every defn of the G-READ corpus is covered or rejected as core-expected says,
+;;             covered words using only + - = != <= > and if; controls RD-4, RD-5, DV-1 rejected with
+;;             their reason, their pass neighbours accepted (Racket only, no Shen)
 ;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red
 ;;
 ;; Verdict mapping (G2S-R1): every Shen leg runs through compiler/lang/shen-bridge.rkt (G2S-04a),
@@ -57,7 +62,8 @@
 (require racket/list racket/string racket/file racket/port racket/system racket/runtime-path racket/match file/sha1
          "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt" "g2s-lint.rkt"
          "shen-bridge.rkt" "dsl-read.rkt"
-         (only-in "../kir-sig.rkt" parse-signature)
+         (only-in "../kir-sig.rkt" parse-signature sig sig-fields sig-selector sig-inputs sig-outputs sig-field sig-port)
+         (only-in json read-json)
          (only-in "../diagnostics.rkt" exn:diagnostic? exn:diagnostic-payload))
 (provide int64-cases text-cases kir-verdict kir-spec kir-sig-sites)
 
@@ -516,7 +522,7 @@
 (define (gread-modules gen)
   (append
    (for/list ([f '("specs/c7-shaped.g2s.shen" "lang/shen/kx/doc/c5-list.g2s.shen" "lang/shen/kx/gread/edge.g2s.shen"
-                   "lang/shen/kx/c7-k12.kx.shen" "lang/shen/kx/c5-list.kx.shen" "lang/shen/kx/c5-probe.kx.shen"
+                   "lang/shen/kx/gread/ledger-core.g2s.shen" "lang/shen/kx/c7-k12.kx.shen" "lang/shen/kx/c5-list.kx.shen" "lang/shen/kx/c5-probe.kx.shen"
                    "lang/shen/kx/prelude.kx.shen")])
      (cons f (apply R (string-split f "/"))))
    (for/list ([c (cdr (assq 'known (read-labels)))])
@@ -620,6 +626,88 @@
    ;; SB-3: exit 0 without this run's sentinel (a stale one is printed instead) is never pass
    (live "SB-3" (lambda (s) (list "-e" "(print g2s-sentinel-0-0)")) 0 'error)))
 
+;; ---------------------------------------------------------------- core (G2S-04b)
+;; dsl-read's S-IR -> typed core. (1) The ledger fixture's machine core, parsed by kir-sig, equals
+;; kir-sig's parse of specs/ledger.json with the type slots erased (the fixture types its fields, the
+;; JSON gives min/max; kir-sig erases both to the same bounds), and its transition rows equal
+;; ledger.json's exactly. (2) Every defn of every G-READ module has a verdict, covered or rejected,
+;; equal to core-expected; every covered defn's words use only + - = != <= > and if (re-checked
+;; here). (3) The must-fails (RD-4, RD-5, DV-1) are rejected with their reason and their pass
+;; neighbours are accepted.
+(define core-expected
+  '((covered next-seq next-pseq has-sub sub-or-zero has-text pick inc1 ok fit8)
+    (rejected (pick2 "max2 has no K-IR availability") (pick3 "max2 has no K-IR availability")
+              (pick4 "max2 has no K-IR availability") (bad "[+] has no K-IR availability")
+              (g1 "k[.]in[?] has no K-IR availability") (unk "k[.]fits[?] needs an int type"))))
+(define core-controls          ; (id module-text want: covered | (rejected RX) | core-ok | (no-core RX))
+  '(("RD-4" "(defn f {(option i64) --> i64} [some M] -> M)" (rejected "defn f is not exhaustive [(]RD-4[)]"))
+    ("RD-4/guard" "(defn f {i64 --> i64} N -> 1 where (gt N 0))" (rejected "defn f is not exhaustive [(]RD-4[)]"))
+    ("RD-4/nested" "(defn f {(option (option i64)) --> i64} [none] -> 0 [some [none]] -> 1)" (rejected "defn f is not exhaustive [(]RD-4[)]"))
+    ("RD-4/pass" "(defn f {(option (option i64)) --> i64} [none] -> 0 [some [none]] -> 1 [some [some M]] -> M)" covered)
+    ("RD-5" "(defn f {i64 --> i64} N -> (g N))\n(defn g {i64 --> i64} N -> (f N))" (rejected "defn call cycle f -> g -> f [(]RD-5[)]"))
+    ("RD-5/self" "(defn f {i64 --> i64} N -> (f N))" (rejected "defn call cycle f -> f [(]RD-5[)]"))
+    ("RD-5/pass" "(defn g {i64 --> i64} N -> (add N 1))\n(defn f {i64 --> i64} N -> (g (g N)))" covered)
+    ("DV-1" "(defn half {i64 --> i64} N -> (div N 2))\n(op o (body (let x (half 4)) (respond 200 x)))" (no-core "defn half rejected: dsl-read: div has no K-IR availability"))
+    ("DV-1/pass" "(defn twice {i64 --> i64} N -> (add N N))\n(op o (body (let x (twice 4)) (respond 200 x)))" core-ok)))
+(define (sig-erased s)
+  (define (port p) (struct-copy sig-port p [type #f]))
+  (struct-copy sig s [types (hasheq)] [fields (for/list ([f (sig-fields s)]) (struct-copy sig-field f [type #f]))]
+               [selector (port (sig-selector s))] [inputs (map port (sig-inputs s))] [outputs (map port (sig-outputs s))]))
+(define (core-words-ok? ws)
+  (for/and ([w ws]) (let ok? ([x w]) (match x [(cons (? string? h) a) (and (member h '("+" "-" "=" "!=" "<=" ">" "and" "if")) (andmap ok? a))]
+                                       [(? exact-nonnegative-integer?) #t] [(? boolean?) #t] [(? string?) #t] [_ #f]))))
+(define (suite-core gen)
+  (define problems '())
+  (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
+  ;; (1) the ledger
+  (define fx (R "lang" "shen" "kx" "gread" "ledger-core.g2s.shen"))
+  (with-handlers ([exn:fail? (lambda (e) (bad! "ledger core: ~a" (exn-message e)))])
+    (define m (dsl-read-file fx))
+    (for ([d (lint-file fx)]) (bad! "ledger fixture lint: ~a" d))
+    (define mc (sir-core-machines (dsl-core m)))
+    (define lj (call-with-input-file (R "specs" "ledger.json") read-json))
+    (define core (cdr (or (assq 'ledger mc) (error 'core "no machine ledger"))))
+    (define sig= (equal? (sig-erased (parse-signature core)) (parse-signature lj)))
+    (define rows= (equal? (hash-ref core 'transitions) (hash-ref lj 'transitions)))
+    (printf "CORE ledger source=~a sha256=~a sig=~a transitions=~a\n" "lang/shen/kx/gread/ledger-core.g2s.shen"
+            (sir-module-sha256 m) (if sig= "equal" "DIFFERENT") (if rows= "equal" "DIFFERENT"))
+    (unless (and sig= rows=) (bad! "ledger core differs from kir-sig's parse of specs/ledger.json (sig ~a, transitions ~a)" sig= rows=)))
+  ;; (2) every defn of the corpus
+  (define cov (cdr (assq 'covered core-expected)))
+  (define rej (cdr (assq 'rejected core-expected)))
+  (define n-cov 0) (define n-rej 0)
+  (for ([mod (gread-modules gen)])
+    (define vs (with-handlers ([exn:fail:dsl-read? (lambda (e) (bad! "~a: unreadable: ~a" (car mod) (exn-message e)) '())])
+                 (defn-verdicts (dsl-read-file (cdr mod)))))
+    (for ([v vs])
+      (match v
+        [(list n 'covered ws)
+         (set! n-cov (add1 n-cov))
+         (printf "DEFN ~a ~a covered words=~a\n" (car mod) n (length ws))
+         (unless (memq n cov) (bad! "~a: defn ~a covered, expected ~a" (car mod) n (if (assq n rej) "rejected" "no defn")))
+         (unless (core-words-ok? ws) (bad! "~a: defn ~a has a word outside + - = != <= > and if" (car mod) n))]
+        [(list n 'rejected msg)
+         (set! n-rej (add1 n-rej))
+         (printf "DEFN ~a ~a rejected ~a\n" (car mod) n msg)
+         (define e (assq n rej))
+         (unless (and e (regexp-match? (pregexp (cadr e)) msg)) (bad! "~a: defn ~a rejected (~a), expected ~a" (car mod) n msg (if e (cadr e) "covered")))])))
+  (printf "CORE defns: covered=~a rejected=~a\n" n-cov n-rej)
+  ;; (3) the must-fails and their pass neighbours, read by dsl-read alone (no lint)
+  (for ([c core-controls])
+    (match-define (list id text want) c)
+    (define m (dsl-read text))
+    (define vs (defn-verdicts m))
+    (define v (or (assq 'f vs) (last vs)))          ; the defn under test is f, else the last one
+    (define core-msg (with-handlers ([exn:fail:dsl-read? exn-message]) (dsl-core m) #f))
+    (define ok (match want
+                 ['covered (eq? (cadr v) 'covered)]
+                 [(list 'rejected rx) (and (eq? (cadr v) 'rejected) (regexp-match? (pregexp rx) (caddr v)) core-msg #t)]
+                 ['core-ok (not core-msg)]
+                 [(list 'no-core rx) (and core-msg (regexp-match? (pregexp rx) core-msg) #t)]))
+    (printf "CONTROL ~a ~a: ~a\n" id (if ok "ok" "FAILED") (or core-msg (format "~a" (cadr v))))
+    (unless ok (bad! "control ~a: want ~a, got ~a ~a" id want (cadr v) (or core-msg ""))))
+  (reverse problems))
+
 ;; ---------------------------------------------------------------- mutants
 ;; each patch must turn the named suite red on a scratch copy of the tree
 (define mutants
@@ -642,7 +730,10 @@
     ;; G2S-04a: G-READ (dsl-read drops an and conjunct; the Shen reader reverses enum cases; dsl-read
     ;; swaps a defn's first two clauses; dsl-read's printer nests a 3-conjunct and) and the bridge
     ;; (the type-error text, the inference-budget mapping, the sentinel requirement dropped)
-    ("RD-1" gread) ("RD-2" gread) ("RD-3" gread) ("RD-7" gread) ("SB-1" bridge) ("SB-2" bridge) ("SB-3" bridge)))
+    ("RD-1" gread) ("RD-2" gread) ("RD-3" gread) ("RD-7" gread) ("SB-1" bridge) ("SB-2" bridge) ("SB-3" bridge)
+    ;; G2S-04b: dsl-read's typed core (coverage dropped; the call-cycle check dropped; the K-IR
+    ;; availability check dropped), each red on suite core's controls
+    ("RD-4" core) ("RD-5" core) ("DV-1" core)))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
@@ -689,7 +780,7 @@
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir c7 doc int64 text printer sound gread bridge mutants))
+  (define all '(version kx kir c7 doc int64 text printer sound gread bridge core mutants))
   (define problems
     (append*
      (for/list ([s (if suite (list suite) all)])
@@ -705,6 +796,7 @@
          [(sound) (suite-sound gen)]
          [(gread) (suite-gread gen)]
          [(bridge) (suite-bridge gen)]
+         [(core) (suite-core gen)]
          [(mutants) (suite-mutants)]
          [else (list (format "unknown suite ~a" s))]))))
   (delete-directory/files gen)

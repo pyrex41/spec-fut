@@ -1,0 +1,11 @@
+--- a/compiler/lang/dsl-read.rkt
++++ b/compiler/lang/dsl-read.rkt
+@@ -307,7 +307,7 @@
+          => (lambda (f)
+               (unless (= (length args) (length (fn-args f))) (fail "~a takes ~a arguments: ~a" h (length (fn-args f)) (short e)))
+               (inline cx f (for/list ([a args] [ty (fn-args f)]) (ex cx env a (tclass (ctx-tys cx) ty)))))]
+-        [(not (defn-admissible? (ctx-t cx) h))
++        [#f
+          (fail "~a has no K-IR availability (construct table operators~a; DV-1)" h (if (memq h (table-banned (ctx-t cx))) ", banned in defn" ""))]
+         [else
+          (match (cons h args)

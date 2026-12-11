@@ -107,7 +107,9 @@
         [ "KX-1" "KX-2" "EM-LP1" "SG-1" "DF-1" "SM-0" "TXT-1" "PR-1" "KS-1" "KS-2"
           # G2S-04a: G-READ mutants (RD-1/3/7 on dsl-read.rkt, RD-2 on sir.shen; suite gread) and the
           # shen-bridge mapping mutants (SB-1..3; suite bridge)
-          "RD-1" "RD-2" "RD-3" "RD-7" "SB-1" "SB-2" "SB-3" ];
+          "RD-1" "RD-2" "RD-3" "RD-7" "SB-1" "SB-2" "SB-3"
+          # G2S-04b: dsl-read's typed core (RD-4 coverage, RD-5 call cycle, DV-1 K-IR availability; suite core)
+          "RD-4" "RD-5" "DV-1" ];
       # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
       g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3" ];
       # G2S-11: the synthetic C7 module specs/c7-shaped.g2s.shen (spec-source), typed and linted by
@@ -121,6 +123,9 @@
         ./specs/c7-shaped.g2s.shen
         # G2-19: g2s-decl.rkt's L4.2 judgments are q-import's (compiler/q-import.rkt, checked)
         ./compiler/q-import.rkt
+        # G2S-04b: suite core compares dsl-read's typed core of lang/shen/kx/gread/ledger-core.g2s.shen
+        # with kir-sig's parse of specs/ledger.json.
+        ./specs/ledger.json
       ] ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
@@ -284,6 +289,9 @@
         # runs none of them (checks.db-sandbox does).
         # G2-27: checks/q-ni-project.rkt (untrusted) and its three fixtures (out) are classified in
         # tcb-report.sh and listed here (qNiProject) for its existence test only; query runs them.
+        # G2S-04b: dsl-read.rkt's S-IR -> typed core (raco list unchanged: dsl-read, g2s-kx);
+        # lang/shen/kx/gread/ledger-core.g2s.shen (out) is in the .shen fileFilter; RD-4/RD-5/DV-1
+        # are in g2sKxMutants; suite core (and those mutants) run in checks.g2s.
         kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -467,6 +475,9 @@
         # every synthetic module, two runs, source sha256 and form counts printed, reader-pair size vs
         # the 2.5k trigger), suite bridge (SB-1..3 live through shen-bridge.rkt), and the mutants
         # RD-1/2/3/7 (gread) and SB-1/2/3 (bridge). Every Shen leg goes through shen-bridge.rkt (G2S-R1).
+        # G2S-04b: suite core (dsl-read's typed core: the ledger fixture vs kir-sig's parse of
+        # specs/ledger.json, every corpus defn covered or rejected, controls RD-4/RD-5/DV-1) and its
+        # mutants RD-4/RD-5/DV-1.
         g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch ] [] ''
           racket compiler/lang/g2s-kx.rkt
         '';
