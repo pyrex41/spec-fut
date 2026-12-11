@@ -6,15 +6,14 @@ check-ledger.sh {ReceiptB,FinalF,-1}=Call(0,0,0,9223372036854775807) and
 {ReceiptB,FrozenF,-1}=Call(1,0,0,1) (4fa3461 :66, :69). Applied by g1-mutants.
 
 diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
-index 1e13e19..7673731 100644
 --- a/compiler/kir-interp.rkt
 +++ b/compiler/kir-interp.rkt
-@@ -134,7 +134,7 @@
+@@ -136,7 +136,7 @@
                            (kvec-cells (term-value (expect (k-eval D s u env then-path) 'array))))
-                         (list ((dom-lit D) id))))
-               (lambda (else-path)
--                (append (state-of s env) (list ((dom-lit D) (sig-reject s)))))))
-+                (append (state-of s env) (list ((dom-lit D) (sub1 (sig-reject s))))))))
+                         (list ((dom-lit D) id))
+                         (for/list ([o outs]) (term-value (expect (k-eval D s o env then-path) 'int)))))
+-              (lambda (else-path) (reject-frame D s env))))
++              (lambda (else-path) (append (state-of s env) (map (dom-lit D) (cons (sub1 (sig-reject s)) (sig-tail-rejects s)))))))
  
- ;; First clause whose id equals the selector; no match -> unchanged state and reject.
- (define (k-step D s clauses env [path #t])
+ ;; The unchanged state, the reject tag, and every O/E word's reject value.
+ (define (reject-frame D s env)

@@ -4,12 +4,11 @@ and fails unless it is reported NOT KILLED; the check owner's must-fail control
 copies it over M1.patch in a scratch tree, and g1-mutants must then go red.
 
 diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
-index 1e13e19..d7aa7d0 100644
 --- a/compiler/kir-interp.rkt
 +++ b/compiler/kir-interp.rkt
-@@ -136,7 +136,7 @@
-               (lambda (else-path)
-                 (append (state-of s env) (list ((dom-lit D) (sig-reject s)))))))
+@@ -142,7 +142,7 @@
+ (define (reject-frame D s env)
+   (append (state-of s env) (map (dom-lit D) (cons (sig-reject s) (sig-tail-rejects s)))))
  
 -;; First clause whose id equals the selector; no match -> unchanged state and reject.
 +;; First clause whose id equals the selector; no match -> the unchanged state and reject.
