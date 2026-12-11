@@ -11,6 +11,7 @@
 
 (provide schema-check
          no-zero-date-literal
+         no-int-slash
          no-is-null-on-not-null
          no-pii-leak
          context-isolation
@@ -55,6 +56,22 @@
                [(zero-date-literal? x)
                 (reject "no-zero-date-literal" ast (format "zero-date literal ~s (MySQL 1525 under S0)" x))]))
        (term 'q-zero-date-ok #t)))
+
+;; Rule:No-Int-Slash (G2-21′; G2-DESIGN §2 "Q-IR has no `/` on ints", §6.2; Critic C14, QM-29).
+;; Integer `/` means different things per engine (MySQL decimal 7/2 = 3.5000, PG and SQLite
+;; truncation), so Q-IR has no `/`: a form headed by `/` anywhere in a query is rejected, before
+;; typing would call it an unknown operator. Integer division, when it is added, is its own
+;; operator with a defined sign convention.
+(define (int-slash-form? x)
+  (and (pair? x) (eq? (op-sym (car x)) '/)))
+
+(define-rule (no-int-slash G recur) (list 'no-int-slash ast) ()
+  => (begin
+       (let walk ([x ast])
+         (when (int-slash-form? x)
+           (reject "no-int-slash" ast (format "integer `/` in a query: ~s (Q-IR has no `/`)" x)))
+         (when (pair? x) (walk (car x)) (walk (cdr x))))
+       (term 'q-int-slash-ok #t)))
 
 ;; Rule:No-Is-Null-On-Not-Null (G2-20; G2-DESIGN §3.2, Critic C18, amendment A9).
 ;; is-null / not-null may test only a column whose DERIVED nullability, in the
@@ -147,13 +164,14 @@
 
 (define-rule (check-query G recur) (list 'check-query scope ast schema params)
   ([_zd <- G (list 'no-zero-date-literal ast) 'q-zero-date-ok]
+   [_is <- G (list 'no-int-slash ast) 'q-int-slash-ok]
    [cols <- G (list 'schema-check ast schema params) 'q-cols]
    [_nn <- G (list 'no-is-null-on-not-null ast schema params) 'q-null-test-ok]
    [_pii <- G (list 'no-pii-leak scope (term-value cols) ast schema) 'q-pii-ok]
    [_iso <- G (list 'context-isolation scope ast schema params) 'q-isolation-ok])
   => (term 'q-verified (term-value cols)))
 
-(define q-rules (list check-query no-zero-date-literal schema-check no-is-null-on-not-null no-pii-leak context-isolation))
+(define q-rules (list check-query no-zero-date-literal no-int-slash schema-check no-is-null-on-not-null no-pii-leak context-isolation))
 (define derive-query (make-judgment q-rules))
 
 (define (check-query-policy scope ast schema params)
@@ -322,4 +340,13 @@
     (for ([d '("0000-00-00" "2024-00-10" "2024-05-00" "0000-00-00 00:00:00")])
       (check-equal? (rule-of "admin" `(filter (= "label" ,d) (scan "items"))) "no-zero-date-literal" d)))
   (test-case "QM-27 twin: a valid date literal is not a zero date"
-    (check-equal? (rule-of "admin" '(filter (= "label" "2024-05-01") (scan "items"))) "schema-check")))
+    (check-equal? (rule-of "admin" '(filter (= "label" "2024-05-01") (scan "items"))) "schema-check"))
+
+  ;; 12. QM-29: an integer `/` anywhere in a query (a predicate, a nested relation) is rejected
+  ;;     by no-int-slash, before typing would call `/` an unknown operator.
+  (test-case "QM-29 integer slash rejected by no-int-slash"
+    (check-equal? (rule-of "admin" '(filter (= (/ "score" 2) 1) (scan "items"))) "no-int-slash")
+    (check-equal? (rule-of "admin" '(project ("id") (filter (> "/" 1) (filter (= ("/" "owner" 3) 0) (scan "items")))))
+                  "no-int-slash"))
+  (test-case "QM-29 twin: a query with no `/` form is not this rule's"
+    (check-equal? (rule-of "admin" '(filter (= "score" 2) (scan "items"))) 'pass)))

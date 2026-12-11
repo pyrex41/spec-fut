@@ -8,7 +8,7 @@ Applied in a scratch copy by checks/check-q-mutants.sh.
 
 --- a/compiler/q-core.rkt
 +++ b/compiler/q-core.rkt
-@@ -505,7 +505,7 @@
+@@ -502,7 +502,7 @@
             (set! all-conds (cons (&& cond (! (= (list-ref (krow-tuple row) tidx) ctx-key))) all-conds))
             row))
         (hash-set! db1 tname (append shared-rows out1-rows))

@@ -79,6 +79,46 @@ static const char *find_query(const char *name) {
   exit(1);
 }
 
+/* G2-21′: typed parameters. The plan spells each parameter TYPE:VALUE with the Q-IR type
+ * (int, bool, text); each is bound with its PostgreSQL type OID (int8, bool, text), never left
+ * for the server to infer. An unknown type is an error. */
+#define OID_BOOL 16
+#define OID_INT8 20
+#define OID_TEXT 25
+static unsigned int param_oid(const char *spec, size_t n) {
+  if (n == 3 && strncmp(spec, "int", 3) == 0) return OID_INT8;
+  if (n == 4 && strncmp(spec, "bool", 4) == 0) return OID_BOOL;
+  if (n == 4 && strncmp(spec, "text", 4) == 0) return OID_TEXT;
+  fprintf(stderr, "q_pg_runner: unknown parameter type in %s\n", spec);
+  exit(1);
+}
+
+/* Racket prints booleans #t/#f; PostgreSQL's bool input is t/f. */
+static const char *param_value(unsigned int oid, const char *v) {
+  if (oid == OID_BOOL) {
+    if (strcmp(v, "#t") == 0) return "t";
+    if (strcmp(v, "#f") == 0) return "f";
+  }
+  return v;
+}
+
+/* G2-21′: S0-pg is set per session (PGOPTIONS, checks/lib-s0-pg.sh) and asserted in THIS session:
+ * S0_PG_CHECK must be set and must return the single cell `ok`, else no query runs. */
+static void assert_s0_pg(PGconn *conn) {
+  const char *chk = getenv("S0_PG_CHECK");
+  if (!chk || !chk[0]) die("S0_PG_CHECK is not set (source checks/lib-s0-pg.sh)");
+  PGresult *res = PQexec(conn, chk);
+  if (PQresultStatus(res) != PGRES_TUPLES_OK || PQntuples(res) != 1 || PQnfields(res) != 1) {
+    fprintf(stderr, "q_pg_runner: S0-pg check failed: %s\n", PQerrorMessage(conn));
+    exit(1);
+  }
+  if (strcmp(PQgetvalue(res, 0, 0), "ok") != 0) {
+    fprintf(stderr, "q_pg_runner: %s\n", PQgetvalue(res, 0, 0));
+    exit(1);
+  }
+  PQclear(res);
+}
+
 static int cmp_str_ptr(const void *a, const void *b) {
   const char *const *sa = (const char *const *)a;
   const char *const *sb = (const char *const *)b;
@@ -98,6 +138,7 @@ int main(int argc, char **argv) {
     PQfinish(conn);
     return 1;
   }
+  assert_s0_pg(conn);
 
   FILE *pf = fopen(argv[3], "r");
   if (!pf) die("cannot open plan file");
@@ -128,15 +169,17 @@ int main(int argc, char **argv) {
     if (ntoks != 3 + nparams || nparams > 60) die("plan parameter count mismatch");
 
     const char *param_values[60];
+    unsigned int param_types[60];
     for (int i = 0; i < nparams; i++) {
       const char *spec = toks[3 + i];
       const char *colon = strchr(spec, ':');
       if (!colon) die("malformed param spec");
-      param_values[i] = colon + 1;
+      param_types[i] = param_oid(spec, (size_t)(colon - spec));
+      param_values[i] = param_value(param_types[i], colon + 1);
     }
 
     const char *sql = find_query(qname);
-    PGresult *res = PQexecParams(conn, sql, nparams, NULL,
+    PGresult *res = PQexecParams(conn, sql, nparams, nparams > 0 ? param_types : NULL,
                                  nparams > 0 ? param_values : NULL,
                                  NULL, NULL, 0);
     if (PQresultStatus(res) != PGRES_TUPLES_OK) {

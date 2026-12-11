@@ -248,11 +248,20 @@
 # no-is-null-on-not-null and no-zero-date-literal are q-rules.rkt (support-q). The NULL corpus
 # checks/qnull/*.json is test input (`out`); its differential runs in checks.query (SQLite),
 # checks.postgres (PostgreSQL) and checks.q-mutants (QM-01, QM-02, QM-27, QM-28).
+# G2-21′ (G2-DAG-PG row G2-21′; Postgres-first, RATIFY 2026-12-11): the SQL renderer moves out of
+# q-core.rkt (trusted-q) into compiler/q-render.rkt, class `checked`: its differential is
+# checks/check-postgres.sh (checks.postgres: Q-conc == PostgreSQL == SQLite on queries.json and the
+# NULL corpus, and the typed round trip of the q-import fixture with probes and CHECK set derived
+# from q-import alone by checks/pg-typed-diff.rkt, untrusted), its mutant checks/mutants/QM-10p.patch
+# (QM-10′, int unsigned rendered integer with no __range CHECK). The dialect record keeps pg and
+# sqlite. q-compiler.rkt (trusted-q) gains the --pg-typed driver; q-rules.rkt (support-q) gains
+# no-int-slash (QM-29). TCB-Q falls by the renderer's lines. checks/lib-s0-pg.sh (S0-pg) is a
+# script of the postgres check, like checks/lib-s0.sh, and is not a classified module.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
-#                              declared context key (G2-27; was tenant NI) and SQL
-#                              rendering. Until G2-05 it also held both Q-IR
+#                              declared context key (G2-27; was tenant NI); SQL
+#                              rendering until G2-21′ (now q-render.rkt, checked). Until G2-05 it also held both Q-IR
 #                              evaluators (symbolic eval-krel and the concrete
 #                              oracle eval-q-concrete); the whole module is still
 #                              counted
@@ -361,6 +370,7 @@ checked compiler/lang/dsl-read.rkt compiler/lang/g2s-kx.rkt checks/mutants/RD-1.
 checked lang/shen/kernel/sir.shen compiler/lang/g2s-kx.rkt checks/mutants/RD-2.patch
 checked lang/shen/sir-eval/machine.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-1.patch
 checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
+checked compiler/q-render.rkt checks/check-postgres.sh checks/mutants/QM-10p.patch
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
@@ -536,6 +546,7 @@ untrusted nix/thorn-run.sh
 untrusted checks/check-g2s-toolchain.sh
 untrusted checks/check-g2s-thorn.sh
 untrusted checks/q-import-diff.rkt
+untrusted checks/pg-typed-diff.rkt
 untrusted checks/q-ni-project.rkt
 out checks/q-ni-project.schema.json
 out checks/q-ni-project.queries.json

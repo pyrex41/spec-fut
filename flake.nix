@@ -44,6 +44,10 @@
         ./specs/q-schema.json ./specs/queries.json ./compiler/q-schema.rkt ./compiler/q-core.rkt
         ./compiler/q-interp.rkt ./compiler/q-dom.rkt ./compiler/q-rules.rkt ./compiler/q-datalog.rkt ./compiler/q-compiler.rkt
         ./compiler/sequent.rkt ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ./compiler/store-schema.rkt
+        # G2-21′: the SQL renderer split from q-core (checked; differential postgres, mutant QM-10p),
+        # and q-import with its fixture, which q-compiler --pg-typed (typed PG DDL) and q-render's
+        # unit tests read.
+        ./compiler/q-render.rkt ./compiler/q-import.rkt ./compiler/test-fixtures/q-import-schema.json
       ] ++ qNiProject;
       # G2-27: the project non-interference fixture (FG-shaped, synthetic; lane rule) and its untrusted
       # harness. query runs it (check-query.sh step 2b), q-mutants uses it as QM-17's catcher, and
@@ -70,10 +74,12 @@
       sqliteDeps = p: [ p.sqlite ]
         ++ nixpkgs.lib.optional (p.sqlite ? dev) p.sqlite.dev
         ++ nixpkgs.lib.optional (p.sqlite ? bin) p.sqlite.bin;
-      pgDeps = p: [ p.postgresql ]
-        ++ nixpkgs.lib.optional (p.postgresql ? dev) p.postgresql.dev
-        ++ nixpkgs.lib.optional (p.postgresql ? lib) p.postgresql.lib
-        ++ nixpkgs.lib.optional (p.postgresql ? pg_config) p.postgresql.pg_config;
+      # G2-21′ (RATIFY 2026-12-11 Q2): the target is PostgreSQL 19, pinned to one major (nixpkgs
+      # postgresql_19, 19.0 in the pinned input); checks/lib-s0-pg.sh asserts server_version_num major 19.
+      pgDeps = p: [ p.postgresql_19 ]
+        ++ nixpkgs.lib.optional (p.postgresql_19 ? dev) p.postgresql_19.dev
+        ++ nixpkgs.lib.optional (p.postgresql_19 ? lib) p.postgresql_19.lib
+        ++ nixpkgs.lib.optional (p.postgresql_19 ? pg_config) p.postgresql_19.pg_config;
       # MySQL 8.0 (FG prod is Aurora 3.14.0 = 8.0.46): mysql80 8.0.46 from the pinned nixos-25.11 input.
       mysqlDeps = p: [ nixpkgs-mysql80.legacyPackages.${p.stdenv.hostPlatform.system}.mysql80 ];
       dbSandbox = [ ./nix/db-sandbox.sh ];
@@ -349,6 +355,9 @@
           ./checks/check-kir-lint.rkt
           ./checks/mutants/CV-1.patch
           ./checks/check-codec.sh ./checks/codec-diff.rkt ./checks/mutants/QM-46.patch
+          # G2-21′: q-render's differential and mutant, and the round-trip harness (classified untrusted),
+          # for tcb-report's existence test only (postgres runs them).
+          ./checks/check-postgres.sh ./checks/mutants/QM-10p.patch ./checks/pg-typed-diff.rkt ./checks/lib-s0-pg.sh
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -418,7 +427,7 @@
         # G2-04: compiler/kir-verify.rkt runs here for its concrete-tree? unit
         # tests (core.rkt's, before core.rkt was folded in), keeping the count.
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
-          [ p.maude ] [] "raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-verify.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-interp.rkt compiler/q-dom.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
+          [ p.maude ] [] "raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-verify.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-interp.rkt compiler/q-dom.rkt compiler/q-core.rkt compiler/q-render.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
           [ p.maude ] [] "sh checks/check-rollout.sh";
         layout = check "layout-check" (layout ++ [ ./checks/check-layout.sh ./checks/check-layout.rkt ]) [] [] "sh checks/check-layout.sh";
@@ -467,7 +476,8 @@
         # project-NI harness (property ni). G2-20 adds QM-01 (NOT U = T) and QM-02
         # (NOT IN ignores NULL members), killed on the NULL corpus in both domains,
         # and QM-27 / QM-28 (the no-zero-date-literal and derived-nullability is-null
-        # bans), killed by the q-rules units. See checks/check-q-mutants.sh.
+        # bans), killed by the q-rules units. G2-21′ adds QM-29 (the no-int-slash judgment
+        # disabled), killed by the q-rules units. See checks/check-q-mutants.sh.
         q-mutants = check "q-mutants-check" (qcore ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./checks)
@@ -476,12 +486,19 @@
           ./checks/mutants/QM-00.patch ./checks/mutants/QM-18.patch ./checks/mutants/qnoop.patch
           ./checks/mutants/QM-17.patch
           ./checks/mutants/QM-01.patch ./checks/mutants/QM-02.patch ./checks/mutants/QM-27.patch ./checks/mutants/QM-28.patch
+          ./checks/mutants/QM-29.patch
         ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
+        # G2-21′ (G2-DAG-PG row G2-21′): S0-pg set per session and asserted (a raw initdb session
+        # must fail it), Q-conc == PostgreSQL 19 == SQLite on queries.json and the NULL corpus with
+        # typed parameters, the typed round trip of the q-import fixture through q-render.rkt
+        # (checked; this is its differential), and QM-10p (QM-10′) killed. See checks/check-postgres.sh.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
           ./checks/q_sqlite_runner.c ./checks/ledger_pg_check.erl
-        ]) ([ p.beam27Packages.erlang p.pkg-config ] ++ pgDeps p ++ sqliteDeps p)
+          # G2-21′: S0-pg, the typed round trip's harness, and QM-10′ (applied with patch in a scratch copy).
+          ./checks/lib-s0-pg.sh ./checks/pg-typed-diff.rkt ./checks/mutants/QM-10p.patch
+        ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.
         # G2-19: then the q-import differential, the QI-1 mutant and the QI-0900 control

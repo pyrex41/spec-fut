@@ -7,7 +7,7 @@ for compiler/q-core.rkt. Applied in a scratch copy by checks/check-q-mutants.sh.
 
 --- a/compiler/q-core.rkt
 +++ b/compiler/q-core.rkt
-@@ -557,6 +557,123 @@
+@@ -554,6 +554,123 @@
    #t)
  
  ;; ---------------------------------------------------------------------------
@@ -128,6 +128,6 @@ for compiler/q-core.rkt. Applied in a scratch copy by checks/check-q-mutants.sh.
 +  rows)
 +
 +;; ---------------------------------------------------------------------------
- ;; Trusted SQL Rendering (Only q-core.rkt renders SQL)
+ ;; SQL rendering lives in q-render.rkt (G2-21′, class checked); this module types and proves.
  ;; ---------------------------------------------------------------------------
  

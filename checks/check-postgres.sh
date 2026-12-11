@@ -22,7 +22,28 @@ fi
 
 export PGHOST="$pgsock"
 export PGPORT=5432
+partA_t0=$(date +%s)
 psql -X -v ON_ERROR_STOP=1 -h "$pgsock" -p 5432 -d postgres -c "CREATE DATABASE ledger;" >/dev/null
+
+# ---------------------------------------------------------------------------
+# S0-pg (G2-21′; checks/lib-s0-pg.sh): the reference session is set PER SESSION through libpq
+# startup options (PGOPTIONS), never in postgresql.conf. A fresh S0-pg session passes the assertion;
+# a fresh raw session (initdb defaults) must fail it, with mismatches on lock_timeout and DateStyle.
+# Every Part A session below gets S0-pg (PGOPTIONS exported), and q_pg_runner asserts it again in
+# its own session (S0_PG_CHECK). Part B (the ledger store) runs without it, as before.
+# ---------------------------------------------------------------------------
+. checks/lib-s0-pg.sh
+s0_pg_assert psql_s0 -h "$pgsock" -p 5432 -d ledger || { echo "FAIL postgres: S0-pg assertion on a psql_s0 session" >&2; exit 1; }
+if raw=$(s0_pg_assert env PGOPTIONS= psql -h "$pgsock" -p 5432 -d ledger); then
+  printf '%s\n' "$raw"; echo "FAIL postgres: raw initdb defaults pass the S0-pg assertion" >&2; exit 1
+fi
+printf '%s\n' "$raw" | sed 's/^/raw: /'
+for v in lock_timeout DateStyle; do
+  printf '%s\n' "$raw" | grep -q "^S0-pg MISMATCH $v: " ||
+    { echo "FAIL postgres: raw defaults gave no value mismatch on $v" >&2; exit 1; }
+done
+echo "PASS S0-pg: set per session and asserted (server $(psql_s0 -XAt -h "$pgsock" -p 5432 -d ledger -c 'SHOW server_version')); raw defaults fail it"
+export PGOPTIONS="$S0_PG_OPTIONS"
 
 # ---------------------------------------------------------------------------
 # Part A: Real PostgreSQL Query Differential Check & CHECK Constraint Qualification
@@ -118,8 +139,85 @@ if command -v sqlite3 >/dev/null 2>&1; then
   "$out/q-sqlite" "$n/qnull.sqlite" "$n/queries_sqlite.sql" "$n/plan.tsv" > "$n/sqlite.out"
   cmp "$n/sqlite.out" "$n/pg.out"
 fi
+# G2-21′ typed round trip over the FG-shaped q-import fixture (synthetic; lane rule, G2-DAG §0.8):
+# q-compiler --pg-typed renders every column (q-render.rkt, checked) into its own database;
+#   (a) information_schema.columns == the rendered map (type, udt, length, precision and scale,
+#       datetime precision, nullability), all 47 columns of the 8 tables;
+#   (b) the `__range` CHECKs in pg_constraint == the set checks/pg-typed-diff.rkt derives from
+#       q-import's types alone (every unsigned and narrow int);
+#   (c) every enum's labels, in pg_enum order, == the declaration order;
+#   (d) every boundary probe (lo, hi, lo-1, hi+1 per int column; 2^31 for int unsigned) gives the
+#       harness's expected outcome (ok, 23514 on <col>__range, or 22003).
+# typed_roundtrip ROOT DB DIR returns 0 (all equal), 1 (a MISMATCH line printed) or 2 (harness).
+F=compiler/test-fixtures/q-import-schema.json
+if command -v sha256sum >/dev/null 2>&1; then FSHA=$(sha256sum "$F" | cut -d' ' -f1); else FSHA=$(shasum -a 256 "$F" | cut -d' ' -f1); fi
+SRC=$(pwd)
+racket checks/pg-typed-diff.rkt "$F" "$FSHA" tenant "$out/typed-x" > "$out/typed-x.out"
+cat "$out/typed-x.out"
+grep -q '^pg-typed-diff: 8 tables, 47 columns, ' "$out/typed-x.out" ||
+  { echo "FAIL postgres: the typed round trip harness did not cover 8 tables / 47 columns" >&2; exit 1; }
+grep -Fxq 'issue.proj_seq_num 2147483648 ok' "$out/typed-x/probe.expected" ||
+  { echo "FAIL postgres: no 2^31 probe on issue.proj_seq_num (int unsigned)" >&2; exit 1; }
+typed_cmp() { # NAME EXPECTED GOT
+  if cmp -s "$2" "$3"; then echo "typed: $1 equal ($(wc -l < "$2" | tr -d ' ') lines)"; return 0; fi
+  diff "$2" "$3" | sed -n -e "s/^< /MISMATCH $1 expected: /p" -e "s/^> /MISMATCH $1 got: /p"
+  return 1
+}
+typed_roundtrip() {
+  root=$1 db=$2 d=$3 x="$out/typed-x" rc=0
+  mkdir -p "$d"
+  psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $db;" || return 2
+  (cd "$root" && racket compiler/q-compiler.rkt --pg-typed "$SRC/$F" "$FSHA" tenant "$d") || return 2
+  psql -X -q -v ON_ERROR_STOP=1 -d "$db" -f "$d/schema_pg_typed.sql" > "$d/load.log" 2>&1 ||
+    { echo "MISMATCH load: $(head -3 "$d/load.log")"; return 1; }
+  LC_ALL=C sort "$d/columns_pg_typed.tsv" > "$d/map.rendered"
+  [ "$(wc -l < "$d/map.rendered" | tr -d ' ')" = 47 ] || { echo "MISMATCH map: not 47 rendered columns"; return 1; }
+  psql -X -A -t -F '	' -v ON_ERROR_STOP=1 -d "$db" -c "SELECT table_name, column_name, data_type, udt_name,
+      coalesce(character_maximum_length::text, '-'), coalesce(numeric_precision::text, '-'),
+      coalesce(numeric_scale::text, '-'), coalesce(datetime_precision::text, '-'), is_nullable
+    FROM information_schema.columns WHERE table_schema = 'public'" | LC_ALL=C sort > "$d/map.catalog" || return 2
+  typed_cmp map "$d/map.rendered" "$d/map.catalog" || rc=1
+  psql -X -A -t -F '	' -v ON_ERROR_STOP=1 -d "$db" -c "SELECT conrelid::regclass::text, conname FROM pg_constraint
+    WHERE contype = 'c' AND conname LIKE '%\_\_range'" | LC_ALL=C sort > "$d/ranges.catalog" || return 2
+  typed_cmp ranges "$x/ranges.expected" "$d/ranges.catalog" || rc=1
+  psql -X -A -t -F '	' -v ON_ERROR_STOP=1 -d "$db" -c "SELECT c.table_name, c.column_name,
+      string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder)
+    FROM information_schema.columns c JOIN pg_type t ON t.typname = c.udt_name JOIN pg_enum e ON e.enumtypid = t.oid
+    WHERE c.table_schema = 'public' GROUP BY 1, 2" | LC_ALL=C sort > "$d/enums.catalog" || return 2
+  typed_cmp enums "$x/enums.expected" "$d/enums.catalog" || rc=1
+  psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$db" -f "$x/probe.sql" > "$d/probe.got" || return 2
+  typed_cmp probe "$x/probe.expected" "$d/probe.got" || rc=1
+  return $rc
+}
+trc=0
+typed_roundtrip "$SRC" fg_typed "$out/typed" || trc=$?
+[ $trc -eq 0 ] || { echo "FAIL postgres: typed round trip (rc=$trc)" >&2; exit 1; }
+echo "PASS typed round trip: $(sed 's/^pg-typed-diff: //' "$out/typed-x.out")"
+
+# QM-10′ (checks/mutants/QM-10p.patch): `int unsigned` rendered `integer` with no `__range` CHECK, in
+# a scratch copy (patch -F0, exactly its one target file). The round trip must go red on the 2^31
+# probe of issue.proj_seq_num and on the missing proj_seq_num__range; anything else fails the check.
+M="$out/qm10"
+mkdir -p "$M"
+cp -R compiler checks specs "$M/"
+chmod -R u+w "$M"
+(cd "$M" && patch -p1 -F0 -N -s < "$SRC/checks/mutants/QM-10p.patch") || { echo "FAIL postgres: QM-10p.patch does not apply" >&2; exit 1; }
+[ "$(diff -rq "$SRC/compiler" "$M/compiler"; diff -rq "$SRC/checks" "$M/checks")" = "Files $SRC/compiler/q-render.rkt and $M/compiler/q-render.rkt differ" ] ||
+  { echo "FAIL postgres: QM-10p.patch changed more than compiler/q-render.rkt" >&2; exit 1; }
+mrc=0
+typed_roundtrip "$M" fg_typed_qm10 "$out/typed-qm10" > "$out/qm10.out" 2>&1 || mrc=$?
+sed 's/^/  QM-10p: /' "$out/qm10.out" | head -20
+if [ $mrc -eq 1 ] && grep -Fxq 'MISMATCH probe got: issue.proj_seq_num 2147483648 22003 -' "$out/qm10.out" \
+   && grep -q '^MISMATCH ranges expected: issue	proj_seq_num__range$' "$out/qm10.out"; then
+  echo "KILLED QM-10p (QM-10′): the 2^31 row on int unsigned goes red in the typed round trip"
+else
+  echo "FAIL postgres: NOT KILLED QM-10p (rc=$mrc)" >&2; exit 1
+fi
+
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
+echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p)"
+unset PGOPTIONS
 
 # ---------------------------------------------------------------------------
 # Part B: Real PostgreSQL ledger_store_pg.erl End-to-End & Split-Brain Fencing

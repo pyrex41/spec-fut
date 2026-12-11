@@ -1,0 +1,16 @@
+QM-29 (G2-DAG-PG row G2-21′; G2-DAG G2-21, Critic C14): the `no-int-slash` judgment disabled
+(compiler/q-rules.rkt: int-slash-form? never holds). Caught by the q-rules unit "QM-29 integer
+slash rejected by no-int-slash": the `/` query is then rejected by typing (rule schema-check)
+instead of by the ban. Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-29).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -63,7 +63,7 @@
+ ;; typing would call it an unknown operator. Integer division, when it is added, is its own
+ ;; operator with a defined sign convention.
+ (define (int-slash-form? x)
+-  (and (pair? x) (eq? (op-sym (car x)) '/)))
++  (and #f (pair? x) (eq? (op-sym (car x)) '/)))
+ 
+ (define-rule (no-int-slash G recur) (list 'no-int-slash ast) ()
+   => (begin

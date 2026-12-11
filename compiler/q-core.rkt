@@ -8,8 +8,7 @@
          "diagnostics.rkt"
          "q-schema.rkt"
          "q-interp.rkt"
-         (only-in "q-dom.rkt" make-Q-sym)
-         (prefix-in store: "store-schema.rkt"))
+         (only-in "q-dom.rkt" make-Q-sym))
 
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 15000)))
@@ -22,12 +21,10 @@
          query-contains-fixpoint?
          query-contains-group-sum?
          verify-q-equiv
-         verify-noninterference
-         render-sql-ddl
-         render-sql-query)
+         verify-noninterference)
 
-;; Q-IR typing, the Q-sym proofs (bag equivalence, non-interference over a declared context key) and
-;; the SQL renderer. The meaning of a query is q-interp.rkt, run here under
+;; Q-IR typing and the Q-sym proofs (bag equivalence, non-interference over a declared context key);
+;; the SQL renderer is q-render.rkt (G2-21′). The meaning of a query is q-interp.rkt, run here under
 ;; Q-sym (q-dom.rkt); since G2-05 this module has no evaluator of its own.
 
 (define q-hi (sub1 (expt 2 63)))
@@ -557,335 +554,8 @@
   #t)
 
 ;; ---------------------------------------------------------------------------
-;; Trusted SQL Rendering (Only q-core.rkt renders SQL)
+;; SQL rendering lives in q-render.rkt (G2-21′, class checked); this module types and proves.
 ;; ---------------------------------------------------------------------------
-
-(define (sql-type-name type dialect)
-  (case dialect
-    [(pg) (case type [(int) "BIGINT"] [(bool) "BOOLEAN"] [(text) "TEXT"])]
-    [(sqlite) (case type [(int) "INTEGER"] [(bool) "INTEGER"] [(text) "TEXT"])]
-    [else (error 'q-core "unsupported SQL dialect: ~s" dialect)]))
-
-(define (render-col-check col-name check)
-  (if (not check)
-      ""
-      (let ([clauses
-             (for/list ([op '(min max gt lt)] #:when (hash-has-key? check op))
-               (define bound (hash-ref check op))
-               (case op
-                 [(min) (format "~a >= ~a" col-name bound)]
-                 [(max) (format "~a <= ~a" col-name bound)]
-                 [(gt) (format "~a > ~a" col-name bound)]
-                 [(lt) (format "~a < ~a" col-name bound)]))])
-        (format " CHECK (~a)" (string-join clauses " AND ")))))
-
-(define (render-sql-ddl schema dialect)
-  (unless (memq dialect '(pg sqlite))
-    (error 'q-core "unsupported SQL dialect: ~s" dialect))
-  (define table-ddls
-    (for/list ([tbl (q-schema-tables schema)])
-      (define tname (q-table-name tbl))
-      (unless (valid-ident? tname) (error 'q-core "invalid table name: ~s" tname))
-      (define col-defs
-        (for/list ([c (q-table-cols tbl)])
-          (define cname (q-col-name c))
-          (unless (valid-ident? cname) (error 'q-core "invalid column name: ~s" cname))
-          (string-append
-           "  " cname " " (sql-type-name (q-col-type c) dialect)
-           (if (q-col-not-null? c) " NOT NULL" "")
-           (if (q-col-pk? c) " PRIMARY KEY" "")
-           (if (and (eq? dialect 'sqlite) (eq? (q-col-type c) 'bool))
-               (format " CHECK (~a IN (0, 1))" cname)
-               "")
-           (render-col-check cname (q-col-check c)))))
-      (format "CREATE TABLE IF NOT EXISTS ~a (\n~a\n);\n"
-              tname
-              (string-join col-defs ",\n"))))
-  (string-append
-   (apply string-append table-ddls)
-   (if (eq? dialect 'pg)
-       (string-append "\n" store:schema)
-       "")))
-
-(define (render-param-token idx dialect)
-  (case dialect
-    [(pg) (format "$~a" idx)]
-    [(sqlite) (format "?~a" idx)]))
-
-(define (render-sql-lit v dialect)
-  (cond
-    [(exact-integer? v)
-     (unless (<= q-lo v q-hi) (error 'q-core "integer literal out of range: ~a" v))
-     (~a v)]
-    [(boolean? v)
-     (case dialect
-       [(pg) (if v "TRUE" "FALSE")]
-       [(sqlite) (if v "1" "0")])]
-    [else (error 'q-core "runtime string literals must be bind parameters, got: ~s" v)]))
-
-(define (render-sql-expr expr param-idx-map dialect resolve-sql-col)
-  (match expr
-    [(? boolean? b) (render-sql-lit b dialect)]
-    [(? exact-integer? n) (render-sql-lit n dialect)]
-    [(list (app op-sym 'param) name _type)
-     (define n (if (symbol? name) (symbol->string name) name))
-     (render-param-token (hash-ref param-idx-map n) dialect)]
-    ['null "NULL"]
-    [(list (app op-sym (and o (or 'is-null 'not-null))) a)
-     (format "(~a IS ~aNULL)" (render-sql-expr a param-idx-map dialect resolve-sql-col) (if (eq? o 'is-null) "" "NOT "))]
-    [(list (app op-sym 'in) a (? list? ms))
-     (format "(~a IN (~a))" (render-sql-expr a param-idx-map dialect resolve-sql-col)
-             (string-join (for/list ([m ms]) (render-sql-expr m param-idx-map dialect resolve-sql-col)) ", "))]
-    [(list (app op-sym 'not) a)
-     (format "(NOT ~a)" (render-sql-expr a param-idx-map dialect resolve-sql-col))]
-    [(list (app op-sym 'and) a b)
-     (format "(~a AND ~a)"
-             (render-sql-expr a param-idx-map dialect resolve-sql-col)
-             (render-sql-expr b param-idx-map dialect resolve-sql-col))]
-    [(list (app op-sym 'or) a b)
-     (format "(~a OR ~a)"
-             (render-sql-expr a param-idx-map dialect resolve-sql-col)
-             (render-sql-expr b param-idx-map dialect resolve-sql-col))]
-    [(list (app op-sym op) a b)
-     #:when (memq op '(= != < <= > >=))
-     (define sql-op (if (eq? op '!=) "<>" (symbol->string op)))
-     (format "(~a ~a ~a)"
-             (render-sql-expr a param-idx-map dialect resolve-sql-col)
-             sql-op
-             (render-sql-expr b param-idx-map dialect resolve-sql-col))]
-    [ref (resolve-sql-col ref)]))
-
-(define (render-sql-query q schema params dialect)
-  (unless (memq dialect '(pg sqlite))
-    (error 'q-core "unsupported SQL dialect: ~s" dialect))
-  (assert-concrete-ast! q)
-  (define norm-params (normalize-params params))
-  ;; Full schema & type check before emitting a single byte of SQL.
-  (void (infer-q-schema q schema norm-params))
-  (define param-idx-map
-    (for/hash ([p norm-params] [i (in-naturals 1)])
-      (values (car p) i)))
-  (define alias-counter (box 0))
-  (define (fresh-alias prefix)
-    (define n (unbox alias-counter))
-    (set-box! alias-counter (add1 n))
-    (format "_~a~a" prefix n))
-  (define ctes (box '()))
-  (define (add-cte! name col-names base-sql step-sql)
-    (set-box! ctes (append (unbox ctes) (list (list name col-names base-sql step-sql)))))
-
-  (define (join-col-sql-map lcols rcols lalias ralias)
-    (define out-cols (join-output-cols lcols rcols))
-    (define nleft (length lcols))
-    (for/hash ([oc out-cols] [i (in-naturals)])
-      (if (< i nleft)
-          (values (q-col-name oc) (format "~a.~a" lalias (q-col-name (list-ref lcols i))))
-          (values (q-col-name oc) (format "~a.~a" ralias (q-col-name (list-ref rcols (- i nleft))))))))
-
-  (define (render-source node cur-schema)
-    (match node
-      [(list (app op-sym 'scan) tbl)
-       (values tbl (q-table-cols (schema-table cur-schema tbl)))]
-      [(list (app op-sym 'fixpoint) name base step)
-       (define-values (sql cols) (render-node node cur-schema))
-       ;; fixpoint hoists itself into CTE `name`, so it can be scanned directly by table name
-       (void sql)
-       (values name cols)]
-      [_
-       (define-values (sql cols) (render-node node cur-schema))
-       (values (format "(~a)" sql) cols)]))
-
-  (define (render-flat-join kind lhs rhs on-pred maybe-filter maybe-proj cur-schema)
-    (define-values (lsrc lcols) (render-source lhs cur-schema))
-    (define-values (rsrc rcols) (render-source rhs cur-schema))
-    (define lalias (fresh-alias "l"))
-    (define ralias (fresh-alias "r"))
-    (define out-cols (join-output-cols lcols rcols))
-    (define col-map (join-col-sql-map lcols rcols lalias ralias))
-    (define on-sql
-      (render-sql-expr on-pred param-idx-map dialect
-                       (lambda (ref)
-                         (define-values (side _idx c) (resolve-join-col ref lcols rcols))
-                         (format "~a.~a" (if (eq? side 'left) lalias ralias) (q-col-name c)))))
-    (define where-sql
-      (if maybe-filter
-          (format " WHERE ~a"
-                  (render-sql-expr maybe-filter param-idx-map dialect
-                                   (lambda (ref)
-                                     (define-values (_ c) (resolve-single-col ref out-cols))
-                                     (hash-ref col-map (q-col-name c)))))
-          ""))
-    (define-values (select-list final-cols)
-      (if maybe-proj
-          (let ([specs (for/list ([it maybe-proj])
-                         (define-values (idx c) (parse-project-item it out-cols))
-                         (cons (q-col-name (list-ref out-cols idx)) c))])
-            (values (string-join
-                     (for/list ([s specs])
-                       (format "~a AS ~a" (hash-ref col-map (car s)) (q-col-name (cdr s))))
-                     ", ")
-                    (map cdr specs)))
-          (values (string-join
-                   (for/list ([oc out-cols])
-                     (format "~a AS ~a" (hash-ref col-map (q-col-name oc)) (q-col-name oc)))
-                   ", ")
-                  out-cols)))
-    (values (format "SELECT ~a FROM ~a AS ~a ~a JOIN ~a AS ~a ON ~a~a"
-                    select-list lsrc lalias (if (eq? kind 'left-join) "LEFT" "INNER") rsrc ralias on-sql where-sql)
-            final-cols))
-
-  (define (render-node node cur-schema)
-    (match node
-      [(list (app op-sym 'scan) tbl)
-       (define cols (q-table-cols (schema-table cur-schema tbl)))
-       (values (format "SELECT ~a FROM ~a" (string-join (map q-col-name cols) ", ") tbl)
-               cols)]
-      ;; Flat join forms keep recursive CTE references directly in FROM/JOIN (no subquery).
-      [(list (app op-sym 'project) items (list (app op-sym (and k (or 'join 'left-join))) lhs rhs on-pred))
-       (render-flat-join k lhs rhs on-pred #f items cur-schema)]
-      [(list (app op-sym 'project) items (list (app op-sym 'filter) fpred (list (app op-sym (and k (or 'join 'left-join))) lhs rhs on-pred)))
-       (render-flat-join k lhs rhs on-pred fpred items cur-schema)]
-      [(list (app op-sym 'filter) fpred (list (app op-sym (and k (or 'join 'left-join))) lhs rhs on-pred))
-       (render-flat-join k lhs rhs on-pred fpred #f cur-schema)]
-      [(list (app op-sym (and k (or 'join 'left-join))) lhs rhs on-pred)
-       (render-flat-join k lhs rhs on-pred #f #f cur-schema)]
-      [(list (app op-sym 'filter) pred (list (app op-sym 'scan) tbl))
-       (define cols (q-table-cols (schema-table cur-schema tbl)))
-       (define pred-sql
-         (render-sql-expr pred param-idx-map dialect
-                          (lambda (ref)
-                            (define-values (_ c) (resolve-single-col ref cols))
-                            (q-col-name c))))
-       (values (format "SELECT ~a FROM ~a WHERE ~a"
-                       (string-join (map q-col-name cols) ", ")
-                       tbl
-                       pred-sql)
-               cols)]
-      [(list (app op-sym 'filter) pred rel)
-       (define-values (sub-sql cols) (render-node rel cur-schema))
-       (define alias (fresh-alias "f"))
-       (define pred-sql
-         (render-sql-expr pred param-idx-map dialect
-                          (lambda (ref)
-                            (define-values (_ c) (resolve-single-col ref cols))
-                            (format "~a.~a" alias (q-col-name c)))))
-       (values (format "SELECT ~a FROM (~a) AS ~a WHERE ~a"
-                       (string-join (for/list ([c cols]) (format "~a.~a" alias (q-col-name c))) ", ")
-                       sub-sql
-                       alias
-                       pred-sql)
-               cols)]
-      [(list (app op-sym 'project) items (list (app op-sym 'scan) tbl))
-       (define cols (q-table-cols (schema-table cur-schema tbl)))
-       (define specs (for/list ([it items])
-                       (define-values (idx c) (parse-project-item it cols))
-                       (cons (q-col-name (list-ref cols idx)) c)))
-       (values (format "SELECT ~a FROM ~a"
-                       (string-join
-                        (for/list ([s specs])
-                          (define src (car s))
-                          (define dst (q-col-name (cdr s)))
-                          (if (equal? src dst) src (format "~a AS ~a" src dst)))
-                        ", ")
-                       tbl)
-               (map cdr specs))]
-      [(list (app op-sym 'project) items (list (app op-sym 'filter) pred (list (app op-sym 'scan) tbl)))
-       (define cols (q-table-cols (schema-table cur-schema tbl)))
-       (define specs (for/list ([it items])
-                       (define-values (idx c) (parse-project-item it cols))
-                       (cons (q-col-name (list-ref cols idx)) c)))
-       (define pred-sql
-         (render-sql-expr pred param-idx-map dialect
-                          (lambda (ref)
-                            (define-values (_ c) (resolve-single-col ref cols))
-                            (q-col-name c))))
-       (values (format "SELECT ~a FROM ~a WHERE ~a"
-                       (string-join
-                        (for/list ([s specs])
-                          (define src (car s))
-                          (define dst (q-col-name (cdr s)))
-                          (if (equal? src dst) src (format "~a AS ~a" src dst)))
-                        ", ")
-                       tbl
-                       pred-sql)
-               (map cdr specs))]
-      [(list (app op-sym 'project) items rel)
-       (define-values (sub-sql cols) (render-node rel cur-schema))
-       (define alias (fresh-alias "p"))
-       (define specs (for/list ([it items])
-                       (define-values (idx c) (parse-project-item it cols))
-                       (cons (q-col-name (list-ref cols idx)) c)))
-       (values (format "SELECT ~a FROM (~a) AS ~a"
-                       (string-join
-                        (for/list ([s specs])
-                          (format "~a.~a AS ~a" alias (car s) (q-col-name (cdr s))))
-                        ", ")
-                       sub-sql
-                       alias)
-               (map cdr specs))]
-      [(list (app op-sym 'distinct) rel)
-       (define-values (sub-sql cols) (render-node rel cur-schema))
-       (define alias (fresh-alias "d"))
-       (values (format "SELECT DISTINCT ~a FROM (~a) AS ~a"
-                       (string-join (for/list ([c cols]) (format "~a.~a" alias (q-col-name c))) ", ")
-                       sub-sql
-                       alias)
-               cols)]
-      [(list (app op-sym 'group-sum) key-cols sum-col alias-name rel)
-       (define-values (sub-sql cols) (render-node rel cur-schema))
-       (define g-alias (fresh-alias "g"))
-       (define key-specs
-         (for/list ([k key-cols])
-           (define-values (_ c) (col-index-and-spec cols k))
-           (struct-copy q-col c [check #f] [pk? #f])))
-       (define-values (_ scol) (col-index-and-spec cols sum-col))
-       (define sum-cast (if (eq? dialect 'pg) "BIGINT" "INTEGER"))
-       (define key-refs (for/list ([k key-cols]) (format "~a.~a" g-alias k)))
-       (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
-       (values (format "SELECT ~a, CAST(SUM(~a.~a) AS ~a) AS ~a FROM (~a) AS ~a GROUP BY ~a"
-                       (string-join key-refs ", ")
-                       g-alias sum-col sum-cast alias-name
-                       sub-sql g-alias
-                       (string-join key-refs ", "))
-               (append key-specs (list (q-col alias-name 'int #t sum-tags #f #f))))]
-      [(list (app op-sym 'union-all) lhs rhs)
-       (define-values (lsql lcols) (render-node lhs cur-schema))
-       (define-values (rsql rcols) (render-node rhs cur-schema))
-       (define u1 (fresh-alias "u"))
-       (define u2 (fresh-alias "u"))
-       (define lsel (string-join (for/list ([lc lcols])
-                                   (format "~a.~a AS ~a" u1 (q-col-name lc) (q-col-name lc)))
-                                 ", "))
-       (define rsel (string-join (for/list ([lc lcols] [rc rcols])
-                                   (format "~a.~a AS ~a" u2 (q-col-name rc) (q-col-name lc)))
-                                 ", "))
-       (values (format "SELECT ~a FROM (~a) AS ~a UNION ALL SELECT ~a FROM (~a) AS ~a"
-                       lsel lsql u1 rsel rsql u2)
-               lcols)]
-      [(list (app op-sym 'fixpoint) name base step)
-       (define-values (base-sql bcols) (render-node base cur-schema))
-       (define ext-schema (schema-extend cur-schema (q-table name bcols)))
-       (define-values (step-sql _scols) (render-node step ext-schema))
-       (define col-names (map q-col-name bcols))
-       (add-cte! name col-names base-sql step-sql)
-       (values (format "SELECT ~a FROM ~a" (string-join col-names ", ") name)
-               bcols)]))
-
-  (define-values (main-sql _out-cols) (render-node q schema))
-  (define cte-list (unbox ctes))
-  (if (null? cte-list)
-      main-sql
-      (let ([cte-defs
-             (for/list ([entry cte-list])
-               (match-define (list name col-names base-sql step-sql) entry)
-               (format "~a(~a) AS (\n  ~a\n  UNION\n  ~a\n)"
-                       name
-                       (string-join col-names ", ")
-                       base-sql
-                       step-sql))])
-        (format "WITH RECURSIVE ~a\n~a"
-                (string-join cte-defs ",\n")
-                main-sql))))
 
 ;; ---------------------------------------------------------------------------
 ;; Unit Tests
@@ -957,12 +627,7 @@
    (run-q-conc q-gsum concrete-db s (hash "tenant_id" 10))
    (list (list 10 400)))
 
-  ;; 6. SQL rendering uses positional parameters ($1 / ?1) and never interpolates strings
-  (define pg-sql (render-sql-query q-spec s params 'pg))
-  (define sq-sql (render-sql-query q-spec s params 'sqlite))
-  (check-regexp-match #rx"\\$1" pg-sql)
-  (check-regexp-match #rx"\\?1" sq-sql)
-  (check-exn exn:fail? (lambda () (render-sql-query '(filter (= "owner_email" "a@b.c") (scan "accounts")) s '() 'pg)))
+  ;; 6. SQL rendering: moved to q-render.rkt's tests with the renderer (G2-21′).
 
   ;; 7. Non-concrete AST is rejected by the trusted kernel
   (define-symbolic* sym-flag boolean?)
@@ -979,7 +644,6 @@
              (lambda () (normalize-params '(("tenant_id" . int) ("tenant_id" "int")))))
   ;; Entry points accept already-normalized params (q-compiler passes them).
   (check-true (verify-q-equiv q-spec q-opt-ok s norm))
-  (check-regexp-match #rx"\\$1" (render-sql-query q-spec s norm 'pg))
 
   ;; 9. Column lookup returns the named columns (col-index-and-spec arity)
   (check-equal? (map q-col-name (infer-q-schema '(project ("id" "balance") (scan "accounts")) s params))
@@ -1037,9 +701,5 @@
              (lambda () (verify-noninterference
                          `(project ("id") (filter (is-null "r_id") (left-join ,ti (scan "tags") (= (col "r" "item_id") (col "l" "id")))))
                          ns params nctx)))
-  ;; Rendering: nullable DDL, IS [NOT] NULL, IN with NULL, LEFT JOIN.
-  (check-regexp-match #rx"owner INTEGER,\n" (render-sql-ddl ns 'sqlite))
-  (check-regexp-match #rx"\\(owner IN \\(1, NULL\\)\\)" (render-sql-query (items '(in "owner" (1 null))) ns params 'pg))
-  (check-regexp-match #rx"\\(label IS NOT NULL\\)" (render-sql-query (items '(not-null "label")) ns params 'sqlite))
-  (check-regexp-match #rx"LEFT JOIN .* WHERE \\(_r1.id IS NULL\\)"
-                      (render-sql-query `(project ("id") (filter (is-null "r_id") ,lj)) ns params 'pg)))
+  ;; Rendering (nullable DDL, IS [NOT] NULL, IN with NULL, LEFT JOIN): q-render.rkt's tests.
+  (void))

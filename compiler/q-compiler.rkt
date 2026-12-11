@@ -5,14 +5,18 @@
          racket/list
          racket/file
          racket/runtime-path
+         racket/port
          "diagnostics.rkt"
          "q-schema.rkt"
          "q-core.rkt"
+         "q-render.rkt"
+         (only-in "q-import.rkt" import-schema-bytes)
          "q-rules.rkt"
          "q-datalog.rkt")
 
 (provide compile-query-entry
          compile-queries
+         compile-pg-typed
          elaborate-query-entry)
 
 (define-runtime-path default-schema-path "../specs/q-schema.json")
@@ -96,12 +100,36 @@
                    (build-path out-dir "queries_sqlite.sql") #:exists 'replace)
   compiled)
 
+;; G2-21′: typed PostgreSQL DDL from q-import types. The schema file (schema.json format) is bound
+;; to its declared sha256 by q-import; the source MySQL type strings are read from the same bytes
+;; (tinyint(1) renders boolean). Writes schema_pg_typed.sql and columns_pg_typed.tsv (the rendered
+;; map, one tab-separated line per column, see q-render.rkt pg-typed-columns). Returns the tables.
+(define (compile-pg-typed schema-path sha db out-dir)
+  (define bs (call-with-input-file schema-path port->bytes))
+  (define tables (import-schema-bytes bs sha db #f))
+  (define j (with-input-from-bytes bs read-json))
+  (define (raw-type t c)
+    (define cols (hash-ref (hash-ref (hash-ref j 'tables) (string->symbol t)) 'columns))
+    (hash-ref (or (findf (lambda (x) (equal? (hash-ref x 'name #f) c)) cols)
+                  (error 'q-compiler "~a.~a: no source type" t c))
+              'type))
+  (make-directory* out-dir)
+  (display-to-file (render-pg-typed-ddl tables raw-type)
+                   (build-path out-dir "schema_pg_typed.sql") #:exists 'replace)
+  (display-to-file (string-append* (for/list ([r (pg-typed-columns tables raw-type)])
+                                     (string-append (string-join r "\t") "\n")))
+                   (build-path out-dir "columns_pg_typed.tsv") #:exists 'replace)
+  tables)
+
 (define (json-path? s)
   (and (string? s) (string-suffix? s ".json")))
 
 (define (q-compile-cli)
   (define-values (schema-path queries-path out-dir)
     (match (vector->list (current-command-line-arguments))
+      [(list "--pg-typed" schema sha db out)
+       (void (compile-pg-typed schema sha db out))
+       (values #f #f #f)]
       [(list a b c)
        (if (and (json-path? a) (json-path? b))
            (values a b c)
@@ -109,13 +137,14 @@
       [(list queries out)
        (values default-schema-path queries out)]
       [other
-       (error 'q-compiler "usage: q-compiler.rkt [--json] [<schema.json>] <queries.json> <out-dir>, got ~s" other)]))
-  (void (compile-queries schema-path queries-path out-dir)))
+       (error 'q-compiler "usage: q-compiler.rkt [--json] [<schema.json>] <queries.json> <out-dir> | --pg-typed <schema.json> <sha256> <database> <out-dir>, got ~s" other)]))
+  (when schema-path (void (compile-queries schema-path queries-path out-dir))))
 
 (module+ main (run-cli "query-core" q-compile-cli))
 
 (module+ test
   (require rackunit)
+  (define-runtime-path fx "test-fixtures/q-import-schema.json")
   (define tmp (make-temporary-file "q-compile~a" 'directory))
   (dynamic-wind
     void
@@ -135,5 +164,15 @@
       (check-regexp-match #rx"WITH RECURSIVE reachable_org" pg-qs)
       (check-regexp-match #rx"WITH RECURSIVE reachable_org" sq-qs)
       (check-regexp-match #rx"\\$1" pg-qs)
-      (check-regexp-match #rx"\\?1" sq-qs))
+      (check-regexp-match #rx"\\?1" sq-qs)
+      ;; G2-21′ typed DDL: both files, one map line per fixture column (47), and the sha binding.
+      (define typed (build-path tmp "typed"))
+      (define fx-sha (let ([bs (call-with-input-file fx port->bytes)])
+                       (string-append* (for/list ([b (sha256-bytes bs)])
+                                         (string-append (if (< b 16) "0" "") (number->string b 16))))))
+      (check-equal? (length (compile-pg-typed fx fx-sha "tenant" typed)) 8)
+      (check-equal? (length (file->lines (build-path typed "columns_pg_typed.tsv"))) 47)
+      (check-regexp-match #rx"CREATE TYPE \"issue__lessons_learned__enum\" AS ENUM \\('Yes', 'No'\\);"
+                          (file->string (build-path typed "schema_pg_typed.sql")))
+      (check-exn #rx"does not match" (lambda () (compile-pg-typed fx (make-string 64 #\0) "tenant" typed))))
     (lambda () (delete-directory/files tmp))))

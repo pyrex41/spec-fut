@@ -351,7 +351,7 @@
 ;; ---------------------------------------------------------------------------
 
 (module+ test
-  (require rackunit racket/runtime-path "q-core.rkt" "q-rules.rkt" (only-in "q-dom.rkt" run-q-conc))
+  (require rackunit racket/runtime-path "q-core.rkt" "q-render.rkt" "q-rules.rkt" (only-in "q-dom.rkt" run-q-conc))
   (define-runtime-path schema-path "../specs/q-schema.json")
   (define s (load-q-schema schema-path))
   (define rbac-rules

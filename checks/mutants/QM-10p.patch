@@ -1,0 +1,18 @@
+QM-10′ (G2-DAG-PG row G2-21′; G2-DESIGN §6 mutant table, retargeted from MySQL `/` to the PG
+typed DDL): the renderer maps MySQL `int unsigned` to PostgreSQL `integer` with no `__range`
+CHECK (compiler/q-render.rkt pg-int-types). Killed by the typed round trip in
+checks/check-postgres.sh: the probe `issue.proj_seq_num 2147483648` (2^31, a valid int unsigned)
+is rejected with 22003 instead of accepted, and `proj_seq_num__range` is missing. File name
+QM-10p.patch (QM-10′; no prime in file names). Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -390,7 +390,7 @@
+     ((24 #f) "integer" #t)
+     ((24 #t) "integer" #t)
+     ((32 #f) "integer" #f)
+-    ((32 #t) "bigint" #t)
++    ((32 #t) "integer" #f)
+     ((64 #f) "bigint" #f)
+     ((64 #t) "numeric(20,0)" #t)))
+ 
