@@ -364,10 +364,10 @@
           (c7-webhook-dispatch (catches throwable) ins.last-id
             (emit issue-events created (record (issue-id ins.last-id)) (phase legacy-in-tx)))
           \\ [synthetic] LOST-2's continuation write (G8): after a lost tx it runs in autocommit, fails its FK
-          \\ to the rolled-back issue row (1452, fk-missing, a statement-class SqlErr) and is swallowed, so
-          \\ nothing of it persists. (catches sql): a deadlock here is not caught and reaches the tx's on-env
-          \\ arm (409), and dev-wh-deadlock's (catches throwable) replacement does not touch it
-          (swallow (as follow-reporter) (catches sql)
+          \\ to the rolled-back issue row (1452, fk-missing) and is swallowed, so nothing of it persists. The
+          \\ catch is Throwable, as eq's per-template catch: a 1213 here loses the tx (500), a 1205 only the
+          \\ statement (lh-follow-swallowed-deadlock / -lock-wait)
+          (swallow (as follow-reporter) (catches throwable)
             (insert fw issue_followers (values (issue_id ins.last-id) (user_id actor)))))
         (read-one created q-issue-by-id (ins.last-id) (or (fail server-error)))
         (respond 201 created.id (serialize (reported_on f1-ymd) (created_at f2-iso-zulu)))))))
@@ -379,9 +379,13 @@
 (legacy-hole lh-nonactive (ticket tbd) (summary "an INACTIVE (column default), ARCHIVED, IMPORTED, SERVICE_USER or PROCORE_USER row holds the max"))
 (legacy-hole d-g03 (ticket tbd) (summary "another user's draft or a NULL-status row holds the max"))
 (legacy-hole lh-wh-swallowed-deadlock (ticket tbd)
-  (summary "env-outcome wh-swallowed-deadlock: a 1213 at a webhook_events INSERT is caught by the Throwable catch (WebhookEventListener.php:150); the tx is lost, later statements autocommit, the closing commit is no-active-transaction -> 500 (G2-39 probe, trace issues.post.webhook.deadlock-at-event-insert)"))
+  (summary "env-outcome wh-swallowed-deadlock: a 1213 at a webhook_events INSERT or at the orphan UPDATE is caught by the Throwable catch (WebhookEventListener.php:150; SubscriptionOwnership.php:149); the tx is lost, later statements autocommit, the closing commit is no-active-transaction -> 500 (G2-39 probe, trace issues.post.webhook.deadlock-at-event-insert)"))
 (legacy-hole lh-wh-swallowed-lock-wait (ticket tbd)
-  (summary "a 1205 at a webhook_events INSERT is caught by the same catch; only that statement is rolled back (S0 innodb_rollback_on_timeout OFF, an assumption) and the op continues"))
+  (summary "a 1205 at a webhook_events INSERT or at the orphan UPDATE is caught by the same catch; only that statement is rolled back (S0 innodb_rollback_on_timeout OFF, an assumption) and the op continues"))
+(legacy-hole lh-follow-swallowed-deadlock (ticket tbd)
+  (summary "[synthetic, LOST-2] a 1213 at the follower INSERT is caught by its Throwable catch; the tx is lost and the closing commit is no-active-transaction -> 500 (mirrors lh-eq-inherit-deadlock)"))
+(legacy-hole lh-follow-swallowed-lock-wait (ticket tbd)
+  (summary "[synthetic, LOST-2] a 1205 at the follower INSERT is caught by the same catch; only that statement is rolled back and the op continues (mirrors lh-eq-inherit-lock-wait)"))
 (legacy-hole lh-wh-lost-kick (ticket tbd) (summary "a swallowed enqueue failure leaves a pending webhook_events row with no job; nothing re-drives it"))
 (legacy-hole lh-wh-ghost-job (ticket tbd) (summary "the in-tx enqueue survives a later rollback: a job for a row that never committed"))
 
@@ -396,6 +400,7 @@
            (seq (when (has-sub sa) (emit issue-events created (record (issue-id ins.last-id)) (phase post-commit)))
                 (respond 201 created.id (serialize (reported_on f1-ymd) (created_at f2-iso-zulu)))))
   (why "dispatch after commit: no job for a rolled-back row (lh-wh-ghost-job)"))
+\\ its (catches throwable) -> (catches sql) also narrows the orphan UPDATE (Catch) and the synthetic follower catch
 (deviation dev-wh-deadlock (of c7-create-issue) (status approved) (owner fg-f4) (requires dev-4224)
   (replace (catches throwable) (catches sql))
   (why "1213/1205 at a webhook statement reach the tx's on-env arms: 409, nothing persists; its no-job claim needs dev-4224 (DEVC-1)"))
@@ -451,8 +456,9 @@
   (claim (and (= (rows issue post) (rows issue pre))
               (= (rows issue_followers post) (rows issue_followers pre))))
   (expect pass))
-\\ E6 as-is: the only way an error response leaves webhook_events changed is a swallowed env outcome at
-\\ the active row's INSERT, after which the paused row's INSERT autocommits (the G2-39 ghost rows)
+\\ E6 as-is: the only way an error response leaves webhook_events changed is a swallowed env outcome that
+\\ loses the tx before the paused row's INSERT (at the orphan UPDATE or the active row's INSERT), after
+\\ which that INSERT autocommits (the G2-39 ghost rows)
 (invariant n9-error-leaves-events-unchanged (about (op c7-create-issue)) (shape step)
   (assume (not (responds 201)))
   (claim (= (rows webhook_events post) (rows webhook_events pre)))
