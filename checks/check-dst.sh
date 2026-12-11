@@ -27,3 +27,24 @@ cat "$out/digest"
 grep -Eqx 'PASS 2000 deterministic schedules' "$out/digest"
 grep -Eqx 'DIGEST fnv1a64 [0-9a-f]{16} seed 1 runs 2000 shadow_disagreements [0-9]+' "$out/digest"
 sh checks/check-golden.sh digest checks/golden/dst.digest "$out/digest"
+
+# G2-18 (G2-DESIGN §9 acceptance 2): the same simulator built from the ledger
+# re-expressed in the K-IR v2 language (specs/ledger.k2.json active,
+# specs/ledger-v2.k2.json candidate, kir_dst.h generated from ledger.k2.json and
+# the same sidecar) gives the same golden digest.
+k2="$out/k2"
+mkdir -p "$k2/v1" "$k2/v2"
+racket compiler/compiler.rkt --module ledger_ref specs/ledger.k2.json "$k2/v1" specs/ledger-policy.rkt
+racket compiler/rollout-compiler.rkt "$k2/v1"
+racket compiler/compiler.rkt --module ledger_ref_v2 specs/ledger-v2.k2.json "$k2/v2" specs/ledger-policy.rkt
+racket compiler/harness-gen.rkt specs/ledger.k2.json specs/ledger.harness.json "$k2/harness"
+cc -std=c99 -Wall -Wextra -Werror -O2 -Dworker_app=worker_app_v2 -Dstep=step_v2 \
+  -I"$k2/v2" -Iworker -fsanitize="$sanitizers" -fno-sanitize-recover=all -fno-omit-frame-pointer \
+  -c worker/worker_app.c -o "$k2/v2.o"
+cc -std=c99 -Wall -Wextra -Werror -O2 -fsanitize="$sanitizers" -fno-sanitize-recover=all -fno-omit-frame-pointer \
+  -I"$k2/v1" -I"$k2/harness" -Iworker worker/worker_app.c worker/platform_dst.c "$k2/v2.o" -o "$k2/dst"
+"$k2/dst" --digest --seed 1 --runs 2000 > "$k2/digest"
+cat "$k2/digest"
+grep -Eqx 'PASS 2000 deterministic schedules' "$k2/digest"
+sh checks/check-golden.sh digest checks/golden/dst.digest "$k2/digest"
+echo "PASS k2 dst: specs/ledger.k2.json + ledger-v2.k2.json give the golden digest"

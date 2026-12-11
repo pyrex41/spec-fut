@@ -31,7 +31,7 @@
 ;;       byte for byte with NO renaming (its names are positional: w<k>, v<n>,
 ;;       o<k>), every other artifact byte for byte after renaming each
 ;;       identifier token of dir-a's copy through the map. Exit 1 otherwise.
-;;   shape-spec <1|3|typed> <spec.json>
+;;   shape-spec <1|3|typed|1k2|3k2> <spec.json>
 ;;       A scratch spec with 1 or 3 state fields and its own guards; `typed`
 ;;       (G2-15) is a typed spec: record, option (of a record and of a date),
 ;;       enum, patch, text and time leaves, a text literal and `case`, and
@@ -43,6 +43,9 @@
 ;;       shipped v2's transfer limit (amount <= 100). Module ledger_wide[_v2].
 ;;       v1t (G2-15): v1 written with types (int and bool fields, an enum_open
 ;;       selector), which must elaborate to v1's artefacts byte for byte.
+;;       v1k2, v2k2 (G2-18): v1 and v2 in the .k2 style of specs/ledger.k2.json
+;;       and ledger-v2.k2.json (k2-style below); at n = 4 they equal those files.
+;;   shape-spec <1k2|3k2> (G2-18): shape 1 and 3 in the .k2 style.
 ;;   shape-driver <spec.json> <dir> <rules.rkt>
 ;;       Writes <dir>/driver.c (includes the generated kir_abi.h for the
 ;;       flat word frames, a main that calls abi_valid/abi_step on stdin frames), <dir>/corpus-input,
@@ -119,10 +122,12 @@
   (emit out "kernel.c" kernel)
   (emit out (string-append m ".erl") erl))
 
-;; checks/oracle.rkt's corpus loop, verbatim but for the clauses.
-(define (oracle spec out extra)
-  (define n (hash-ref spec 'accounts))
+;; checks/oracle.rkt's corpus loop, verbatim but for the clauses. G2-18: as there,
+;; a typed spec runs as its erased spec and n is the first state field's len.
+(define (oracle typed-spec out extra)
+  (define spec (elaborate-spec typed-spec))
   (define spec-sig (parse-signature spec))
+  (define n (sig-field-len (car (sig-fields spec-sig))))
   (define clauses (unverified-clauses spec extra))
   (define (step b f e from to a)
     (k-step D-conc spec-sig clauses (k-env spec-sig (list b f) e (list from to a))))
@@ -299,7 +304,31 @@
             (list "reset" `("and" ,@in-idx ("=" ("get" "locked" "idx") 1))
                   "stock" '("set" "locked" "idx" 0) '("set" "hits" "idx" 0) "same" effects)))]
     ["typed" typed-shape-spec]
-    [_ (error 'mutant-build "shape-spec takes 1, 3 or typed, got ~s" k)]))
+    ["1k2" (k2-style (shape-spec 1) (quote Ops))]
+    ["3k2" (k2-style (shape-spec 3) (quote Ops))]
+    [_ (error 'mutant-build "shape-spec takes 1, 3, typed, 1k2 or 3k2, got ~s" k)]))
+
+;; G2-18 (G2-DESIGN §9): the .k2 style. No top-level `accounts` (per-field len
+;; only); a `types` table: each state field's min/max becomes a named int type
+;; (0..1 as int{8, unsigned}, else int{64, signed}) and the selector an
+;; enum_open over the transition names in row order. Rows, inputs, output,
+;; contracts and module are unchanged. field-types: the type name per state
+;; field (default: the field name, capitalized).
+(define (k2-style spec sel-type [field-types #f])
+  (define sg (hash-ref spec 'signature))
+  (define fields (hash-ref sg 'state))
+  (define names (or field-types (for/list ([f fields]) (string-titlecase (hash-ref f 'name)))))
+  (define (int-type f)
+    (define lo (hash-ref f 'min)) (define hi (hash-ref f 'max))
+    (hasheq 'int (if (and (>= lo 0) (<= hi 1)) (hasheq 'bits 8 'signed #f) (hasheq 'bits 64 'signed #t)) 'min lo 'max hi))
+  (hash-set* (hash-remove spec 'accounts)
+             'types (for/fold ([h (hasheq sel-type (hasheq 'enum_open (map car (hash-ref spec 'transitions))))])
+                              ([f fields] [t names])
+                      (hash-set h (string->symbol t) (int-type f)))
+             'signature (hash-set* sg
+                                   'state (for/list ([f fields] [t names])
+                                            (hash-set (hash-remove (hash-remove f 'min) 'max) 'type t))
+                                   'selector (hash-set (hash-ref sg 'selector) 'type (symbol->string sel-type)))))
 
 ;; G2-15: the typed shape variant.
 (define typed-shape-spec
@@ -360,7 +389,11 @@
 ;; ---- Width (G1-14) -------------------------------------------------------------
 ;; The shipped ledger's signature and rows for n cells, guards regenerated for n.
 (define (width-spec n version)
-  (if (equal? version "v1t") (typed-width-spec n) (untyped-width-spec n version)))
+  (match version
+    ["v1t" (typed-width-spec n)]
+    ["v1k2" (k2-style (untyped-width-spec n "v1") 'Event '("Cell" "Flag"))]
+    ["v2k2" (k2-style (untyped-width-spec n "v2") 'Event '("Cell" "Flag"))]
+    [_ (untyped-width-spec n version)]))
 (define (typed-width-spec n)
   (define sp (untyped-width-spec n "v1"))
   (define sg (hash-ref sp 'signature))

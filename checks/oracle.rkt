@@ -3,14 +3,19 @@
 ;; concrete domain D-conc, over the elaborated clauses from checked-ledger. There
 ;; is no dispatch, guard or update logic here (G1-DESIGN I3); the seed-42 corpus
 ;; and the three output files are unchanged and pinned by checks/golden/ (G1-03).
+;; G2-18 (G2-DESIGN §8 "new", §9): the cell count n is the signature's first state
+;; field's len, read from the signature of the erased spec (a typed .k2 spec runs
+;; as its erasure, exactly as the compiler does); the RNG call order and the frame
+;; order below are unchanged, so ledger.k2.json and ledger-v2.k2.json give the
+;; same three files as ledger.json and ledger-v2.json.
 (require json "../compiler/compiler.rkt" "../specs/ledger-policy.rkt"
          "../compiler/kir-sig.rkt" "../compiler/kir-interp.rkt" "../compiler/kir-dom.rkt"
          (only-in "../compiler/sequent.rkt" hi))
 (define args (current-command-line-arguments))
 (define spec (call-with-input-file (vector-ref args 0) read-json))
 (define out (vector-ref args 1))
-(define n (hash-ref spec 'accounts))
-(define spec-sig (parse-signature spec))
+(define spec-sig (parse-signature (elaborate-spec spec)))
+(define n (sig-field-len (car (sig-fields spec-sig))))
 (define clauses (checked-ledger spec rules))
 (define (step b f e from to a)
   (k-step D-conc spec-sig clauses (k-env spec-sig (list b f) e (list from to a))))

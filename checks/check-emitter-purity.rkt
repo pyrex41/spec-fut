@@ -22,6 +22,11 @@
 ;;       K-IR specs (a `signature` key): state field names, diag stems, conserved
 ;;         deltas, the selector and input names, contract names, transition
 ;;         names and `module`;
+;;         G2-18: a top-level `types` table (G2-13): each type name, and the
+;;         symbols of an enum or enum_open (inline types in a field, selector or
+;;         input `type` too). Only the constructors a shipped K-IR spec uses
+;;         (int, bool, newtype, enum, enum_open) are read; any other is an error
+;;         until the extraction is extended for it;
 ;;       Q-IR schema (`tables`, optionally `context`): table and column names, and
 ;;         each context entry's scope name and `param` (G2-27);
 ;;       Q-IR queries (`queries`): query names and parameter names;
@@ -183,10 +188,34 @@
   (define keys (sort (hash-keys j) symbol<?))
   (cond
     [(hash-has-key? j 'signature)
-     (for ([k keys] #:unless (memq k '(signature transitions module accounts)))
+     (for ([k keys] #:unless (memq k '(signature transitions module accounts types)))
        (spec-error file "K-IR spec has top-level key ~a, which the purity check does not know; extend spec-names-of-file" k))
      (define s (need-hash file "signature" (hash-ref j 'signature)))
+     ;; G2-18: the names a type declares (rule 1b); a type reference is a name
+     ;; already declared as a `types` key, so only inline types add names here.
+     (define (type-names where t)
+       (cond
+         [(string? t) '()]
+         [else
+          (define h (need-hash file where t))
+          (define ctor (for/first ([k '(int bool newtype enum enum_open)] #:when (hash-has-key? h k)) k))
+          (case ctor
+            [(int bool) '()]
+            [(newtype) (cons (nm (format "~a.newtype" where) (hash-ref h 'newtype))
+                             (type-names (format "~a.of" where) (need-ref file where h 'of)))]
+            [(enum) (for/list ([e (need-list file (format "~a.enum" where) (hash-ref h 'enum))] [i (in-naturals)])
+                      (unless (pair? e) (spec-error file "~a.enum[~a] must be a non-empty array" where i))
+                      (nm (format "~a.enum[~a]" where i) (car e)))]
+            [(enum_open) (for/list ([x (need-list file (format "~a.enum_open" where) (hash-ref h 'enum_open))] [i (in-naturals)])
+                           (nm (format "~a.enum_open[~a]" where i) x))]
+            [else (spec-error file "~a has a type constructor the purity check does not know (keys ~a); extend spec-names-of-file"
+                              where (sort (hash-keys h) symbol<?))])]))
+     (define (typed where h) (if (hash-has-key? h 'type) (type-names (format "~a.type" where) (hash-ref h 'type)) '()))
+     (define types (need-hash file "types" (hash-ref j 'types (hash))))
      (append
+      (append* (for/list ([k (sort (hash-keys types) symbol<?)])
+                 (define w (format "types.~a" k))
+                 (cons (nm "types key" (symbol->string k)) (type-names w (hash-ref types k)))))
       (append* (for/list ([f (need-list file "signature.state" (need-ref file "signature" s 'state))] [i (in-naturals)])
                  (define w (format "signature.state[~a]" i))
                  (append (list (nm (format "~a.name" w) (need-ref file w f 'name))
@@ -194,11 +223,14 @@
                          (if (hash-has-key? f 'conserved)
                              (list (nm (format "~a.conserved.delta" w)
                                        (need-ref file (format "~a.conserved" w) (hash-ref f 'conserved) 'delta)))
-                             '()))))
-      (list (nm "signature.selector.name"
-                (need-ref file "signature.selector" (need-ref file "signature" s 'selector) 'name)))
-      (for/list ([p (need-list file "signature.input" (need-ref file "signature" s 'input))] [i (in-naturals)])
-        (nm (format "signature.input[~a].name" i) (need-ref file (format "signature.input[~a]" i) p 'name)))
+                             '())
+                         (typed w f))))
+      (let ([sel (need-ref file "signature" s 'selector)])
+        (cons (nm "signature.selector.name" (need-ref file "signature.selector" sel 'name))
+              (typed "signature.selector" sel)))
+      (append* (for/list ([p (need-list file "signature.input" (need-ref file "signature" s 'input))] [i (in-naturals)])
+                 (define w (format "signature.input[~a]" i))
+                 (cons (nm (format "~a.name" w) (need-ref file w p 'name)) (typed w p))))
       (for/list ([k (sort (hash-keys (need-hash file "signature.contracts" (need-ref file "signature" s 'contracts)))
                           symbol<?)])
         (nm "signature.contracts key" (symbol->string k)))
@@ -541,8 +573,31 @@
   (let ([tmp (make-temporary-directory "purity-specs~a")])
     (define (put name text) (call-with-output-file (build-path tmp name) (lambda (o) (void (write-string text o)))))
     (check-exn #rx"missing spec ledger.json" (lambda () (spec-files tmp)))
-    (put "a.json" "{\"signature\": {}, \"types\": []}")
-    (check-exn #rx"top-level key types" (lambda () (spec-names-of-file (build-path tmp "a.json"))))
+    (put "a.json" "{\"signature\": {}, \"ports\": []}")
+    (check-exn #rx"top-level key ports" (lambda () (spec-names-of-file (build-path tmp "a.json"))))
+    ;; G2-18: `types` (G2-13) is read, and fails closed.
+    (put "a1.json" "{\"signature\": {}, \"types\": []}")
+    (check-exn #rx"types must be an object" (lambda () (spec-names-of-file (build-path tmp "a1.json"))))
+    (define (kspec types state-type sel-type)
+      (format (string-append "{\"types\": ~a, \"signature\": {\"state\": [{\"name\": \"cells\", \"diag\": \"c\", \"type\": ~a}],"
+                             " \"selector\": {\"name\": \"op\", \"type\": ~a}, \"input\": [{\"name\": \"qty\"}],"
+                             " \"contracts\": {}}, \"transitions\": [[\"inc\"], [\"nop\"]]}")
+              types state-type sel-type))
+    (put "a2.json" (kspec "{\"Qty\": {\"int\": {\"bits\": 8, \"signed\": false}, \"max\": 9}, \"Ops\": {\"enum_open\": [\"inc\", \"nop\"]}}"
+                          "{\"newtype\": \"Amount\", \"of\": \"Qty\"}" "\"Ops\""))
+    (check-equal? (spec-names-of-file (build-path tmp "a2.json"))
+                  '("Ops" "inc" "nop" "Qty" "cells" "c" "Amount" "op" "qty" "inc" "nop"))
+    (put "a3.json" (kspec "{\"Mode\": {\"enum\": [[\"idle\", \"I\"], [\"busy\", \"B\"]], \"storage\": \"string\"}}"
+                          "{\"bool\": {\"storage\": \"tinyint01\"}}" "\"Mode\""))
+    (check-equal? (spec-names-of-file (build-path tmp "a3.json")) '("Mode" "idle" "busy" "cells" "c" "op" "qty" "inc" "nop"))
+    (put "a4.json" (kspec "{\"Name\": {\"text\": {\"len\": 8}}}" "\"Name\"" "\"Name\""))
+    (check-exn #rx"types.Name has a type constructor the purity check does not know" (lambda () (spec-names-of-file (build-path tmp "a4.json"))))
+    (put "a5.json" (kspec "{}" "{\"option\": \"Qty\"}" "\"Ops\""))
+    (check-exn #rx"signature.state\\[0\\].type has a type constructor" (lambda () (spec-names-of-file (build-path tmp "a5.json"))))
+    (put "a6.json" (kspec "{\"Ops\": {\"enum_open\": [\"a-b\"]}}" "\"Ops\"" "\"Ops\""))
+    (check-exn #rx"enum_open\\[0\\] must be a name" (lambda () (spec-names-of-file (build-path tmp "a6.json"))))
+    (put "a7.json" (kspec "{\"a-b\": {\"int\": {\"bits\": 8, \"signed\": false}}}" "\"a-b\"" "\"Ops\""))
+    (check-exn #rx"types key must be a name" (lambda () (spec-names-of-file (build-path tmp "a7.json"))))
     (put "b.json" "{\"widgets\": [{\"name\": \"w\"}]}")
     (check-exn #rx"unrecognized spec shape" (lambda () (spec-names-of-file (build-path tmp "b.json"))))
     (put "c.json" "{\"tables\": [{\"name\": \"a-b\", \"columns\": []}]}")

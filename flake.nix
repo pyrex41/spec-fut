@@ -28,6 +28,9 @@
         # codec-ref.rkt requires q-coll.rkt and its tables since G2-30b (538decd).
         ./compiler/q-coll.rkt ./compiler/collation
       ];
+      # G2-18 (G2-DESIGN §9): the ledger re-expressed in the K-IR v2 language. kir and
+      # g1-mutants already take every specs/*.json (fileFilter).
+      ledgerK2 = [ ./specs/ledger.k2.json ./specs/ledger-v2.k2.json ];
       layout = [ ./compiler/layout.rkt ./specs/checkout.json ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ];
       rollout = [ ./compiler/rollout-compiler.rkt ./specs/rollout-spec.rkt ./compiler/diagnostics.rkt ];
       # G2-20: the NULL/3VL corpus (schema with nullable columns, queries, seed and
@@ -361,6 +364,9 @@
         # control adds a typed spec (record, option, enum, patch, text, time leaves).
         # G2-17: KM-16 (a map insert without the capacity obligation, kir-rules.rkt),
         # killed by its kir-verify-test.rkt fixture.
+        # G2-18: M1 is also killed by the goldens through specs/ledger.k2.json and
+        # ledger-v2.k2.json; the shape control adds 1k2/3k2 and the width control the
+        # .k2-style 5-cell specs (both in the specs/*.json fileFilter).
         # G2-16: KM-15 (O/E words appended when undeclared, kir-sig), killed by the
         # ledger goldens and the abi-width header; the typed shape spec adds outputs
         # and request slots.
@@ -398,12 +404,15 @@
         ]) [] [] "sh checks/check-solo5.sh";
         # G2-11: the event draws and the migration predicate come from the harness
         # sidecar through compiler/harness-gen.rkt (kir_dst.h).
-        dst = check "dst-check" (core ++ rollout ++ native ++ [
+        # G2-18: a second leg builds it from specs/ledger.k2.json and ledger-v2.k2.json.
+        dst = check "dst-check" (core ++ rollout ++ native ++ ledgerK2 ++ [
           ./compiler/harness-gen.rkt ./specs/ledger.harness.json
           ./worker/platform_dst.c ./checks/check-dst.sh ./checks/check-native.sh
           ./checks/check-golden.sh ./checks/golden/dst.digest ./checks/golden/SEMANTICS_VERSION
         ]) [] [] "sh checks/check-dst.sh";
-        ledger = check "ledger-check" (core ++ rollout ++ posix ++ runtime ++ [
+        # G2-18: check-ledger.sh compiles specs/ledger.k2.json and ledger-v2.k2.json
+        # (artefacts compared with the originals') and runs the oracle on them (goldens).
+        ledger = check "ledger-check" (core ++ rollout ++ posix ++ runtime ++ ledgerK2 ++ [
           ./compiler/store-schema.rkt ./generated/schema.sql
           ./checks/check-ledger.sh ./checks/check-native.sh ./checks/oracle.rkt
           ./checks/check-mutations.rkt ./checks/shadow-fault.c

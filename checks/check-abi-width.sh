@@ -15,6 +15,10 @@
 #              ABI_IN_WORDS 14, ABI_OUT_WORDS 11 and has no NUM_ACCOUNTS
 #   typed      (G2-15) v1 at 5 cells written with types compiles to the same
 #              kernel.c, kir_abi.h, .erl and .rir as v1
+#   k2         (G2-18) width-spec 4 v1k2/v2k2 reproduce specs/ledger.k2.json and
+#              ledger-v2.k2.json, and v1 and v2 at 5 cells in that .k2 style
+#              compile to the same kernel.c, kir_abi.h, .erl and .rir as v1, v2;
+#              checks/oracle.rkt on the .k2-style v1 gives the same 5-cell corpus
 #   posix      worker_app.c + platform_posix.c (cc -Werror, UBSan) answer the
 #              5-cell oracle corpus (checks/oracle.rkt) exactly, exit 0
 #   erlang     the 5-cell module compiles with erlc -Werror, abi() reports 5-word
@@ -43,6 +47,16 @@ for v in v1 v2; do
   then ok "generator: width-spec 4 $v = $shipped"; else bad "generator: width-spec 4 $v differs from $shipped"; fi
 done
 
+# k2 generator (G2-18): width-spec 4 in the .k2 style = the shipped .k2 specs.
+for v in v1k2 v2k2; do
+  shipped=specs/ledger.k2.json; [ $v = v2k2 ] && shipped=specs/ledger-v2.k2.json
+  racket checks/mutant-build.rkt width-spec 4 $v "$C/w4-$v.json" > "$C/gen4-$v.log" 2>&1 || { bad "generator $v: $(head -3 "$C/gen4-$v.log")"; continue; }
+  if GEN="$C/w4-$v.json" SHIPPED="$shipped" racket -l racket/base -l json -e '
+(define (load p) (hash-remove (call-with-input-file p read-json) (quote module)))
+(exit (if (equal? (load (getenv "GEN")) (load (getenv "SHIPPED"))) 0 1))'
+  then ok "generator: width-spec 4 $v = $shipped"; else bad "generator: width-spec 4 $v differs from $shipped"; fi
+done
+
 # compile
 for v in v1 v2; do
   racket checks/mutant-build.rkt width-spec $N $v "$C/spec-$v.json" > "$C/gen-$v.log" 2>&1 || { bad "spec $v: $(head -3 "$C/gen-$v.log")"; continue; }
@@ -63,6 +77,20 @@ if [ "$out" = '{"ok":true}' ]; then
   [ -s "$C/v1t/ledger_wide.kir.json" ] || { bad "typed: no ledger_wide.kir.json"; same=1; }
   if [ $same = 0 ]; then ok "typed: the typed $N-cell spec compiles to the same kernel.c, kir_abi.h, .erl and .rir"; fi
 else bad "compile v1t: $out"; fi
+# k2 (G2-18): v1 and v2 at N cells in the .k2 style (types, per-field len, an
+# enum_open selector) compile to the untyped compile's artefacts, byte for byte.
+for v in v1 v2; do
+  mod=ledger_wide; [ $v = v2 ] && mod=ledger_wide_v2
+  racket checks/mutant-build.rkt width-spec $N ${v}k2 "$C/spec-${v}k2.json" > "$C/gen-${v}k2.log" 2>&1 || { bad "spec ${v}k2: $(head -3 "$C/gen-${v}k2.log")"; continue; }
+  mkdir -p "$C/${v}k2"
+  out=$(racket compiler/compiler.rkt --json --module $mod "$C/spec-${v}k2.json" "$C/${v}k2" specs/ledger-policy.rkt 2>&1)
+  if [ "$out" = '{"ok":true}' ]; then
+    same=0
+    for f in kernel.c kir_abi.h $mod.erl $mod.rir; do cmp -s "$C/$v/$f" "$C/${v}k2/$f" || { bad "k2: ${v}k2 $f differs from the untyped $N-cell compile"; same=1; }; done
+    [ -s "$C/${v}k2/$mod.kir.json" ] || { bad "k2: no $mod.kir.json"; same=1; }
+    if [ $same = 0 ]; then ok "k2: the .k2-style $N-cell $v spec compiles to the same kernel.c, kir_abi.h, .erl and .rir"; fi
+  else bad "compile ${v}k2: $out"; fi
+done
 h="$C/v1/kir_abi.h"
 if [ -f "$h" ] && grep -Fxq "#define ABI_IN_WORDS $((2*N+4))" "$h" && grep -Fxq "#define ABI_OUT_WORDS $((2*N+1))" "$h" \
    && ! grep -q NUM_ACCOUNTS "$h"; then ok "header: ABI_IN_WORDS $((2*N+4)), ABI_OUT_WORDS $((2*N+1)), no NUM_ACCOUNTS"
@@ -72,6 +100,13 @@ racket compiler/rollout-compiler.rkt "$C/v1" > "$C/rollout.log" 2>&1 || bad "rol
 # posix: the 5-cell oracle corpus through the unedited POSIX platform.
 mkdir -p "$C/o"
 racket checks/oracle.rkt "$C/spec-v1.json" "$C/o" > "$C/oracle.log" 2>&1 || bad "oracle: $(head -3 "$C/oracle.log")"
+# k2 (G2-18): the oracle reads n from the signature, so the .k2-style 5-cell v1
+# spec gives the same three corpus files as the untyped one.
+mkdir -p "$C/ok2"
+if racket checks/oracle.rkt "$C/spec-v1k2.json" "$C/ok2" > "$C/oracle-k2.log" 2>&1 \
+   && cmp -s "$C/o/oracle-input" "$C/ok2/oracle-input" && cmp -s "$C/o/oracle-expected" "$C/ok2/oracle-expected" \
+   && cmp -s "$C/o/oracle.terms" "$C/ok2/oracle.terms"; then ok "k2: the $N-cell .k2-style oracle corpus = the untyped one"
+else bad "k2 oracle: the $N-cell .k2-style corpus differs or failed: $(head -3 "$C/oracle-k2.log")"; fi
 if cc $UBSAN -I"$C/v1" -Iworker worker/worker_app.c worker/platform_posix.c -o "$C/posix" > "$C/posix-cc.log" 2>&1; then
   rc=0; "$C/posix" < "$C/o/oracle-input" > "$C/posix-results" 2> "$C/posix.err" || rc=$?
   if [ $rc -eq 0 ] && cmp -s "$C/o/oracle-expected" "$C/posix-results"; then

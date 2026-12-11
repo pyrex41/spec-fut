@@ -23,6 +23,8 @@
 #             compiler's output and the G1-03 oracle goldens;
 #   mutant    every listed catcher FIRES ("KILLED"); the listed must-hold
 #             properties hold; otherwise "NOT KILLED";
+#             G2-18: M1 (and the noop canary's list) also by the goldens through
+#             specs/ledger.k2.json and ledger-v2.k2.json (golden_k2_v1/v2);
 #             G2-16: KM-15 by the ledger goldens and the abi-width header (G2-DESIGN §6.4);
 #             G2-14: KM-13 and KM-14 (G2-15: KM-11, KM-12, KM-17, KM-18; G2-17: KM-16) are caught by unit fixtures run with
 #             raco test in the patched tree (prop_unit), which hold on base;
@@ -132,6 +134,22 @@ golden() { # $1 T, $2 v1|v2
 }
 prop_golden_v1() { golden "$1" v1; }
 prop_golden_v2() { golden "$1" v2; }
+# G2-18 (G2-DAG row G2-18 must-fail control): the same goldens through the ledger
+# re-expressed in the K-IR v2 language. checks/oracle.rkt runs (once per tree) on
+# specs/ledger.k2.json and ledger-v2.k2.json into $T/ok2/<v>.
+golden_k2() { # $1 T, $2 v1|v2
+  T=$1 spec=specs/ledger.k2.json g=ledger-v1; [ "$2" = v2 ] && spec=specs/ledger-v2.k2.json g=ledger-v2
+  if [ ! -d "$T/ok2/$2" ]; then
+    mkdir -p "$T/ok2/$2"
+    (cd "$T" && racket checks/oracle.rkt "$spec" "$T/ok2/$2") > "$T/oracle-k2-$2.log" 2>&1
+  fi
+  [ -f "$T/ok2/$2/oracle-expected" ] || return 2
+  sh "$SRC/checks/check-golden.sh" files "$SRC/checks/golden/$g.sha256" "$T/ok2/$2" > "$T/golden-k2-$2.log" 2>&1 && return 0
+  grep -Eq "^GOLDEN FAIL: $SRC/checks/golden/$g.sha256: [0-9]+ of [0-9]+ artifacts differ" "$T/golden-k2-$2.log" && return 1
+  return 2
+}
+prop_golden_k2_v1() { golden_k2 "$1" v1; }
+prop_golden_k2_v2() { golden_k2 "$1" v2; }
 
 # property: the worker answers the v1 oracle corpus exactly (check-ledger.sh's cmp).
 prop_cmp_v1() {
@@ -343,7 +361,7 @@ verdict() {
 }
 
 # ---- one mutant / control ------------------------------------------------------
-M1_FIRE="kernel erl golden_v1 golden_v2 a35 a51 dst_digest"
+M1_FIRE="kernel erl golden_v1 golden_v2 golden_k2_v1 golden_k2_v2 a35 a51 dst_digest"
 M1_HOLD="compile cmp_v1 replay_v1"
 
 one() {
@@ -353,7 +371,7 @@ one() {
     T="$W/t-base"; plain_tree "$T"
     emit_cli "$T"; oracle_cli "$T"
     fail=0
-    for p in compile golden_v1 golden_v2 cmp_v1 a35 a51 a66 a69 replay_v1 divergence dst_digest dst_runs unit_km13 unit_km14 unit_km11 unit_km12 unit_km17 unit_km18 unit_km16; do
+    for p in compile golden_v1 golden_v2 golden_k2_v1 golden_k2_v2 cmp_v1 a35 a51 a66 a69 replay_v1 divergence dst_digest dst_runs unit_km13 unit_km14 unit_km11 unit_km12 unit_km17 unit_km18 unit_km16; do
       "prop_$p" "$T"; r=$?
       if [ $r = 0 ]; then echo "  holds   $p"; else echo "  BROKEN  $p on the unmutated tree (rc=$r)"; fail=1; fi
     done
@@ -507,19 +525,29 @@ control_alpha() {
 # unsat), cc -Werror + UBSan driver = k-step corpus, erlc -Werror, Erlang replay.
 # G2-15: and a typed spec (record, option, enum, patch, text, time leaves), whose
 # compile also writes its erased spec, shape_typed.kir.json.
+# G2-18 (G2-DESIGN §9 acceptance 5): 1k2 and 3k2, shapes 1 and 3 in the .k2 style
+# of specs/ledger.k2.json (types, per-field len, an enum_open selector), run the
+# same steps and compile to shape 1's and 3's kernel.c, kir_abi.h, .erl and .rir.
 control_shape() {
   fail=0
   cd "$W/base" || exit 2
-  for k in 1 3 typed; do
+  for k in 1 3 typed 1k2 3k2; do
     C="$W/c-shape$k"; rm -rf "$C"; mkdir -p "$C/out"
     racket checks/mutant-build.rkt shape-spec $k "$C/spec.json" || { echo "FAIL shape$k: spec"; fail=1; continue; }
-    mod=shape_one; [ $k = 3 ] && mod=shape_three; [ $k = typed ] && mod=shape_typed
+    case $k in 1|1k2) mod=shape_one;; 3|3k2) mod=shape_three;; typed) mod=shape_typed;; esac
     out=$(racket compiler/compiler.rkt --json --module $mod "$C/spec.json" "$C/out" specs/ledger-policy.rkt 2>&1)
     [ "$out" = '{"ok":true}' ] || { echo "FAIL shape$k: compile: $out"; fail=1; continue; }
-    if [ $k = typed ]; then
+    case $k in typed|1k2|3k2)
       [ -s "$C/out/$mod.kir.json" ] && echo "  shape$k: erased spec written ($mod.kir.json)" \
-        || { echo "FAIL shape$k: no $mod.kir.json"; fail=1; }
-    fi
+        || { echo "FAIL shape$k: no $mod.kir.json"; fail=1; };;
+    esac
+    case $k in 1k2|3k2)
+      u="$W/c-shape${k%k2}/out" same=0
+      for f in kernel.c kir_abi.h $mod.erl $mod.rir; do
+        if [ -f "$u/$f" ] && cmp -s "$u/$f" "$C/out/$f"; then :; else echo "FAIL shape$k: $f differs from shape${k%k2}'s"; same=1; fail=1; fi
+      done
+      [ $same = 0 ] && echo "  shape$k: same kernel.c, kir_abi.h, $mod.erl and $mod.rir as shape${k%k2}";;
+    esac
     tr -d ' \n' < "$C/out/evidence/obligations.json" | grep -Fq '"step":"unsat"' \
       && tr -d ' \n' < "$C/out/evidence/obligations.json" | grep -Fq '"valid":"unsat"' \
       || { echo "FAIL shape$k: obligations.json lacks TV1 unsat"; fail=1; }
@@ -676,7 +704,7 @@ for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 KM-13 KM-14 KM-11 KM-12 KM-17 KM-1
   secs=$(( $(date +%s) - t0 ))
   case "$id:$rc" in
     noop:1)
-      if grep -Fxq 'NOT KILLED noop (missed: kernel erl golden_v1 golden_v2 a35 a51 dst_digest; broken: none)' "$W/log-$id" \
+      if grep -Fxq 'NOT KILLED noop (missed: kernel erl golden_v1 golden_v2 golden_k2_v1 golden_k2_v2 a35 a51 dst_digest; broken: none)' "$W/log-$id" \
          && grep -Fxq 'FIRED_COUNT 0' "$W/log-$id"; then line="ok    noop reported NOT KILLED, no catcher fired (control of the controls)"
       else line="FAIL  noop: NOT KILLED but some catcher fired or a must-hold broke"; overall=1; fi;;
     noop:*) line="FAIL  noop: expected NOT KILLED, rc=$rc"; overall=1;;

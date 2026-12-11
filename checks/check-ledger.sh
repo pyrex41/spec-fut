@@ -33,6 +33,25 @@ mkdir -p "$out/v2-oracle"
 racket checks/oracle.rkt specs/ledger-v2.json "$out/v2-oracle"
 sh checks/check-golden.sh files checks/golden/ledger-v2.sha256 "$out/v2-oracle" || golden=1
 
+# G2-18 (G2-DESIGN §9): the ledger re-expressed in the K-IR v2 language,
+# specs/ledger.k2.json and ledger-v2.k2.json (types, per-field len, an enum_open
+# selector). Acceptance 1: their oracle outputs equal the same goldens.
+# Acceptance 4: they compile to the same kernel.c, kir_abi.h, .erl and .rir as
+# the original specs (the compile also writes the erased <mod>.kir.json).
+for spec in ledger ledger-v2; do
+  mod=ledger_ref g=ledger-v1 first="$out"
+  [ "$spec" = ledger-v2 ] && mod=ledger_ref_v2 g=ledger-v2 first="$out/v2"
+  mkdir -p "$out/k2-$spec" "$out/k2-oracle-$spec"
+  racket checks/oracle.rkt "specs/$spec.k2.json" "$out/k2-oracle-$spec"
+  sh checks/check-golden.sh files "checks/golden/$g.sha256" "$out/k2-oracle-$spec" || golden=1
+  racket compiler/compiler.rkt --module "$mod" "specs/$spec.k2.json" "$out/k2-$spec" specs/ledger-policy.rkt
+  [ -s "$out/k2-$spec/$mod.kir.json" ] || { echo "FAIL k2 $spec: no erased $mod.kir.json" >&2; exit 1; }
+  for f in kernel.c kir_abi.h "$mod.erl" "$mod.rir"; do
+    cmp "$first/$f" "$out/k2-$spec/$f" || { echo "FAIL k2 $spec: $f differs from specs/$spec.json's" >&2; exit 1; }
+  done
+  echo "PASS k2 $spec: specs/$spec.k2.json compiles to the same kernel.c, kir_abi.h, $mod.erl and $mod.rir"
+done
+
 # The workers built from the residual's kernel.c answer the oracle corpora, v1
 # and v2, at -O0 and -O2 under UBSan. The cmp is the catcher; the exit code is
 # checked after it (a lowering bug in the validator would otherwise stop the
