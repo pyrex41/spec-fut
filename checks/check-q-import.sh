@@ -21,7 +21,11 @@ set -eu
 . nix/db-sandbox.sh
 W=$(mktemp -d "${TMPDIR:-/tmp}/q-import.XXXXXX")
 trap 'db_sandbox_stop; rm -rf "$W"' EXIT
-mysql_sandbox_start
+# Its own sandbox dir: inside `nix build` checks/check-db-sandbox.sh has already used (and left)
+# $NIX_BUILD_TOP/my, and a cached data dir is copied only into an empty dir. Short paths: the Unix
+# socket path limit is about 104 bytes on macOS.
+if [ -n "${NIX_BUILD_TOP:-}" ] && [ -z "${IN_NIX_SHELL:-}" ]; then MY="$NIX_BUILD_TOP/qi"; else MY=$(mktemp -d /tmp/qi-XXXXXX); fi
+mysql_sandbox_start "$MY"
 
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 SRC=$(pwd)
