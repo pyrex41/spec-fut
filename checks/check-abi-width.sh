@@ -60,7 +60,8 @@ out=$(racket compiler/compiler.rkt --json --module ledger_wide "$C/spec-v1t.json
 if [ "$out" = '{"ok":true}' ]; then
   same=0
   for f in kernel.c kir_abi.h ledger_wide.erl ledger_wide.rir; do cmp -s "$C/v1/$f" "$C/v1t/$f" || { bad "typed: $f differs from the untyped $N-cell compile"; same=1; }; done
-  [ $same = 0 ] && [ -s "$C/v1t/ledger_wide.kir.json" ] && ok "typed: the typed $N-cell spec compiles to the same kernel.c, kir_abi.h, .erl and .rir"
+  [ -s "$C/v1t/ledger_wide.kir.json" ] || { bad "typed: no ledger_wide.kir.json"; same=1; }
+  if [ $same = 0 ]; then ok "typed: the typed $N-cell spec compiles to the same kernel.c, kir_abi.h, .erl and .rir"; fi
 else bad "compile v1t: $out"; fi
 h="$C/v1/kir_abi.h"
 if [ -f "$h" ] && grep -Fxq "#define ABI_IN_WORDS $((2*N+4))" "$h" && grep -Fxq "#define ABI_OUT_WORDS $((2*N+1))" "$h" \

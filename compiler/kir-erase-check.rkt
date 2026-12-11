@@ -45,8 +45,14 @@
   (define w1 (fresh))
   (define w2 (fresh))
   (match-define (list v pre) (pure (lambda () (call-with-values gen list))))
+  ;; Not vacuous: D and gen's precondition are satisfiable, else every
+  ;; obligation below would hold trivially.
+  (unless (sat? (solve (assert (in-d (fresh))))) (ob #t #f "erase-domain"))
+  (unless (sat? (solve (assert pre))) (ob #t #f "erase-domain"))
   (ob (in-d w1) (pure (lambda () (equal? (enc (dec w1)) w1))) "erase-round-trip")
   (ob pre (pure (lambda () (equal? (dec (enc v)) v))) "erase-round-trip")
+  ;; Implied by the w->v->w round trip on D (dec is then injective on D); kept
+  ;; as the stated property TV1 and the oracle rely on.
   (ob (&& (in-d w1) (in-d w2) (pure (lambda () (equal? (dec w1) (dec w2))))) (equal? w1 w2) "erase-canonical")
   (ob pre (in-d (pure (lambda () (enc v)))) "erase-domain"))
 
@@ -74,6 +80,13 @@
   (fails "erase-round-trip" (erase-check (opt #:wf #f)))
   ;; A value whose words leave the declared bounds (payload 10).
   (fails "erase-domain" (erase-check (opt #:gen-pre (lambda (x) (&& (<= 0 x) (<= x 10))))))
+  ;; Vacuity: an empty domain (wf #f) or an unsatisfiable gen precondition.
+  (define (one #:wf [wf '()] #:pre [pre #t])
+    (erasure "one" '((0 9)) (lambda (ws) wf) (lambda (v) (list v)) car
+             (lambda () (define-symbolic* x integer?) (values x (&& pre (<= 0 x) (<= x 9))))))
+  (check-not-exn (lambda () (erase-check (one))))
+  (fails "erase-domain" (erase-check (one #:wf '(#f))))
+  (fails "erase-domain" (erase-check (one #:pre #f)))
   ;; Bounds outside int64.
   (fails "erase-domain" (erase-check (erasure "wide" (list (list 0 (expt 2 63))) (lambda (ws) '())
                                               (lambda (v) (list v)) car

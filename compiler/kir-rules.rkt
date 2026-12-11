@@ -241,6 +241,26 @@
     [(text) #t] [(option patch) (has-text? (lay-sub l))]
     [(record) (ormap (lambda (f) (has-text? (second f))) (lay-sub l))]
     [else #f]))
+;; Value equality by layout (G2-LANGUAGE §1.1, G2-DESIGN §2.3): text by its key
+;; only (the collation defines =: PAD SPACE, case and accent folding live in
+;; key_c); option and patch by tag, then the payload when present; record by
+;; field; any one-word leaf by its word. Not word-wise equality: two texts equal
+;; under their collation may differ in char_len, trail_sp or max_cp.
+(define (lay-eq l xs ys)
+  (case (lay-kind l)
+    [(text) (list "=" (car xs) (car ys))]
+    [(option patch)
+     (list "and" (list "=" (car xs) (car ys))
+           (list "if" (list "=" (car xs) (second (car (lay-words l)))) (lay-eq (lay-sub l) (cdr xs) (cdr ys)) #t))]
+    [(record)
+     (define counts (for/list ([f (lay-sub l)]) (length (lay-words (second f)))))
+     (conj (for/list ([f (lay-sub l)] [a (split-by counts xs)] [b (split-by counts ys)]) (lay-eq (second f) a b)))]
+    [else (list "=" (car xs) (car ys))]))
+(define (collations l)
+  (case (lay-kind l)
+    [(text) (list (lay-sub l))] [(option patch) (collations (lay-sub l))]
+    [(record) (append-map (lambda (f) (collations (second f))) (lay-sub l))]
+    [else '()]))
 (define (has-patch? l)
   (case (lay-kind l)
     [(patch) #t] [(option) (has-patch? (lay-sub l))]
@@ -297,11 +317,13 @@
         (unless (equal? (lay-sub l) (lay-sub lb)) (efail "collation" "text compared under collations ~s and ~s" (lay-sub l) (lay-sub lb)))
         (ex #f #f (list (list op (car (ex-es xa)) (car (ex-es xb)))))]
        [else
-        (define eqs (for/list ([x (as-lay l xa)] [y (as-lay l xb)]) (list "=" x y)))
+        (define lb (ex-lay xb))
+        (when (and l lb (has-text? l) (has-text? lb) (not (equal? (collations l) (collations lb))))
+          (efail "collation" "text compared under collations ~s and ~s" (collations l) (collations lb)))
         (ex #f #f (list (cond [(single? l) (list op (car (as-lay l xa)) (car (as-lay l xb)))]
                               [(not l) (list op (car (ex-es xa)) (car (ex-es xb)))]
-                              [(equal? op "=") (conj eqs)]
-                              [else (list "not" (conj eqs))])))])]
+                              [else (define e (lay-eq l (as-lay l xa) (as-lay l xb)))
+                                    (if (equal? op "=") e (list "not" e))])))])]
     [(list (and op (or "<" "<=" ">" ">=" "+" "-")) a b)
      (define (num x) (unless (or (not (ex-lay x)) (memq (lay-kind (ex-lay x)) '(int date datetime timestamp instant)))
                        (efail "form" "~a on a ~a value" op (lay-kind (ex-lay x))))
@@ -341,6 +363,8 @@
      (define covered (map car arms))
      (unless (and (andmap (lambda (a) (and (list? a) (= 2 (length a)))) arms)
                   (andmap (lambda (k) (or (member k keys) (equal? k "else"))) covered)
+                  (pair? arms)
+                  (or (not (member "else" covered)) (equal? (last covered) "else"))
                   (or (member "else" covered) (andmap (lambda (k) (member k covered)) keys))
                   (not (check-duplicates covered)))
        (efail "form" "case arms ~s must cover ~s once each, or end in else" covered keys))
@@ -465,8 +489,7 @@
   (for*/list ([t (append named inline)]
               [u (in-value (resolve types t))]
               #:when (memq (ctor u) '(int bool enum date datetime timestamp instant text option patch record))
-              [l (in-value (with-handlers ([exn:diagnostic? (lambda (_) #f)]) (type-layout types t)))]
-              #:when l)
+              [l (in-value (type-layout types t))])
     (erasure (if (string? t) t (format "~s" t)) (lay-words l) (lay-wf l) (lay-enc l) (lay-dec l) (lay-gen l))))
 
 ;; ---- Tests (neutral names) ----
@@ -627,4 +650,25 @@
   (rejects "type" (elaborate-spec (tspec st in2 (row-of '("=" "m" ("enum" "Mode" "gone"))))))
   (rejects "name" (elaborate-spec (tspec st in2 (row-of '("=" ("get" "s__val" 0) 0)))))
   (check-not-exn (lambda () (elaborate-spec (tspec st in2 (row-of '("case" "m" ("idle" #t) ("else" ("=" "o" ("some" 3)))))))))
-  (check-not-exn (lambda () (elaborate-spec (tspec st in2 (row-of '("case" "o" ("some" #t) ("none" #f))))))))
+  (check-not-exn (lambda () (elaborate-spec (tspec st in2 (row-of '("case" "o" ("some" #t) ("none" #f)))))))
+  (rejects "form" (elaborate-spec (tspec st in2 (row-of '("case" "m" ("else" #t) ("idle" #f))))))
+  (rejects "form" (elaborate-spec (tspec st in2 (row-of '("case" "m")))))
+  ;; Composite equality is value equality: text inside an option, patch or record
+  ;; compares by key only (some("abc") = some("ABC ") under general_ci, as bare
+  ;; text does), the payload only when present.
+  (define in3 (list (hasheq 'name "p" 'type "MaybeName") (hasheq 'name "q" 'type "MaybeName")
+                    (hasheq 'name "x" 'type "Named") (hasheq 'name "y" 'type "Named")
+                    (hasheq 'name "u" 'type "NamePatch") (hasheq 'name "v" 'type "NamePatch")
+                    (hasheq 'name "r" 'type (hasheq 'option "Tag4"))))
+  (define (guard-of g) (second (car (hash-ref (elaborate-spec (tspec st in3 (row-of g))) 'transitions))))
+  (define opt-eq '("and" ("=" "p__tag" "q__tag") ("if" ("=" "p__tag" 1) ("=" "p__val__key" "q__val__key") #t)))
+  (check-equal? (guard-of '("=" "p" "q")) opt-eq)
+  (check-equal? (guard-of '("!=" "p" "q")) (list "not" opt-eq))
+  (check-equal? (guard-of '("=" "x" "y"))
+                '("and" ("and" ("=" "x__n__tag" "y__n__tag") ("if" ("=" "x__n__tag" 1) ("=" "x__n__val__key" "y__n__val__key") #t))
+                        ("=" "x__k" "y__k")))
+  (check-equal? (guard-of '("=" "u" "v"))
+                '("and" ("=" "u__tag" "v__tag")
+                        ("if" ("=" "u__tag" 2)
+                              ("and" ("=" "u__val__tag" "v__val__tag") ("if" ("=" "u__val__tag" 1) ("=" "u__val__val__key" "v__val__val__key") #t)) #t)))
+  (rejects "collation" (elaborate-spec (tspec st in3 (row-of '("=" "p" "r"))))))
