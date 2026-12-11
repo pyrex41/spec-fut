@@ -400,7 +400,8 @@
                      (if (null? fs) '()
                          (let-values ([(a b) (split-at ws (sig-field-len (car fs)))]) (cons a (loop (cdr fs) b))))))
     (define r (k-step D-conc sg (checked-ledger sp rules) (k-env sg fields (car scalars) (cdr scalars))))
-    (equal? (append (append* (drop-right r 1)) (list (last r))) out))
+    (define-values (r-cells r-tail) (split-at r (length (sig-fields sg))))
+    (equal? (append (append* r-cells) r-tail) out))
   (check-true (probe-agrees? spec probe))
   ;; (At 5 cells the same sparse probe runs against the real guest in the
   ;; width control, checks/check-abi-width.sh, on a width-spec with its own guards.)

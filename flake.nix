@@ -353,6 +353,9 @@
         # control adds a typed spec (record, option, enum, patch, text, time leaves).
         # G2-17: KM-16 (a map insert without the capacity obligation, kir-rules.rkt),
         # killed by its kir-verify-test.rkt fixture.
+        # G2-16: KM-15 (O/E words appended when undeclared, kir-sig), killed by the
+        # ledger goldens and the abi-width header; the typed shape spec adds outputs
+        # and request slots.
         g1-mutants = check "g1-mutants-check" (core ++ rollout ++ posix ++ solo5 ++ runtime ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
           ./checks/purity-reserved-vocab.txt ./checks/purity-fixture-state.json ./checks/mutants/P2.patch
@@ -370,6 +373,7 @@
           ./checks/mutants/KM-13.patch ./checks/mutants/KM-14.patch
           ./checks/mutants/KM-11.patch ./checks/mutants/KM-12.patch ./checks/mutants/KM-17.patch ./checks/mutants/KM-18.patch
           ./checks/mutants/KM-16.patch
+          ./checks/mutants/KM-15.patch
           ./compiler/test-fixtures/tv-test.rkt ./compiler/test-fixtures/kir-verify-test.rkt
         ]) [ p.beam27Packages.erlang ] [] "sh checks/check-interp-mutants.sh";
         # G2-04: compiler/kir-verify.rkt runs here for its concrete-tree? unit

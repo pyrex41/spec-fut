@@ -24,6 +24,10 @@
 ;;      because k-valid-state checks every wf conjunct of an incoming frame (the
 ;;      valid residual is TV'd against it, kir-tv "valid", and lowered to
 ;;      kir_valid/abi_valid), and step 6 obliges it of the next state.
+;;   7. (G2-16) every O and E word expression: elaborated and evaluated like a
+;;      guard, within its word's min/max (rule "output-value"), and output.wf
+;;      over the row's O/E words (rule "wf"). The reject values are obliged
+;;      output.wf once, before the rows.
 ;; Before the rows: parse-signature (kir-sig.rkt), then the signature's contract
 ;; rules (kir-contracts.rkt check-contracts!, G2-37), then the compat aliases.
 ;; After every row is verified, tier-1 reachability (the guard is satisfiable in
@@ -116,7 +120,11 @@
   (define (reachable? guard-ast)
     (not (unsat? (fresh-vc (solve (assert (&& domain (term-value (k-eval D-sym/no-check s guard-ast env #t)))))))))
 
+  (define (out-wf ws path source)
+    (define e (for/fold ([h env]) ([p (sig-tail s)] [w ws]) (hash-set h (sig-port-name p) w)))
+    (for ([w (sig-out-wf s)]) (oblige path (term-value (k-eval D-sym/no-check s w e path)) source "wf")))
   (parameterize ([rule-vars env] [rule-sig s] [diagnostic-vars model])
+    (out-wf (sig-tail-rejects s) domain 'reject)
     (define clauses
       (for/list ([row (hash-ref spec 'transitions)] [id (in-naturals)])
         (parameterize ([current-transition (sig-row-name s row)])
@@ -133,7 +141,13 @@
             (when typed?
               (define next (for/fold ([h env]) ([n next-asts]) (hash-set h (first n) (third n))))
               (for ([w (k-wf D-sym/no-check s next path)]) (oblige path w row "wf")))
-            (list* id g (map second next-asts))))))
+            (define outs
+              (for/list ([p (sig-tail s)] [o (sig-row-outs s row)])
+                (define-values (ast v) (checked o 'int path))
+                (oblige path (<= (sig-port-min p) v (sig-port-max p)) o "output-value")
+                (cons ast v)))
+            (out-wf (map cdr outs) path row)
+            (list* id g (append (map second next-asts) (map car outs)))))))
     (define live
       (for/list ([clause clauses] #:when (reachable? (second clause))) (first clause)))
     (values clauses live (reverse discharged))))

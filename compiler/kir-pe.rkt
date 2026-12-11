@@ -271,10 +271,12 @@
 
   (define-values (D-step step-binds step-erased) (make-D-pe (dyn-name selector) next-name!))
   (define out (k-step D-step s live-clauses env '()))
-  (define out-leaves (append (append* (drop-right out 1)) (list (last out))))
+  ;; The k state fields' cells, then the scalars: the tag and the O/E words (G2-16).
+  (define-values (out-cells out-scalars) (split-at out (length (sig-fields s))))
+  (define out-leaves (append (append* out-cells) out-scalars))
   (define out-labels (for/list ([k (in-range (length out-leaves))]) (string->symbol (format "o~a" k))))
   (define shape-out
-    (let loop ([cells (drop-right out 1)] [labels out-labels] [acc '()])
+    (let loop ([cells out-cells] [labels out-labels] [acc '()])
       (if (null? cells)
           (tuple (append (reverse acc) labels))
           (let-values ([(here later) (split-at labels (length (car cells)))])

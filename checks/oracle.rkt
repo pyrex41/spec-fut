@@ -29,11 +29,13 @@
     (define from (if (= i 1) 0 (- (random (+ n 2)) 1)))
     (define to (if (zero? i) 0 (- (random (+ n 2)) 1)))
     (define a (cond [(zero? i) hi] [(= i 1) (- hi 50)] [else (- (random 200) 50)]))
-    (match-define (list nb nf tag) (step bs fs e from to a))
+    ;; tail: the tag, then any O/E words (G2-16; none for the ledger, so the
+    ;; three files are byte-identical to the goldens).
+    (match-define (list* nb nf tail) (step bs fs e from to a))
     (fprintf inputs "~a~n" (frame (append bs fs (list e from to a))))
-    (fprintf results "~a~n" (frame (append nb nf (list tag))))
+    (fprintf results "~a~n" (frame (append nb nf tail)))
     (fprintf terms "{~a,~a,~a,~a,~a,~a,{~a,~a,~a}}.~n"
-             (tuple bs) (tuple fs) e from to a (tuple nb) (tuple nf) tag)
+             (tuple bs) (tuple fs) e from to a (tuple nb) (tuple nf) (string-join (map number->string tail) ","))
     (values nb nf)))
 (close-output-port inputs)
 (close-output-port results)

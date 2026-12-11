@@ -11,6 +11,8 @@
 ;;   ABI_<field>_OFF / _LEN / _MIN / _MAX   per state field
 ;;   ABI_<name>_OFF                         for the selector and every input
 ;;   ABI_TAG_OFF, ABI_TAG_REJECT            the output tag's word and reject value
+;;   ABI_OUT_<name>_OFF, ABI_EFF_<name>_OFF  (G2-16) each O word and E slot word
+;;                                          after the tag, only when declared
 ;;   ABI_STATE(X)                           X(<field>) per state field, in order
 ;;   typedef struct { int64_t w[ABI_IN_WORDS]; } InputFrame;
 ;;   typedef struct { int64_t w[ABI_OUT_WORDS]; } OutputFrame;
@@ -81,7 +83,7 @@
   (unless (and (equal? (take in-words n-state) (take out-words n-state)) (= tag-off n-state))
     (error 'abi "state words are not a common prefix of the input and output frames"))
   (for ([f (sig-fields s)]) (c-ident "state field" (sig-field-name f)))
-  (for ([p (cons (sig-selector s) (sig-inputs s))]) (c-ident "scalar" (sig-port-name p)))
+  (for ([p (append (cons (sig-selector s) (sig-inputs s)) (sig-tail s))]) (c-ident "scalar" (sig-port-name p)))
   (define defs
     (append
      (list (cons "ABI_IN_WORDS" (number->string (length in-words)))
@@ -98,6 +100,9 @@
               (cons (format "ABI_~a_MAX" n) (c-int64 (sig-field-max f))))))
      (for/list ([p (cons (sig-selector s) (sig-inputs s))])
        (cons (format "ABI_~a_OFF" (sig-port-name p)) (number->string (offset-of in-words (sig-port-name p)))))
+     (for/list ([p (sig-tail s)] [k (in-naturals)])
+       (cons (format "ABI_~a_~a_OFF" (if (< k (length (sig-outputs s))) "OUT" "EFF") (sig-port-name p))
+             (number->string (offset-of out-words (sig-port-name p)))))
      (list (cons "ABI_STATE(X)"
                  (string-join (for/list ([f (sig-fields s)]) (format "X(~a)" (sig-field-name f))) " ")))))
   (define macro-names (for/list ([d defs]) (car (regexp-match #px"^[A-Za-z0-9_]+" (car d)))))

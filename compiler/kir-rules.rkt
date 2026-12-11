@@ -87,6 +87,15 @@
 ;; none, get_or, case (enum or option scrutinee), enum, lit, patch_tag and
 ;; patch_or. Text compares by key, at equal collation only. Text and patch may
 ;; not be (part of) persistent state (KM-18).
+;; G2-16 (G2-DESIGN §2.1, §5.2.3): typed output fields expand to word leaves like
+;; inputs, and every port op that declares `max_per_step` m erases to m request
+;; slots of option(in), written as `effects.slots` (leaves <port>__<op>__s<k>__...).
+;; A typed row gives, after its effects column, one expression per output field,
+;; then one array per such port op (in declaration order) of at most m option(in)
+;; expressions, padded with none. `output.wf` gets the wf_T conjuncts of every
+;; multi-word output and every slot. A spec whose ports declare max_per_step is
+;; elaborated even without a `types` table. A multi-word output takes no
+;; reject_values entry: on reject it is canonical (kir-sig).
 (require (only-in "codec-ref.rkt" text-attrs tattrs-char-len tattrs-byte-len tattrs-trail-sp tattrs-max-cp
                   decode-literal days-from-civil)
          (only-in "diagnostics.rkt" current-stage current-rule raise-diagnostic exn:diagnostic?)
@@ -527,15 +536,28 @@
   (when (and (hash? sg) (hash-has-key? sg 'wf)) (efail "shape" "signature.wf is the elaborator's key"))
   (when (hash-has-key? spec 'interned) (efail "shape" "interned is the elaborator's key"))
   (when (hash-has-key? spec 'maps) (efail "shape" "maps is the elaborator's key"))
+  (define (obj k h) (let ([x (and (hash? h) (hash-ref h k #f))]) (if (hash? x) x (hasheq))))
+  (define (lst k h) (let ([x (and (hash? h) (hash-ref h k '()))]) (if (list? x) x '())))
+  (when (hash-has-key? (obj 'output sg) 'wf) (efail "shape" "signature.output.wf is the elaborator's key"))
+  (when (hash-has-key? (obj 'effects sg) 'slots) (efail "shape" "signature.effects.slots is the elaborator's key"))
   ;; In every spec, typed or not: a user-written leaf would build a __ name.
   (when (hash? sg)
-    (for* ([k '(state input)] [h (let ([hs (hash-ref sg k '())]) (if (list? hs) hs '()))]
+    (for* ([k '(state input fields)] [h (if (eq? k 'fields) (lst 'fields (obj 'output sg)) (lst k sg))]
            #:when (and (hash? h) (hash-has-key? h 'leaf)))
       (efail "shape" "signature.~a: leaf is the elaborator's key" k)))
-  (if (not (hash-has-key? spec 'types))
+  (if (not (or (hash-has-key? spec 'types) (pair? (slot-ops (lst 'ports (obj 'effects sg))))))
       spec
       (parameterize ([interned '()])
-        (elaborate-typed spec (hash-ref spec 'types) sg))))
+        (elaborate-typed spec (hash-ref spec 'types (hasheq)) sg))))
+
+;; (port-name op-name in-type m) for every port op that declares max_per_step.
+(define (slot-ops ports)
+  (for*/list ([p ports] #:when (hash? p) [o (let ([os (hash-ref p 'ops '())]) (if (list? os) os '()))]
+              #:when (and (hash? o) (hash-has-key? o 'max_per_step)))
+    (define m (hash-ref o 'max_per_step))
+    (unless (and (exact-integer? m) (<= 1 m 64)) (efail "shape" "max_per_step must be an integer in 1..64, got ~s" m))
+    (unless (hash-has-key? o 'in) (efail "shape" "port op ~s declares max_per_step but no in type" (hash-ref o 'op #f)))
+    (list (hash-ref p 'name #f) (hash-ref o 'op #f) (hash-ref o 'in) m)))
 
 (define (elaborate-typed spec types sg)
   (define state (typed-entries types (hash-ref sg 'state)))
@@ -555,16 +577,41 @@
       (define l (or (cdr e) (and (hash-ref (car e) 'type #f) (type-layout types (hash-ref (car e) 'type)))))
       (hash-set h n (ex l st? (if (cdr e) (leaves (car e) (cdr e)) (list n))))))
   (define nf (length state))
+  ;; G2-16: output fields and request slots.
+  (define out (hash-ref sg 'output))
+  (define outputs (typed-entries types (hash-ref out 'fields '())))
+  ;; G2-17 x G2-16: a map is a state field's type only; a slot's option(in) refuses
+  ;; a map payload through `tagged`.
+  (for ([e outputs] #:when (cdr e)) (no-map (cdr e) "signature output"))
+  (for ([e outputs] #:when (and (cdr e) (hash-has-key? (hash-ref out 'reject_values (hasheq)) (string->symbol (hash-ref (car e) 'name)))))
+    (efail "type" "output ~a has a multi-word type and takes no reject_values entry" (hash-ref (car e) 'name)))
+  (define effects (hash-ref sg 'effects (hasheq)))
+  (define sops (for/list ([x (slot-ops (hash-ref effects 'ports '()))])
+                 (list (first x) (second x) (type-layout types (hasheq 'option (third x))) (fourth x))))
+  (define (slot-segs x k) (for/list ([sg (lay-segs (third x))]) (list* (second x) (format "s~a" k) sg)))
+  (define (slot-leaves x k) (for/list ([sg (slot-segs x k)]) (string-join (cons (first x) sg) "__")))
+  (define no (length outputs))
+  (define arity (+ 4 nf no (length sops)))
   (define rows
     (for/list ([row (hash-ref spec 'transitions)])
-      (unless (and (list? row) (= (length row) (+ 4 nf))) (efail "row" "row ~s needs ~a columns" row (+ 4 nf)))
+      (unless (and (list? row) (= (length row) arity)) (efail "row" "row ~s needs ~a columns" row arity))
       (append (list (first row) (plain (elab-expr types names (second row) #f)))
               (append* (for/list ([e state] [c (take (drop row 2) nf)])
                          (define l (hash-ex-lay names (hash-ref (car e) 'name)))
                          (define x (elab-expr types names c l))
                          (unless (ex-arr? x) (efail "row" "column ~s is not a state array" c))
                          (as-lay l x)))
-              (drop row (+ 2 nf)))))
+              (take (drop row (+ 2 nf)) 2)
+              (append* (for/list ([e outputs] [c (take (drop row (+ 4 nf)) no)])
+                         (define l (or (cdr e) (and (hash-ref (car e) 'type #f) (type-layout types (hash-ref (car e) 'type)))))
+                         (define x (elab-expr types names c l))
+                         (when (ex-arr? x) (efail "row" "output column ~s is a state array" c))
+                         (if l (as-lay l x) (list (plain x)))))
+              (append* (for/list ([x sops] [c (drop row (+ 4 nf no))])
+                         (unless (and (list? c) (<= (length c) (fourth x)))
+                           (efail "row" "~a.~a takes an array of at most ~a option payloads, got ~s" (first x) (second x) (fourth x) c))
+                         (append* (for/list ([k (fourth x)])
+                                    (as-lay (third x) (elab-expr types names (if (< k (length c)) (list-ref c k) '("none")) (third x))))))))))
   (define (expand e)
     (if (not (cdr e)) (list (car e))
         (for/list ([s (lay-segs (cdr e))] [w (lay-words (cdr e))])
@@ -583,11 +630,20 @@
                  (hasheq 'field (hash-ref (car e) 'name) 'leaves (leaves (car e) (cdr e)) 'cap (third (lay-sub (cdr e)))
                          'strategy "bounded" 'assumption (fourth (lay-sub (cdr e))))))
   (define lits (for/list ([p (interned)]) (hasheq 'name "lit" 'leaf (list (car p)) 'min 0 'max i64-max)))
-  (define sg* (hash-set* sg 'state (append-map expand state) 'input (append (append-map expand inputs) lits)))
-  (define out0 (hash-set* spec 'signature (if (null? wf) sg* (hash-set sg* 'wf wf)) 'transitions rows))
-  (define out (if (null? maps) out0 (hash-set out0 'maps maps)))
-  (if (null? (interned)) out
-      (hash-set out 'interned (for/list ([p (interned)])
+  (define slots (for*/list ([x sops] [k (fourth x)] [(sg w) (in-parallel (slot-segs x k) (lay-words (third x)))])
+                  (hasheq 'name (first x) 'leaf sg 'min (first w) 'max (second w))))
+  (define out-wf
+    (append (for*/list ([e outputs] #:when (cdr e) [c ((lay-wf (cdr e)) (leaves (car e) (cdr e)))]) c)
+            (for*/list ([x sops] [k (fourth x)] [c ((lay-wf (third x)) (slot-leaves x k))]) c)))
+  (define out* (let ([o (if (hash-has-key? out 'fields) (hash-set out 'fields (append-map expand outputs)) out)])
+                 (if (null? out-wf) o (hash-set o 'wf out-wf))))
+  (define sg* (hash-set* sg 'state (append-map expand state) 'input (append (append-map expand inputs) lits)
+                         'output out*))
+  (define sg** (if (null? sops) sg* (hash-set sg* 'effects (hash-set effects 'slots slots))))
+  (define res0 (hash-set* spec 'signature (if (null? wf) sg** (hash-set sg** 'wf wf)) 'transitions rows))
+  (define res (if (null? maps) res0 (hash-set res0 'maps maps)))
+  (if (null? (interned)) res
+      (hash-set res 'interned (for/list ([p (interned)])
                                 (hasheq 'input (string-append "lit__" (car p)) 'type (first (cdr p)) 'text (second (cdr p)))))))
 (define (hash-ex-lay names n) (ex-lay (hash-ref names n)))
 
@@ -596,9 +652,13 @@
   (define types (hash-ref spec 'types (hasheq)))
   (define sg (hash-ref spec 'signature (hasheq)))
   (define named (for/list ([k (sort (hash-keys types) symbol<?)]) (symbol->string k)))
-  (define inline (for/list ([h (append (hash-ref sg 'state '()) (hash-ref sg 'input '()))]
-                            #:when (hash? (hash-ref h 'type #f)))
-                   (hash-ref h 'type)))
+  (define fields (hash-ref (hash-ref sg 'output (hasheq)) 'fields '()))
+  (define inline (append (for/list ([h (append (hash-ref sg 'state '()) (hash-ref sg 'input '()) fields)]
+                                    #:when (hash? (hash-ref h 'type #f)))
+                           (hash-ref h 'type))
+                         ;; G2-16: each request slot's option(in).
+                         (for/list ([x (slot-ops (hash-ref (hash-ref sg 'effects (hasheq)) 'ports '()))])
+                           (hasheq 'option (third x)))))
   (for*/list ([t (append named inline)]
               [u (in-value (resolve types t))]
               #:when (memq (ctor u) '(int bool enum date datetime timestamp instant text option patch record map))

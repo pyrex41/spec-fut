@@ -23,6 +23,7 @@
 #             compiler's output and the G1-03 oracle goldens;
 #   mutant    every listed catcher FIRES ("KILLED"); the listed must-hold
 #             properties hold; otherwise "NOT KILLED";
+#             G2-16: KM-15 by the ledger goldens and the abi-width header (G2-DESIGN §6.4);
 #             G2-14: KM-13 and KM-14 (G2-15: KM-11, KM-12, KM-17, KM-18; G2-17: KM-16) are caught by unit fixtures run with
 #             raco test in the patched tree (prop_unit), which hold on base;
 #   noop      a comment-only patch run with M1's catchers must be NOT KILLED with
@@ -256,6 +257,19 @@ prop_dst_runs() {
 # properties: the emitted v1 kernel.c / ledger_ref.erl equal the base tree's.
 prop_kernel() { [ -f "$1/a/v1/kernel.c" ] || return 2; cmp -s "$W/t-base/a/v1/kernel.c" "$1/a/v1/kernel.c" && return 0; return 1; }
 prop_erl() { [ -f "$1/a/v1/ledger_ref.erl" ] || return 2; cmp -s "$W/t-base/a/v1/ledger_ref.erl" "$1/a/v1/ledger_ref.erl" && return 0; return 1; }
+# G2-16 (KM-15): the emitted v1 kir_abi.h equals the base tree's.
+prop_abi() { [ -f "$1/a/v1/kir_abi.h" ] || return 2; cmp -s "$W/t-base/a/v1/kir_abi.h" "$1/a/v1/kir_abi.h" && return 0; return 1; }
+# G2-16 (KM-15): checks/check-abi-width.sh run in the tree passes. Fires when it
+# fails on its header assertion (ABI_IN_WORDS/ABI_OUT_WORDS of the 5-cell spec).
+# It holds on the unmutated tree: the width control runs the same script there.
+prop_width() {
+  T=$1
+  rc=0; (cd "$T" && sh checks/check-abi-width.sh "$T/w") > "$T/width.log" 2>&1 || rc=$?
+  grep -E '^FAIL width: header|^  PASS width: header' "$T/width.log" | sed 's/^ */  width: /' >> "$T/asserts.txt"
+  [ $rc -eq 0 ] && return 0
+  grep -Eq '^FAIL width: header ' "$T/width.log" && return 1
+  return 2
+}
 
 # property (G2-14): a unit fixture passes under raco test in the tree. Fires when
 # raco test fails and its output carries the fixture's pinned check message $3
@@ -425,6 +439,13 @@ one() {
     # G2-15: the option/patch encoder leaves a nonzero inactive slot; kir-erase-check fails.
     patched_tree KM-17 KM-17.patch
     verdict KM-17 "$T" unit_km17;;
+  KM-15)
+    # G2-16: O/E words appended even when undeclared (kir-sig): one canonical word
+    # after the tag, in the layout and in k-step alike, so the compile, the worker
+    # against the (widened) oracle and the Erlang replay still pass; the ledger
+    # goldens, the emitted artefacts and the abi-width header catch it.
+    patched_tree KM-15 KM-15.patch; emit_cli "$T"; oracle_cli "$T"
+    verdict KM-15 "$T" golden_v1 golden_v2 width kernel erl abi -- compile cmp_v1 replay_v1;;
   KM-18)
     # G2-15: a text leaf in persistent state is accepted; the KM-18 test fails.
     patched_tree KM-18 KM-18.patch
@@ -646,7 +667,7 @@ chmod -R u+w "$W/base"
 
 overall=0
 summary=""
-for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 KM-13 KM-14 KM-11 KM-12 KM-17 KM-18 KM-16 noop alpha shape determinism purity purity2 lint width; do
+for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 KM-13 KM-14 KM-11 KM-12 KM-17 KM-18 KM-16 KM-15 noop alpha shape determinism purity purity2 lint width; do
   echo "== $id"
   t0=$(date +%s)
   rc=0

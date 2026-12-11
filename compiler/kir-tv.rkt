@@ -68,7 +68,8 @@
     (error 'kir-tv "internal: ~a fails on some symbolic path" what))
   (result-value r))
 
-(define (flat-step out) (append (append* (drop-right out 1)) (list (last out))))
+;; The step result as words: the k state fields' cells, then the tag and the O/E words.
+(define (flat-step s out) (let-values ([(cells tail) (split-at out (length (sig-fields s)))]) (append (append* cells) tail)))
 
 (define-syntax-rule (in-stage rule body ...)
   (with-diagnostics "specialize" rule 'null body ...))
@@ -79,7 +80,7 @@
   (in-stage "translation-validation"
     (define fr (symbolic-frame s))
     (define got (pure "eval-res step" (lambda () (eval-res step (frame-words fr)))))
-    (define reference (flat-step (pure "k-step" (lambda () (k-step D-sym/no-check s clauses (frame-env fr))))))
+    (define reference (flat-step s (pure "k-step" (lambda () (k-step D-sym/no-check s clauses (frame-env fr))))))
     (parameterize ([diagnostic-vars (frame-model fr)])
       (discharge (frame-domain fr) (equal? got reference) '(translation-validation step)
                  "translation-validation"))))

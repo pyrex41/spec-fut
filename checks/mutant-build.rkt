@@ -34,7 +34,8 @@
 ;;   shape-spec <1|3|typed> <spec.json>
 ;;       A scratch spec with 1 or 3 state fields and its own guards; `typed`
 ;;       (G2-15) is a typed spec: record, option (of a record and of a date),
-;;       enum, patch, text and time leaves, a text literal and `case`.
+;;       enum, patch, text and time leaves, a text literal and `case`, and
+;;       (G2-16) two output fields and two request slots of one port op.
 ;;   width-spec <n> <v1|v2> <spec.json>
 ;;       A scratch ledger-shaped spec with n cells (G1-14 width control): the
 ;;       shipped specs' signature names and rows, with guards regenerated for n
@@ -94,7 +95,9 @@
   (parameterize ([rule-vars env] [rule-sig s])
     (for/list ([row (hash-ref spec 'transitions)] [id (in-naturals)])
       (list* id (elaborate (sig-row-guard s row) 'bool)
-             (for/list ([col (sig-row-columns s row)]) (elaborate (cdr col) 'array))))))
+             (append (for/list ([col (sig-row-columns s row)]) (elaborate (cdr col) 'array))
+                     ;; G2-16: the O/E word expressions (none for the ledger).
+                     (for/list ([o (sig-row-outs s row)]) (elaborate o 'int)))))))
 
 (define (module-of spec)
   ;; Test-only fallback: the name check-ledger.sh passes as --module for a spec
@@ -139,11 +142,13 @@
     (define from (if (= i 1) 0 (- (random (+ n 2)) 1)))
     (define to (if (zero? i) 0 (- (random (+ n 2)) 1)))
     (define a (cond [(zero? i) hi] [(= i 1) (- hi 50)] [else (- (random 200) 50)]))
-    (match-define (list nb nf tag) (step bs fs e from to a))
+    ;; tail: the tag, then any O/E words (G2-16; none for the ledger, so the
+    ;; three files are byte-identical to the goldens).
+    (match-define (list* nb nf tail) (step bs fs e from to a))
     (fprintf inputs "~a~n" (frame (append bs fs (list e from to a))))
-    (fprintf results "~a~n" (frame (append nb nf (list tag))))
+    (fprintf results "~a~n" (frame (append nb nf tail)))
     (fprintf terms "{~a,~a,~a,~a,~a,~a,{~a,~a,~a}}.~n"
-             (tuple bs) (tuple fs) e from to a (tuple nb) (tuple nf) tag)
+             (tuple bs) (tuple fs) e from to a (tuple nb) (tuple nf) (string-join (map number->string tail) ","))
     (values nb nf)))
   (for-each close-output-port (list inputs results terms)))
 
@@ -322,24 +327,35 @@
              'input (list (hasheq 'name "idx" 'min 0 'max 1) (hasheq 'name "qty" 'type "QtyPatch")
                           (hasheq 'name "who" 'type "Name") (hasheq 'name "day" 'type "Day")
                           (hasheq 'name "at" 'type "When") (hasheq 'name "now" 'type "Stamp"))
-             'output (hasheq 'tag (hasheq 'reject -1))
+             ;; G2-16: an option output, a one-word output with a reject value, and
+             ;; two request slots of option(Inner); O and E words go through C and Erlang.
+             'output (hasheq 'tag (hasheq 'reject -1)
+                             'fields (list (hasheq 'name "got" 'type (hasheq 'option "Qty")) (hasheq 'name "cnt" 'type "Qty"))
+                             'reject_values (hasheq 'cnt 3))
+             'effects (hasheq 'ports (list (hasheq 'name "jobs" 'kind "enqueue"
+                                                   'ops (list (hasheq 'op "put" 'in "Inner" 'out "Qty" 'max_per_step 2)))))
              'contracts (hasheq 'keep 0))
      'transitions
      (list (list "put" `("and" ("=" ,mode ("enum" "Mode" "idle")) ("=" ("patch_tag" "qty") 2))
                  `("set" "slots" "idx" ("record" "Slot" ("enum" "Mode" "busy") ("patch_or" "qty" 0) ("none")))
                  '("set" "seen" "idx" ("some" "day"))
                  '("set" "extra" "idx" ("some" ("record" "Inner" ("patch_or" "qty" 0) ("enum" "Mode" "busy"))))
-                 '("set" "last" 0 "now") "keep" effects)
+                 '("set" "last" 0 "now") "keep" effects
+                 '("some" ("patch_or" "qty" 0)) '("patch_or" "qty" 0)
+                 '(("some" ("record" "Inner" ("patch_or" "qty" 0) ("enum" "Mode" "busy")))))
            (list "hold" `("and" ("=" ,mode ("enum" "Mode" "busy")) ("=" "who" ("lit" "Name" "admin")) ("<=" ("lit" "When" "2000-01-01 00:00:00") "at"))
                  `("set" "slots" "idx" ("record" "Slot" ("enum" "Mode" "done") ("field" ,slot "qty") ("some" ("field" ,slot "qty"))))
-                 "seen" "extra" "last" "keep" effects)
+                 "seen" "extra" "last" "keep" effects
+                 `("field" ,slot "hold") `("field" ,slot "qty") '())
            (list "reset" `("case" ,mode ("done" #t) ("else" #f))
                  `("set" "slots" "idx" ("record" "Slot" ("enum" "Mode" "idle") 0 ("none")))
-                 '("set" "seen" "idx" ("none")) '("set" "extra" "idx" ("none")) "last" "keep" effects)
+                 '("set" "seen" "idx" ("none")) '("set" "extra" "idx" ("none")) "last" "keep" effects
+                 '("none") 0 '(("none") ("some" ("record" "Inner" 0 ("enum" "Mode" "idle")))))
            (list "peek" `("and" ("!=" ("get" "seen" "idx") ("get" "seen" 0))
                                 ("<=" ("get_or" ("field" ,slot "hold") 0) 500)
                                 ("case" ("get" "extra" "idx") ("some" #t) ("none" #f)))
-                 "slots" "seen" '("set" "extra" "idx" ("none")) "last" "keep" effects)))))
+                 "slots" "seen" '("set" "extra" "idx" ("none")) "last" "keep" effects
+                 '("none") 1 '(("get" "extra" "idx")))))))
 
 ;; ---- Width (G1-14) -------------------------------------------------------------
 ;; The shipped ledger's signature and rows for n cells, guards regenerated for n.
@@ -487,11 +503,12 @@
       [(not (k-valid-state D-conc s env)) (set! lines-out (cons "invalid" lines-out))]
       [else
        (define r (k-step D-conc s clauses env))
-       (set! lines-out (cons (string-join (map number->string (append (append* (drop-right r 1)) (list (last r))))) lines-out))
+       (define-values (r-cells r-tail) (split-at r (length fields)))
+       (set! lines-out (cons (string-join (map number->string (append (append* r-cells) r-tail))) lines-out))
        (define (tup xs) (format "{~a}" (string-join (map number->string xs) ",")))
        (set! terms (cons (format "{[~a],{~a}}."
                                  (string-join (append (map tup state*) (map number->string (cons selector inputs))) ",")
-                                 (string-join (append (map tup (drop-right r 1)) (list (number->string (last r)))) ","))
+                                 (string-join (append (map tup r-cells) (map number->string r-tail)) ","))
                          terms))]))
   (emit dir "driver.c" (driver-c s))
   (emit dir "corpus-input" (string-append (string-join (reverse lines-in) "\n") "\n"))

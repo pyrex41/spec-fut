@@ -1,0 +1,20 @@
+KM-15 (G2-DAG G2-16, G2-DESIGN §6.4): O/E words appended even when undeclared
+(kir-sig.rkt). With no output field and no request slot, kir-sig still lays out
+one canonical word after the tag (reject 0, row value 0), so the layout and
+k-step widen together and the compile succeeds. The ledger goldens (golden_v1,
+golden_v2) and the abi-width header assertion must catch it. Applied by g1-mutants.
+
+diff --git a/compiler/kir-sig.rkt b/compiler/kir-sig.rkt
+--- a/compiler/kir-sig.rkt
++++ b/compiler/kir-sig.rkt
+@@ -398,8 +398,8 @@
+   (append (state-words s) (list (list #f #f)) (for/list ([p (sig-tail s)]) (list (sig-port-name p) #f))))
+ ;; The words after the tag: O then E (sig-port), each row's expressions for them
+ ;; (after its effects column), and their reject values.
+-(define (sig-tail s) (append (sig-outputs s) (sig-slots s)))
+-(define (sig-row-outs s row) (drop row (+ 4 (length (sig-fields s)))))
++(define (sig-tail s) (let ([t (append (sig-outputs s) (sig-slots s))]) (if (null? t) (list (sig-port "kmout" 0 0 #f)) t)))
++(define (sig-row-outs s row) (let ([o (drop row (+ 4 (length (sig-fields s))))]) (if (null? o) '(0) o)))
+ (define (sig-tail-rejects s)
+   (for/list ([p (sig-tail s)])
+     (hash-ref (sig-reject-values s) (string->symbol (sig-port-name p)) (sig-port-min p))))

@@ -204,5 +204,6 @@
   (row-arity "row" "transition ~a must have ~a columns [name, guard, ~a, contract, effects]" no-schema "machine transitions (K10), not typed by Shen at M1a")
   (row-name "row" "transition ~a name must be a string" no-schema "machine transitions (K10), not typed by Shen at M1a")
   (selector-rows "enum" "signature.selector enum ~s must list the transitions in row order ~s" no-schema "machine selector vs transition rows (K10), not typed by Shen at M1a")
-  (erasure-ports "erasure" "output.fields and effects.ports have no words until G2-16" no-schema "word layout of outputs/effects: K-IR layout (G2-16)")
+  (erasure-slots "erasure" "effects.ports declare request slots (max_per_step) iff effects.slots holds their words" no-schema "request slots are the elaborator's erasure of port ops (kir-rules, G2-16); effect ports are effect-sig's (G2-29), not typed by Shen at M1a")
+  (shape-slot-port "shape" "slot ~a names no port" no-schema "effects.slots is elaborator output (kir-rules, G2-16), no DSL spelling")
  ))

@@ -27,9 +27,20 @@
 ;; constructors' parameters are the elaborator's, codec's and importer's to check.
 ;; A typed selector's codes are the transition rows in order. Per-field `len` is
 ;; 1..1024 and may differ between fields. `output.fields`/`reject_values`,
-;; `effects.ports` and `assumes` are parsed into the sig; while output fields or
-;; ports are declared, the word layout fails closed (their words are G2-16's), so
-;; absent keys leave the layout exactly as in G1. `__` is banned in every name.
+;; `effects.ports` and `assumes` are parsed into the sig. `__` is banned in every
+;; name.
+;;
+;; G2-16 (G2-DESIGN §2.1, §5.2.3): outputs O and effect request slots E. The
+;; output frame is state, tag, then one word per output field (O), then one word
+;; per effect slot (E), each a one-word port like an input. Slots are the
+;; elaborator's erasure of the port ops that declare `max_per_step` (m slots of
+;; option(in) each, kir-rules.rkt); a slot is named after its port, and a spec
+;; whose ports declare slots that were not elaborated is refused. Each row gives
+;; one int expression per O and E word after its effects column. On reject every
+;; O word is its reject_values entry or its minimum, and every E word its minimum,
+;; the canonical filler c(T) (none). `output.wf` holds the elaborator's wf_T
+;; conjuncts over the O and E words (kir-verify obliges them). Undeclared, there
+;; are no O or E words and rows keep the G1 arity, so the frame is G1's (KM-15).
 ;;
 ;; It contains no application names and no defaults for them: every name comes
 ;; from the spec. Specs without a signature are rejected; old-style test specs
@@ -44,9 +55,9 @@
          int64-min int64-max sig-keywords
          sig-state-names sig-input-names sig-names sig-sort sig-field-ref
          sig-diag-keys sig-model-keys sig-cell-bounds sig-input-bounds
-         sig-in-words sig-out-words
+         sig-in-words sig-out-words sig-tail sig-tail-rejects
          sig-row-arity sig-row-name sig-row-guard sig-row-columns sig-row-column
-         sig-row-contract sig-row-effects)
+         sig-row-contract sig-row-effects sig-row-outs)
 
 (define int64-max (sub1 (expt 2 63)))
 (define int64-min (- (expt 2 63)))
@@ -59,7 +70,9 @@
 ;; effects.ports objects; their bodies are effect-sig's, G2-29) and assumes
 ;; (legacy predicate ids): all empty when undeclared. wf (G2-15): the elaborator's
 ;; wf_T conjuncts, K-IR bool expressions over the frame, empty when undeclared.
-(struct sig (fields selector inputs reject contracts types outputs reject-values ports assumes wf)
+;; slots (G2-16): the effect request slot words (sig-port); out-wf: the wf_T
+;; conjuncts over the O and E words; both empty when undeclared.
+(struct sig (fields selector inputs reject contracts types outputs reject-values ports assumes wf slots out-wf)
   #:transparent)
 ;; delta: #f, or the name of the input that moves the field's sum. type: #f, or
 ;; the type as written (min/max are then its erased bounds).
@@ -270,7 +283,7 @@
   (define inputs (for/list ([h input-list] [i (in-naturals)])
                    (port types (format "signature.input[~a]" i) h)))
   (define out (need-obj "signature.output" (hash-ref s 'output)))
-  (only-keys "signature.output" out '(tag) '(fields reject_values))
+  (only-keys "signature.output" out '(tag) '(fields reject_values wf))
   (define tag (need-obj "signature.output.tag" (hash-ref out 'tag)))
   (only-keys "signature.output.tag" tag '(reject) '())
   (define reject (int64 "signature.output.tag.reject" (hash-ref tag 'reject)))
@@ -286,23 +299,33 @@
       (fail "range" "signature.output.reject_values.~a is outside its field's bounds: ~s" k v)))
   ;; effects.ports: closed key sets and unique names; port bodies are effect-sig's (G2-29).
   (define effects (need-obj "signature.effects" (hash-ref s 'effects (hasheq 'ports '()))))
-  (only-keys "signature.effects" effects '(ports) '())
+  (only-keys "signature.effects" effects '(ports) '(slots))
   (define ports (array "signature.effects.ports" (hash-ref effects 'ports)))
   (for ([h ports] [i (in-naturals)])
     (only-keys (format "signature.effects.ports[~a]" i) (need-obj "signature.effects.ports" h) '(name kind) (cddr port-keys)))
-  (unique! "name" "port" (for/list ([h ports]) (ident "signature.effects.ports name" (hash-ref h 'name))))
+  (define port-names (for/list ([h ports]) (ident "signature.effects.ports name" (hash-ref h 'name))))
+  (unique! "name" "port" port-names)
+  ;; G2-16: request slots, one word each, named after their port; present iff some
+  ;; port op declares max_per_step (the elaborator expands them, kir-rules.rkt).
+  (define slots (for/list ([h (array "signature.effects.slots" (hash-ref effects 'slots '()))] [i (in-naturals)])
+                  (define p (port types (format "signature.effects.slots[~a]" i) h 'output))
+                  (unless (member (hash-ref h 'name) port-names) (fail "shape" "slot ~a names no port" (sig-port-name p)))
+                  p))
+  (unless (eq? (null? slots) (not (for*/or ([h ports] [o (let ([os (hash-ref h 'ops '())]) (if (list? os) os '()))])
+                                     (and (hash? o) (hash-has-key? o 'max_per_step)))))
+    (fail "erasure" "effects.ports declare request slots (max_per_step) iff effects.slots holds their words"))
   (define assumes (array "signature.assumes" (hash-ref s 'assumes '())))
   (unless (andmap (lambda (a) (and (string? a) (regexp-match? #px"^[A-Za-z][A-Za-z0-9-]*$" a))) assumes)
     (fail "name" "signature.assumes entries must be legacy predicate ids, got ~s" assumes))
   (unique! "name" "assumption" assumes)
   ;; Names are unique across the whole frame.
   (define names (append (map sig-field-name fields) (list (sig-port-name selector))
-                        (map sig-port-name inputs) (map sig-port-name outputs)))
+                        (map sig-port-name inputs) (map sig-port-name outputs) (map sig-port-name slots)))
   (unique! "name" "name" names)
   ;; The contract table's entries are checked by kir-contracts.rkt (G2-37).
   (define contracts (need-obj "signature.contracts" (hash-ref s 'contracts)))
   (define result (sig fields selector inputs reject contracts types outputs reject-values ports assumes
-                      (array "signature.wf" (hash-ref s 'wf '()))))
+                      (array "signature.wf" (hash-ref s 'wf '())) slots (array "signature.output.wf" (hash-ref out 'wf '()))))
   ;; Diagnostic model keys must be unique (diag stems + index, and input names).
   (unique! "diag" "diagnostic key" (sig-model-keys result))
   (check-rows! result (hash-ref spec 'transitions #f))
@@ -335,10 +358,11 @@
 (define (sig-input-names s) (map sig-port-name (sig-inputs s)))
 (define (sig-names s)
   (append (sig-state-names s) (list (sig-port-name (sig-selector s))) (sig-input-names s)))
-;; 'array for state fields, 'int for the selector and inputs, #f otherwise.
+;; 'array for state fields, 'int for the selector, inputs and O/E words (these
+;; are bound only where output.wf is evaluated, kir-verify), #f otherwise.
 (define (sig-sort s name)
   (cond [(member name (sig-state-names s)) 'array]
-        [(member name (cons (sig-port-name (sig-selector s)) (sig-input-names s))) 'int]
+        [(member name (cons (sig-port-name (sig-selector s)) (append (sig-input-names s) (map sig-port-name (sig-tail s))))) 'int]
         [else #f]))
 (define (sig-field-ref s name)
   (or (findf (lambda (f) (equal? (sig-field-name f) name)) (sig-fields s))
@@ -363,20 +387,25 @@
 ;; A word is (list name index): a state field's name and cell index, or a
 ;; scalar's name and #f; the output tag, which has no name, is (list #f #f).
 ;; In: state fields flattened in signature order, then the selector, then the
-;; inputs. Out: state (the same words at the same offsets), then the tag.
+;; inputs. Out: state (the same words at the same offsets), then the tag, then
+;; the O and E words (G2-16), none when undeclared.
 (define (state-words s)
   (for*/list ([f (sig-fields s)] [i (in-range (sig-field-len f))]) (list (sig-field-name f) i)))
-(define (unlowered! s)
-  (unless (and (null? (sig-outputs s)) (null? (sig-ports s)))
-    (fail "erasure" "output.fields and effects.ports have no words until G2-16")))
 (define (sig-in-words s)
-  (unlowered! s)
   (append (state-words s) (list (list (sig-port-name (sig-selector s)) #f))
           (for/list ([p (sig-inputs s)]) (list (sig-port-name p) #f))))
-(define (sig-out-words s) (unlowered! s) (append (state-words s) (list (list #f #f))))
+(define (sig-out-words s)
+  (append (state-words s) (list (list #f #f)) (for/list ([p (sig-tail s)]) (list (sig-port-name p) #f))))
+;; The words after the tag: O then E (sig-port), each row's expressions for them
+;; (after its effects column), and their reject values.
+(define (sig-tail s) (append (sig-outputs s) (sig-slots s)))
+(define (sig-row-outs s row) (drop row (+ 4 (length (sig-fields s)))))
+(define (sig-tail-rejects s)
+  (for/list ([p (sig-tail s)])
+    (hash-ref (sig-reject-values s) (string->symbol (sig-port-name p)) (sig-port-min p))))
 
 ;; ---- Named state columns of a positional row -------------------------------
-(define (sig-row-arity s) (+ 4 (length (sig-fields s))))
+(define (sig-row-arity s) (+ 4 (length (sig-fields s)) (length (sig-outputs s)) (length (sig-slots s))))
 (define (sig-row-name s row) (first row))
 (define (sig-row-guard s row) (second row))
 ;; alist (state-name . update-expr) in signature order.
@@ -528,7 +557,7 @@
   (check-equal? s (sig (list (sig-field "xs" 2 0 7 "x" "qty" #f) (sig-field "ys" 2 0 1 "y" #f #f))
                        (sig-port "op" int64-min int64-max #f)
                        (list (sig-port "src" int64-min int64-max #f) (sig-port "qty" int64-min int64-max #f))
-                       -1 (hasheq 'keep 0 'grow 1 'shrink -1) (hasheq) '() (hasheq) '() '() '()))
+                       -1 (hasheq 'keep 0 'grow 1 'shrink -1) (hasheq) '() (hasheq) '() '() '() '() '()))
   (define u8 (hasheq 'int (hasheq 'bits 8 'signed #f)))
   (define tys (hasheq 'Cell (hasheq 'int (hasheq 'bits 32 'signed #t) 'min 0 'max 7)
                       'Small (hasheq 'newtype "Small" 'of "Cell")
@@ -538,11 +567,13 @@
                       'Ops (hasheq 'enum_open '("inc" "nop"))
                       'Name (hasheq 'text (hasheq 'len 10))
                       'Row (hasheq 'record (list (list "k" "Cell" "always") (list "m" (hasheq 'option "Mode") "nullable")))))
-  (define (tspec t-state #:types [types tys] #:sel [sel (hasheq 'name "op" 'type "Ops")] #:sig [extra (hasheq)])
+  (define (tspec t-state #:types [types tys] #:sel [sel (hasheq 'name "op" 'type "Ops")] #:sig [extra (hasheq)]
+                 #:rows [rows base-rows])
     (define st (list (hasheq 'name "xs" 'len 2 'diag "x" 'type t-state 'conserved (hasheq 'delta "qty"))
                      (field "ys" "y" (hasheq 'max 1))))
     (hash-set (spec (for/fold ([b (hash-set* base-sig 'state st 'selector sel)]) ([(k v) (in-hash extra)])
-                      (hash-set b k v)))
+                      (hash-set b k v))
+                    #:rows rows)
               'types types))
   (define ts (parse-signature (tspec "Cell")))
   ;; Single-word types erase to the bounds the G1 consumers read.
@@ -616,25 +647,30 @@
   ;; A typed selector's codes are the transitions in row order.
   (rejects "enum" (parse-signature (tspec "Cell" #:types (hash-set tys 'Ops (hasheq 'enum_open '("nop" "inc"))))))
   (rejects "enum" (parse-signature (tspec "Cell" #:types (hash-set tys 'Ops (hasheq 'enum_open '("inc"))))))
-  ;; output.fields, reject_values, effects.ports and assumes are parsed; while
-  ;; output fields or ports are declared the word layout fails closed (G2-16).
-  (define o (parse-signature (tspec "Cell" #:sig (hasheq 'output (hasheq 'tag (hasheq 'reject -1)
-                                                                       'fields (list (hasheq 'name "got" 'type "Flag"))
-                                                                       'reject_values (hasheq 'got 0))
-                                                        'effects (hasheq 'ports (list (hasheq 'name "clock" 'kind "platform" 'sync "sync")))
-                                                        'assumes '("LR-10" "lr-11")))))
+  ;; output.fields, reject_values, effects.ports and assumes are parsed. (Until
+  ;; G2-16 the word layout failed closed here; G2-16 gives the O words, below.)
+  (define orows (for/list ([r base-rows]) (append r (list 1))))
+  (define o (parse-signature (tspec "Cell" #:rows orows
+                                    #:sig (hasheq 'output (hasheq 'tag (hasheq 'reject -1)
+                                                                  'fields (list (hasheq 'name "got" 'type "Flag"))
+                                                                  'reject_values (hasheq 'got 0))
+                                                  'effects (hasheq 'ports (list (hasheq 'name "clock" 'kind "platform" 'sync "sync")))
+                                                  'assumes '("LR-10" "lr-11")))))
   (check-equal? (sig-outputs o) (list (sig-port "got" 0 1 "Flag")))
   (check-equal? (sig-reject-values o) (hasheq 'got 0))
   (check-equal? (map (lambda (h) (hash-ref h 'name)) (sig-ports o)) '("clock"))
   (check-equal? (sig-assumes o) '("LR-10" "lr-11"))
   (check-equal? (sig-cell-bounds o) (sig-cell-bounds ts))
-  (rejects "erasure" (sig-in-words o))
-  (rejects "erasure" (sig-out-words o))
-  (define (osig out) (parse-signature (tspec "Cell" #:sig (hasheq 'output out))))
+  (check-equal? (sig-in-words o) (sig-in-words ts))
+  (check-equal? (sig-out-words o) (append (sig-out-words ts) '(("got" #f))))
+  (define (osig out) (parse-signature (tspec "Cell" #:rows orows #:sig (hasheq 'output out))))
   (rejects "range" (osig (hasheq 'tag (hasheq 'reject -1) 'fields (list (hasheq 'name "got" 'type "Flag"))
                                  'reject_values (hasheq 'got 2))))
   (rejects "shape" (osig (hasheq 'tag (hasheq 'reject -1) 'reject_values (hasheq 'got 0))))
   (rejects "name" (osig (hasheq 'tag (hasheq 'reject -1) 'fields (list (hasheq 'name "src")))))
+  ;; G2-16: a declared output field needs its column in every row.
+  (rejects "row" (parse-signature (tspec "Cell" #:sig (hasheq 'output (hasheq 'tag (hasheq 'reject -1)
+                                                                             'fields (list (hasheq 'name "got")))))))
   (rejects "shape" (osig (hasheq 'tag (hasheq 'reject -1) 'fields (hasheq))))
   (define (esig eff) (parse-signature (tspec "Cell" #:sig (hasheq 'effects eff))))
   (rejects "shape" (esig (hasheq 'ports (list (hasheq 'name "clock" 'kind "platform" 'speed 1)))))
@@ -675,3 +711,46 @@
   (rejects "name" (parse-signature (spec (leaf-set 1 '("hold" "val")) #:rows lrows)))
   (rejects "shape" (parse-signature (spec (leaf-set 1 "hold") #:rows lrows)))
   (rejects "shape" (parse-signature (spec (hash-set leafy 'wf "w") #:rows lrows))))
+
+;; ---- G2-16: outputs O and effect slots E ----
+(module+ test
+  (define (oe-sig #:fields [fs (list (hasheq 'name "got" 'min 0 'max 9))] #:rv [rv (hasheq 'got 3)]
+                  #:ports [ports (list (hasheq 'name "q" 'kind "enqueue" 'ops (list (hasheq 'op "put" 'max_per_step 1))))]
+                  #:slots [slots (list (hasheq 'name "q" 'leaf '("put" "s0" "tag") 'min 0 'max 1)
+                                       (hasheq 'name "q" 'leaf '("put" "s0" "val") 'min 0 'max 5))]
+                  #:wf [wf '()] #:extra [extra 3])
+    (hash-set* base-sig 'output (hasheq 'tag (hasheq 'reject -1) 'fields fs 'reject_values rv 'wf wf)
+               'effects (hasheq 'ports ports 'slots slots)))
+  (define (oe-rows n) (for/list ([r base-rows]) (append r (for/list ([_ n]) 0))))
+  (define oe (parse-signature (spec (oe-sig) #:rows (oe-rows 3))))
+  ;; Layout: state, tag, O, then E; the G1 prefix is unchanged.
+  (check-equal? (sig-out-words oe) (append (sig-out-words s) '(("got" #f) ("q__put__s0__tag" #f) ("q__put__s0__val" #f))))
+  (check-equal? (sig-in-words oe) (sig-in-words s))
+  (check-equal? (map sig-port-name (sig-tail oe)) '("got" "q__put__s0__tag" "q__put__s0__val"))
+  ;; Reject: the declared reject value, else the word's minimum (c(T): none for a slot).
+  (check-equal? (sig-tail-rejects oe) '(3 0 0))
+  (check-equal? (sig-tail-rejects (parse-signature (spec (oe-sig #:rv (hasheq)) #:rows (oe-rows 3)))) '(0 0 0))
+  (check-equal? (sig-row-arity oe) 9)
+  (check-equal? (sig-row-outs oe (car (oe-rows 3))) '(0 0 0))
+  (check-equal? (sig-row-effects oe (car (oe-rows 3))) '())
+  (check-equal? (map (lambda (x) (sig-sort oe x)) '("got" "q__put__s0__val" "q")) '(int int #f))
+  (check-equal? (sig-out-wf (parse-signature (spec (oe-sig #:wf '(("<=" "got" 9))) #:rows (oe-rows 3)))) '(("<=" "got" 9)))
+  ;; Undeclared: no tail, G1 arity and layout (KM-15's invariant).
+  (check-equal? (list (sig-tail s) (sig-tail-rejects s) (sig-row-arity s) (sig-out-words s))
+                (list '() '() 6 '(("xs" 0) ("xs" 1) ("ys" 0) ("ys" 1) (#f #f))))
+  ;; Every row gives one expression per O and E word.
+  (rejects "row" (parse-signature (spec (oe-sig) #:rows (oe-rows 2))))
+  (rejects "row" (parse-signature (spec (oe-sig) #:rows base-rows)))
+  ;; Slots exist iff some port op declares max_per_step: not elaborated, or orphaned.
+  (rejects "erasure" (parse-signature (spec (oe-sig #:slots '()) #:rows (oe-rows 1))))
+  (rejects "erasure" (parse-signature (spec (oe-sig #:ports (list (hasheq 'name "q" 'kind "enqueue" 'ops (list (hasheq 'op "put")))))
+                                            #:rows (oe-rows 3))))
+  ;; A slot is named after a declared port; names stay unique across the frame.
+  (rejects "shape" (parse-signature (spec (oe-sig #:slots (list (hasheq 'name "r" 'leaf '("s0") 'min 0 'max 1)
+                                                                (hasheq 'name "q" 'leaf '("s0") 'min 0 'max 1)))
+                                          #:rows (oe-rows 3))))
+  (rejects "name" (parse-signature (spec (oe-sig #:slots (list (hasheq 'name "q" 'leaf '("s0") 'min 0 'max 1)
+                                                               (hasheq 'name "q" 'leaf '("s0") 'min 0 'max 1)))
+                                         #:rows (oe-rows 3))))
+  (rejects "shape" (parse-signature (spec (hash-set (oe-sig) 'effects (hasheq 'ports '() 'slots '() 'reads '())) #:rows (oe-rows 1))))
+  (rejects "shape" (parse-signature (spec (oe-sig #:wf "w") #:rows (oe-rows 3)))))

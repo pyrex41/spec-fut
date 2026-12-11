@@ -332,3 +332,101 @@
                                             (for/fold ([t t]) ([k '(erased eliminated)])
                                               (hash-update t k (lambda (m-es) (for/list ([e m-es]) (hash-remove e 'bound))))))))
                 "without maps the report has no bound"))
+
+;; ---- G2-16: outputs O and effect request slots E ----
+(module+ test
+  (require (only-in "../kir-compile.rkt" compiled-header compiled-step) (only-in "../kir-interp.rkt" k-step)
+           (only-in "../residual-eval.rkt" eval-res))
+  (define otypes (hasheq 'Qty (hasheq 'int (hasheq 'bits 32 'signed #t) 'min 0 'max 1000)
+                         'MaybeQty (hasheq 'option "Qty")
+                         'Job (hasheq 'record '(("n" "Qty" "always") ("m" "MaybeQty" "nullable")))))
+  (define q-port (hasheq 'name "jobs" 'kind "enqueue" 'sync "async"
+                         'ops (list (hasheq 'op "put" 'in "Job" 'out "Qty" 'max_per_step 2)
+                                    (hasheq 'op "peek" 'in "Qty" 'out "Qty"))))
+  (define (ospec rows #:fields [fields (list (hasheq 'name "n" 'type "Qty") (hasheq 'name "got" 'type "MaybeQty"))]
+                 #:rv [rv (hasheq 'n 7)] #:ports [ports (list q-port)] #:types [types otypes])
+    (define sg (hasheq 'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 1000 'diag "x"))
+                       'selector (hasheq 'name "op")
+                       'input (list (hasheq 'name "src") (hasheq 'name "qty"))
+                       'output (hasheq 'tag (hasheq 'reject -1) 'fields fields 'reject_values rv)
+                       'effects (hasheq 'ports ports)
+                       'contracts (hasheq 'keep 0)))
+    (define base (hasheq 'module "g2_16_oe" 'transitions rows 'signature sg))
+    (if types (hash-set base 'types types) base))
+  (define oe-ok '("and" ("<=" 0 "src") ("<=" "src" 1) ("<=" 0 "qty") ("<=" "qty" 1000)))
+  (define o-rows
+    (list (list "send" oe-ok '("set" "xs" "src" "qty") "keep" fx "qty" '("some" "qty")
+                '(("some" ("record" "Job" "qty" ("none"))) ("if" (">" "qty" 5) ("some" ("record" "Job" 1 ("some" "qty"))) ("none"))))
+          (list "quiet" oe-ok "xs" "keep" fx '("get" "xs" "src") '("none") '())))
+  (define oe-typed (ospec o-rows))
+  (define oe-erased (elaborate-spec oe-typed))
+  (define oe-esg (hash-ref oe-erased 'signature))
+  ;; Erasure: n stays one word (kir-sig erases Qty); got is option leaves; two put
+  ;; slots of option(Job) (tag, n, m tag, m val); peek declares no max_per_step.
+  (check-equal? (map (lambda (oe-h) (cons (hash-ref oe-h 'name) (hash-ref oe-h 'leaf '()))) (hash-ref (hash-ref oe-esg 'output) 'fields))
+                '(("n") ("got" "tag") ("got" "val")))
+  (check-equal? (for/list ([oe-h (hash-ref (hash-ref oe-esg 'effects) 'slots)]) (list* (hash-ref oe-h 'name) (hash-ref oe-h 'min) (hash-ref oe-h 'max) (hash-ref oe-h 'leaf)))
+                '(("jobs" 0 1 "put" "s0" "tag") ("jobs" 0 1000 "put" "s0" "val" "n") ("jobs" 0 1 "put" "s0" "val" "m" "tag")
+                  ("jobs" 0 1000 "put" "s0" "val" "m" "val")
+                  ("jobs" 0 1 "put" "s1" "tag") ("jobs" 0 1000 "put" "s1" "val" "n") ("jobs" 0 1 "put" "s1" "val" "m" "tag")
+                  ("jobs" 0 1000 "put" "s1" "val" "m" "val")))
+  (check-equal? (length (hash-ref (hash-ref oe-esg 'output) 'wf)) 3)
+  ;; The quiet row's emit array is padded with none (all-minimum words).
+  (check-equal? (take-right (second (hash-ref oe-erased 'transitions)) 8) '(0 0 0 0 0 0 0 0))
+  (define oe-es (parse-signature oe-erased))
+  (check-equal? (map sig-port-name (sig-tail oe-es))
+                '("n" "got__tag" "got__val" "jobs__put__s0__tag" "jobs__put__s0__val__n" "jobs__put__s0__val__m__tag"
+                  "jobs__put__s0__val__m__val" "jobs__put__s1__tag" "jobs__put__s1__val__n" "jobs__put__s1__val__m__tag"
+                  "jobs__put__s1__val__m__val"))
+  (check-equal? (sig-tail-rejects oe-es) '(7 0 0 0 0 0 0 0 0 0 0))
+  (check-false (diag (lambda () (kir-verify oe-erased kir-rules))))
+  ;; D-conc: accept emits O and E; reject (guard false, or no clause) gives the reject values and none.
+  (match-define (list oe-cl _ _) (call-with-values (lambda () (kir-verify oe-erased kir-rules)) list))
+  (define (oe-run op src qty) (k-step D-conc oe-es oe-cl (k-env oe-es (list '(0 0)) op (list src qty))))
+  (check-equal? (oe-run 0 1 9) '((0 9) 0 9 1 9 1 9 0 0 1 1 1 9))
+  (check-equal? (oe-run 0 1 3) '((0 3) 0 3 1 3 1 3 0 0 0 0 0 0))
+  (check-equal? (oe-run 1 0 3) '((0 0) 1 0 0 0 0 0 0 0 0 0 0 0))
+  (check-equal? (oe-run 0 2 3) '((0 0) -1 7 0 0 0 0 0 0 0 0 0 0))
+  (check-equal? (oe-run 9 0 3) '((0 0) -1 7 0 0 0 0 0 0 0 0 0 0))
+  ;; End to end: TV1/TV2 over the O/E words, the residual equals k-step on these
+  ;; frames, and the header names every O and E word after the tag.
+  (define oe-c (kir-compile oe-typed "g2_16_oe"))
+  (check-equal? (hash-ref (compiled-tv oe-c) 'step) "unsat")
+  (for ([oe-f '((0 0 0 1 9) (0 0 0 1 3) (0 0 1 0 3) (0 0 0 2 3) (0 0 9 0 3))])
+    (define oe-r (apply oe-run (drop oe-f 2)))
+    (check-equal? (eval-res (compiled-step oe-c) oe-f) (append (car oe-r) (cdr oe-r))))
+  (define oe-h (compiled-header oe-c))
+  (check-true (string-contains? oe-h "#define ABI_OUT_WORDS 14\n"))
+  (check-true (string-contains? oe-h "#define ABI_TAG_OFF 2\n#define ABI_TAG_REJECT INT64_C(-1)\n"))
+  (check-true (string-contains? oe-h "#define ABI_OUT_n_OFF 3\n#define ABI_OUT_got__tag_OFF 4\n#define ABI_OUT_got__val_OFF 5\n#define ABI_EFF_jobs__put__s0__tag_OFF 6\n"))
+  (check-true (string-contains? oe-h "#define ABI_EFF_jobs__put__s1__val__m__val_OFF 13\n"))
+  (check-true (string-contains? (compiled-erl oe-c) "-module(g2_16_oe)."))
+  ;; An untyped spec whose ports declare max_per_step is elaborated too (inline in type).
+  (define untyped-port (hasheq 'name "log" 'kind "append" 'ops (list (hasheq 'op "add" 'in (hasheq 'int (hasheq 'bits 8 'signed #f)) 'max_per_step 1))))
+  (define oe-u (elaborate-spec (ospec (list (list "send" oe-ok "xs" "keep" fx '(("some" "src"))))
+                                   #:fields '() #:rv (hasheq) #:ports (list untyped-port) #:types #f)))
+  (check-equal? (length (hash-ref (hash-ref (hash-ref oe-u 'signature) 'effects) 'slots)) 2)
+  (check-false (diag (lambda () (kir-verify oe-u kir-rules))))
+  ;; Must-fail: an output word outside its bounds (rule output-value).
+  (define (oe-erow i col) (hash-set oe-erased 'transitions (list (list-set (first (hash-ref oe-erased 'transitions)) i col)
+                                                         (second (hash-ref oe-erased 'transitions)))))
+  (check-equal? (hash-ref (diag (lambda () (kir-verify (oe-erow 5 '("+" "qty" 1)) kir-rules))) 'rule) "output-value")
+  ;; Must-fail: a slot whose tag is none but whose payload is not canonical (output.wf).
+  (check-equal? (hash-ref (diag (lambda () (kir-verify (oe-erow 11 5) kir-rules))) 'rule) "wf")
+  ;; Must-fail: an option output left with junk under none.
+  (check-equal? (hash-ref (diag (lambda () (kir-verify (oe-erow 6 0) kir-rules))) 'rule) "wf")
+  ;; Must-fail: reject values that break output.wf (a reject value of 5 for a none payload).
+  (define oe-bad-rv (hash-set oe-erased 'signature (hash-update oe-esg 'output (lambda (o) (hash-update o 'reject_values (lambda (oe-r) (hash-set oe-r 'got__val 5)))))))
+  (check-equal? (hash-ref (diag (lambda () (kir-verify oe-bad-rv kir-rules))) 'rule) "wf")
+  ;; Elaborator refusals: more emits than max_per_step; reject_values on a multi-word
+  ;; output; user-written output.wf, effects.slots or output leaf; a wrong row arity.
+  (define (oe-erule sp) (hash-ref (diag (lambda () (elaborate-spec sp))) 'rule))
+  (check-equal? (oe-erule (ospec (list (list-set (first o-rows) 7 '(("none") ("none") ("none")))))) "row")
+  (check-equal? (oe-erule (ospec o-rows #:rv (hasheq 'got 0))) "type")
+  (check-equal? (oe-erule (hash-set oe-typed 'signature (hash-update (hash-ref oe-typed 'signature) 'output (lambda (o) (hash-set o 'wf '()))))) "shape")
+  (check-equal? (oe-erule (hash-set oe-typed 'signature (hash-update (hash-ref oe-typed 'signature) 'effects (lambda (o) (hash-set o 'slots '()))))) "shape")
+  (check-equal? (oe-erule (ospec o-rows #:fields (list (hasheq 'name "n" 'type "Qty" 'leaf '("a"))))) "shape")
+  (check-equal? (oe-erule (ospec (list (take (first o-rows) 7)))) "row")
+  (check-equal? (oe-erule (ospec o-rows #:ports (list (hash-set q-port 'ops (list (hasheq 'op "put" 'in "Job" 'max_per_step 0)))))) "shape")
+  ;; Declared but not elaborated fails closed in kir-sig (the inverse of KM-15).
+  (check-equal? (hash-ref (diag (lambda () (kir-verify (hash-set oe-erased 'signature (hash-update oe-esg 'effects (lambda (e) (hash-remove e 'slots)))) kir-rules))) 'rule) "erasure"))

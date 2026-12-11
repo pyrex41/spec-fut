@@ -118,11 +118,13 @@
 
 (define (state-of s env) (for/list ([name (sig-state-names s)]) (hash-ref env name)))
 
-;; clause: (list id guard update_1 ... update_k), updates in signature state order.
-;; -> (list cells_1 ... cells_k tag): the next state and id when the guard holds,
-;; else the unchanged state and the signature's reject tag.
+;; clause: (list id guard update_1 ... update_k out_1 ... out_p), updates in
+;; signature state order, then one int expression per O and E word (G2-16; none
+;; when undeclared). -> (list cells_1 ... cells_k tag o_1 ... o_p): the next state,
+;; id and outputs when the guard holds, else the reject frame.
 (define (k-transition D s clause env path)
-  (match-define (list* id guard updates) clause)
+  (match-define (list* id guard columns) clause)
+  (define-values (updates outs) (split-at columns (length (sig-fields s))))
   (define names (sig-state-names s))
   (unless (equal? (map column-root updates) names)
     (error 'core "clause ~a updates ~s, expected one column per state field ~s"
@@ -132,16 +134,20 @@
               (lambda (then-path)
                 (append (for/list ([u updates])
                           (kvec-cells (term-value (expect (k-eval D s u env then-path) 'array))))
-                        (list ((dom-lit D) id))))
-              (lambda (else-path)
-                (append (state-of s env) (list ((dom-lit D) (sig-reject s)))))))
+                        (list ((dom-lit D) id))
+                        (for/list ([o outs]) (term-value (expect (k-eval D s o env then-path) 'int)))))
+              (lambda (else-path) (reject-frame D s env))))
+
+;; The unchanged state, the reject tag, and every O/E word's reject value.
+(define (reject-frame D s env)
+  (append (state-of s env) (map (dom-lit D) (cons (sig-reject s) (sig-tail-rejects s)))))
 
 ;; First clause whose id equals the selector; no match -> unchanged state and reject.
 (define (k-step D s clauses env [path #t])
   (define selector (hash-ref env (sig-port-name (sig-selector s))))
   (let dispatch ([remaining clauses] [where path])
     (match remaining
-      ['() (append (state-of s env) (list ((dom-lit D) (sig-reject s))))]
+      ['() (reject-frame D s env)]
       [(cons clause rest)
        ((dom-if D) where ((dom-prim D) 'eq selector ((dom-lit D) (first clause)))
                    (lambda (then-path) (k-transition D s clause env then-path))
