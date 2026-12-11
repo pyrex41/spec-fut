@@ -408,7 +408,7 @@
 \\ follower write. The wh-subscriptions read swallow (c7-webhook-scan) is template text and stays Throwable
 (deviation dev-wh-deadlock (of c7-create-issue) (status approved) (owner fg-f4) (requires dev-4224)
   (replace (catches throwable) (catches sql))
-  (why "1213/1205 at a webhook statement reach the tx's on-env arms: 409, nothing persists; its no-job claim needs dev-4224 (DEVC-1)"))
+  (why "1213/1205 at a webhook statement reach the tx's on-env arms: 409, nothing persists; its no-job claim needs dev-4224 (DEVC-1). Synthetic widening: the same replace also narrows the follower write's catch (LOST-2 synthetic, not C7 PHP), beyond the approved webhook-statement scope"))
 
 \\ ================================================================== invariants
 (invariant n1-fresh-visible (about (op c7-create-issue)) (shape step)
@@ -462,12 +462,13 @@
               (= (rows issue_followers post) (rows issue_followers pre))))
   (expect pass))
 \\ E6 as-is: the only way an error response leaves webhook_events changed is a swallowed env outcome that
-\\ loses the tx before the paused row's INSERT (at the orphan UPDATE or the active row's INSERT), after
-\\ which that INSERT autocommits (the G2-39 ghost rows)
+\\ loses the tx before a dispatch INSERT runs, after which that INSERT autocommits (the G2-39 ghost rows):
+\\ a loss at the orphan UPDATE lets wa and wp autocommit (a project with an active and no paused
+\\ subscription reaches only wa), and a loss at wa lets wp autocommit. Both INSERTs are witnessed
 (invariant n9-error-leaves-events-unchanged (about (op c7-create-issue)) (shape step)
   (assume (not (responds 201)))
   (claim (= (rows webhook_events post) (rows webhook_events pre)))
-  (expect (counterexample (witness lh-wh-swallowed-deadlock (reaches insert wp)))))
+  (expect (counterexample (witness lh-wh-swallowed-deadlock (or (reaches insert wa) (reaches insert wp))))))
 \\ E6 as-is: an error response after the paused INSERT ran is the lost tx's 500 (LOST-1's trace, G2S-07)
 (invariant n10-lost-tx-500 (about (op c7-create-issue)) (shape step)
   (assume (and (reaches insert wp) (not (responds 201))))
