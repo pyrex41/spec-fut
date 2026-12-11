@@ -6,7 +6,7 @@ null collations to utf8mb3_general_ci (and latin1 to latin1_swedish_ci), MySQL n
 them to utf8mb4_0900_ai_ci, so the differential must turn red (MISMATCH, exit 1).
 --- a/checks/q-import-diff.rkt
 +++ b/checks/q-import-diff.rkt
-@@ -41,8 +41,7 @@
+@@ -44,8 +44,7 @@
                       (opt (hash-ref c 'charset #f) " CHARACTER SET ~a") (opt (hash-ref c 'collation #f) " COLLATE ~a")
                       (if (hash-ref c 'nullable) "NULL" "NOT NULL")))
             ",\n")
