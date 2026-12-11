@@ -13,6 +13,8 @@
 #              (but the module name), so width-spec 5 is the same ledger, wider
 #   compile    v1 and v2 at 5 cells compile ({"ok":true}); the header says
 #              ABI_IN_WORDS 14, ABI_OUT_WORDS 11 and has no NUM_ACCOUNTS
+#   typed      (G2-15) v1 at 5 cells written with types compiles to the same
+#              kernel.c, kir_abi.h, .erl and .rir as v1
 #   posix      worker_app.c + platform_posix.c (cc -Werror, UBSan) answer the
 #              5-cell oracle corpus (checks/oracle.rkt) exactly, exit 0
 #   erlang     the 5-cell module compiles with erlc -Werror, abi() reports 5-word
@@ -49,6 +51,17 @@ for v in v1 v2; do
   out=$(racket compiler/compiler.rkt --json --module $mod "$C/spec-$v.json" "$C/$v" specs/ledger-policy.rkt 2>&1)
   if [ "$out" = '{"ok":true}' ]; then ok "compile $v ($N cells)"; else bad "compile $v: $out"; fi
 done
+# typed (G2-15): the same v1 at N cells written with types (int and bool fields, an
+# enum_open selector) elaborates to byte-identical artefacts, so every platform run
+# below is also the typed spec's.
+racket checks/mutant-build.rkt width-spec $N v1t "$C/spec-v1t.json" > "$C/gen-v1t.log" 2>&1 || bad "spec v1t: $(head -3 "$C/gen-v1t.log")"
+mkdir -p "$C/v1t"
+out=$(racket compiler/compiler.rkt --json --module ledger_wide "$C/spec-v1t.json" "$C/v1t" specs/ledger-policy.rkt 2>&1)
+if [ "$out" = '{"ok":true}' ]; then
+  same=0
+  for f in kernel.c kir_abi.h ledger_wide.erl ledger_wide.rir; do cmp -s "$C/v1/$f" "$C/v1t/$f" || { bad "typed: $f differs from the untyped $N-cell compile"; same=1; }; done
+  [ $same = 0 ] && [ -s "$C/v1t/ledger_wide.kir.json" ] && ok "typed: the typed $N-cell spec compiles to the same kernel.c, kir_abi.h, .erl and .rir"
+else bad "compile v1t: $out"; fi
 h="$C/v1/kir_abi.h"
 if [ -f "$h" ] && grep -Fxq "#define ABI_IN_WORDS $((2*N+4))" "$h" && grep -Fxq "#define ABI_OUT_WORDS $((2*N+1))" "$h" \
    && ! grep -q NUM_ACCOUNTS "$h"; then ok "header: ABI_IN_WORDS $((2*N+4)), ABI_OUT_WORDS $((2*N+1)), no NUM_ACCOUNTS"

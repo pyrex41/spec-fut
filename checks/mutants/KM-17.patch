@@ -1,0 +1,17 @@
+KM-17 (G2-DESIGN §6.4, G2-15): the option/patch encoder leaves a nonzero
+inactive payload slot when absent (kir-rules.rkt tagged enc). kir-erase-check's
+round trip must fail on the option and patch types of the kir-rules.rkt test
+table. Applied by g1-mutants.
+
+diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
+--- a/compiler/kir-rules.rkt
++++ b/compiler/kir-rules.rkt
+@@ -204,7 +204,7 @@
+        (lambda (v) (for/all ([v v])
+                      (cond [(some? v) (cons present ((lay-enc p) (some-v v)))]
+                            [(eq? v 'null) (cons 1 canon)]
+-                           [else (cons 0 canon)])))
++                           [else (cons 0 (map add1 canon))])))
+        (lambda (ws) (if (= (car ws) present) (some ((lay-dec p) (cdr ws))) (if (= (car ws) 1) (absent 1) (absent 0))))
+        (lambda ()
+          (define-symbolic* t integer?)

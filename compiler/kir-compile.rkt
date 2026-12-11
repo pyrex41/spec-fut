@@ -11,8 +11,12 @@
 ;; anything is written, so a rejection (TV, or a residual outside dispatch normal
 ;; form) writes nothing. Nothing here writes or prints. module-name has no
 ;; default (G2-09), and a spec that carries its own `module` key must agree.
+;; G2-15: a typed spec is first elaborated (kir-rules.rkt, support) into its
+;; erased spec, every type's erasure is discharged by kir-erase-check, and the
+;; pipeline runs on the erased spec, which is returned as `kir` (#f for an
+;; untyped spec, which elaborates to itself).
 (require rosette/solver/smt/z3
-         "kir-rules.rkt" "kir-verify.rkt" "diagnostics.rkt"
+         "kir-rules.rkt" "kir-verify.rkt" "diagnostics.rkt" (only-in "kir-erase-check.rkt" erase-check)
          (only-in "kir-sig.rkt" parse-signature)
          (only-in "kir-pe.rkt" specialize pe-result-step pe-result-valid pe-result-erased)
          (only-in "kir-tv.rkt" translation-validate)
@@ -28,15 +32,17 @@
 ;; sig: the parsed signature. rows: the spec's transition rows. live, manifest:
 ;; kir-verify's. step, valid: the validated residuals. erased: kir-pe's log.
 ;; tv: translation-validate's summary. erl, kernel, header: the artifact texts.
-(struct compiled (sig rows live manifest step valid erased tv erl kernel header))
+(struct compiled (sig rows live manifest step valid erased tv erl kernel header kir))
 
 ;; timed: (stage thunk) -> the thunk's value; the driver's timing hook around
 ;; the 'specialize and 'translation-validation stages.
-(define (kir-compile spec module-name [extra '()] #:timed [timed (lambda (stage thunk) (thunk))])
+(define (kir-compile typed-spec module-name [extra '()] #:timed [timed (lambda (stage thunk) (thunk))])
   (unless (and (string? module-name) (regexp-match? #px"^[a-z][a-z0-9_]*$" module-name))
     (error 'core "invalid module name"))
-  (unless (equal? (hash-ref spec 'module module-name) module-name)
-    (error 'core "--module ~a does not match the spec's module ~s" module-name (hash-ref spec 'module)))
+  (unless (equal? (hash-ref typed-spec 'module module-name) module-name)
+    (error 'core "--module ~a does not match the spec's module ~s" module-name (hash-ref typed-spec 'module)))
+  (define spec (elaborate-spec typed-spec))
+  (for-each erase-check (spec-erasures typed-spec))
   (define-values (all-clauses live manifest) (kir-verify spec (append extra kir-rules)))
   (define s (parse-signature spec))
   (define rows (hash-ref spec 'transitions))
@@ -50,7 +56,8 @@
     (timed 'translation-validation
            (lambda () (translation-validate s rows all-clauses live manifest step valid erased))))
   (define erl (with-diagnostics "lower" "erlang" 'null (lower-erl step module-name)))
-  (compiled s rows live manifest step valid erased tv erl (lower-kernel-c s step valid) (abi-header-h s)))
+  (compiled s rows live manifest step valid erased tv erl (lower-kernel-c s step valid) (abi-header-h s)
+            (and (not (eq? spec typed-spec)) spec)))
 
 ;; kernel.c from the validated residuals: kir_step and kir_valid (lower-c.rkt)
 ;; and the ABI adapter abi_valid / abi_step over them (abi.rkt).

@@ -17,6 +17,8 @@
 ;;      total-supply, inductive-supply): the obligation plugin kir-contracts.rkt
 ;;      (G2-37, support class) builds them and this module's `oblige`
 ;;      discharges and records them, in the same order as before the move.
+;;   6. (G2-15) a typed signature's wf_T over the next state (rule "wf"); it is
+;;      assumed of the frame, whose domain must then be satisfiable.
 ;; Before the rows: parse-signature (kir-sig.rkt), then the signature's contract
 ;; rules (kir-contracts.rkt check-contracts!, G2-37), then the compat aliases.
 ;; After every row is verified, tier-1 reachability (the guard is satisfiable in
@@ -73,7 +75,14 @@
                [v (append cells inputs)])
       (hash-set h name v)))
   (define model (sig-model s cells inputs))
-  (define domain (sig-domain s cells (sig-inputs s) inputs))
+  ;; G2-15: a typed signature's wf_T is assumed of the frame (and the domain must
+  ;; be satisfiable), and obliged of every next state below.
+  (define typed? (pair? (sig-wf s)))
+  (define domain (if typed?
+                     (apply && (sig-domain s cells (sig-inputs s) inputs) (k-wf D-sym/no-check s env #t))
+                     (sig-domain s cells (sig-inputs s) inputs)))
+  (when (and typed? (unsat? (fresh-vc (solve (assert domain)))))
+    (error 'core "the signature's domain (bounds and wf) is empty"))
   (define derive (make-judgment rules))
 
   (define discharged '())
@@ -116,6 +125,9 @@
                 (list (sig-field-name f) ast next)))
             (contract-obligations s env row path
                                   (for/list ([n next-asts]) (cons (first n) (third n))) oblige)
+            (when typed?
+              (define next (for/fold ([h env]) ([n next-asts]) (hash-set h (first n) (third n))))
+              (for ([w (k-wf D-sym/no-check s next path)]) (oblige path w row "wf")))
             (list* id g (map second next-asts))))))
     (define live
       (for/list ([clause clauses] #:when (reachable? (second clause))) (first clause)))

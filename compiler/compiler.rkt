@@ -14,7 +14,7 @@
          "diagnostics.rkt" "protocol-rules.rkt" (only-in "kir-sig.rkt" sig-fields sig-field-len)
          (only-in "residual.rkt" residual->string) (only-in "obligations-report.rkt" obligations-report))
 
-(provide compile-ledger lower-kernel-c checked-ledger make-judgment kir-rules)
+(provide compile-ledger lower-kernel-c checked-ledger make-judgment kir-rules elaborate-spec)
 
 ;; Unified N-account ledger verifier (1 <= accounts <= 64), now a thin shim over
 ;; kir-verify (G1-07): the spec's signature defines the proof domain, and the
@@ -22,7 +22,8 @@
 ;; ASTs in row order, exactly what checks/oracle.rkt uses.
 ;; A single-account ledger is simply {"accounts": 1, ...}.
 (define (checked-ledger spec [extra '()])
-  (define-values (clauses live manifest) (kir-verify spec (append extra kir-rules)))
+  ;; G2-15: a typed spec is verified as its erased spec.
+  (define-values (clauses live manifest) (kir-verify (elaborate-spec spec) (append extra kir-rules)))
   (filter (lambda (clause) (memv (first clause) live)) clauses))
 
 ;; Compile (kir-compile), then write every artifact under `out` (checks run in a
@@ -61,7 +62,9 @@
                      'translation_validation_ms (hash-ref ms 'translation-validation)))
   (emit "kir_abi.h" (compiled-header c))
   (emit "kernel.c" (compiled-kernel c))
-  (emit (string-append module-name ".erl") (compiled-erl c)))
+  (emit (string-append module-name ".erl") (compiled-erl c))
+  ;; G2-15: a typed spec's meaning, the erased spec, for review (G2-DESIGN §2.3).
+  (when (compiled-kir c) (emit-json (string-append module-name ".kir.json") (compiled-kir c))))
 
 (define (compile-args args) ; -> module input out rules-path-or-#f
   (match args

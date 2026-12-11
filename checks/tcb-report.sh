@@ -327,6 +327,7 @@ trusted compiler/lower.rkt
 trusted compiler/lower-c.rkt
 trusted compiler/abi.rkt
 trusted compiler/kir-compile.rkt
+trusted compiler/kir-erase-check.rkt
 checked compiler/lower-erl.rkt checks/check-ledger.sh checks/mutants/M8.patch
 checked lang/g2s-constructs.rktd compiler/lang/g2s-coverage.rkt checks/mutants/CV-1.patch
 checked compiler/codec-ref.rkt checks/check-codec.sh checks/mutants/QM-46.patch

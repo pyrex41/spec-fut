@@ -31,18 +31,24 @@
 ;;       byte for byte with NO renaming (its names are positional: w<k>, v<n>,
 ;;       o<k>), every other artifact byte for byte after renaming each
 ;;       identifier token of dir-a's copy through the map. Exit 1 otherwise.
-;;   shape-spec <1|3> <spec.json>
-;;       A scratch spec with 1 or 3 state fields and its own guards.
+;;   shape-spec <1|3|typed> <spec.json>
+;;       A scratch spec with 1 or 3 state fields and its own guards; `typed`
+;;       (G2-15) is a typed spec: record, option (of a record and of a date),
+;;       enum, patch, text and time leaves, a text literal and `case`.
 ;;   width-spec <n> <v1|v2> <spec.json>
 ;;       A scratch ledger-shaped spec with n cells (G1-14 width control): the
 ;;       shipped specs' signature names and rows, with guards regenerated for n
 ;;       (index bounds 0..n-1, the n-cell deposit overflow chain); v2 adds the
 ;;       shipped v2's transfer limit (amount <= 100). Module ledger_wide[_v2].
+;;       v1t (G2-15): v1 written with types (int and bool fields, an enum_open
+;;       selector), which must elaborate to v1's artefacts byte for byte.
 ;;   shape-driver <spec.json> <dir> <rules.rkt>
 ;;       Writes <dir>/driver.c (includes the generated kir_abi.h for the
 ;;       flat word frames, a main that calls abi_valid/abi_step on stdin frames), <dir>/corpus-input,
 ;;       <dir>/corpus-expected (k-valid-state and k-step under D-conc over the
 ;;       verified clauses) and <dir>/corpus.terms (valid frames, Erlang step).
+;;       A typed spec runs as its erased spec; its typed fields and inputs are
+;;       drawn as random values of their types, encoded (G2-15).
 (require json racket/match racket/list racket/string racket/file
          "../compiler/compiler.rkt"
          (only-in "../compiler/sequent.rkt" term-value expect make-judgment hi)
@@ -53,7 +59,8 @@
          (submod "../compiler/kir-pe.rkt" test-hooks)
          (only-in "../compiler/residual.rkt" residual->string)
          (only-in "../compiler/lower-erl.rkt" lower-erl)
-         (only-in "../compiler/abi.rkt" abi-header-h))
+         (only-in "../compiler/abi.rkt" abi-header-h)
+         (only-in "../compiler/kir-rules.rkt" type-layout lay-kind lay-words lay-enc lay-sub some txt))
 
 (current-bitwidth #f)
 
@@ -286,11 +293,69 @@
             (list "lock" `("and" ,@in-idx) "stock" '("set" "locked" "idx" 1) "hits" "same" effects)
             (list "reset" `("and" ,@in-idx ("=" ("get" "locked" "idx") 1))
                   "stock" '("set" "locked" "idx" 0) '("set" "hits" "idx" 0) "same" effects)))]
-    [_ (error 'mutant-build "shape-spec takes 1 or 3, got ~s" k)]))
+    ["typed" typed-shape-spec]
+    [_ (error 'mutant-build "shape-spec takes 1, 3 or typed, got ~s" k)]))
+
+;; G2-15: the typed shape variant.
+(define typed-shape-spec
+  (let* ([slot '("get" "slots" "idx")]
+         [mode `("field" ,slot "mode")])
+    (hasheq
+     'module "shape_typed"
+     'types (hasheq 'Qty (hasheq 'int (hasheq 'bits 32 'signed #t) 'min 0 'max 1000)
+                    'Mode (hasheq 'enum '(("idle" "I") ("busy" "B") ("done" "D")) 'storage "string")
+                    'Slot (hasheq 'record (list '("mode" "Mode" "always") '("qty" "Qty" "always")
+                                                (list "hold" (hasheq 'option "Qty") "nullable")))
+                    'Inner (hasheq 'record '(("x" "Qty" "always") ("m" "Mode" "always")))
+                    'Name (hasheq 'text (hasheq 'len 8 'unit "char" 'charset "utf8mb3" 'collation "utf8mb3_general_ci"))
+                    'Day (hasheq 'date (hasheq))
+                    'When (hasheq 'datetime (hasheq 'fsp 0))
+                    'Stamp (hasheq 'timestamp (hasheq 'fsp 0))
+                    'QtyPatch (hasheq 'patch "Qty")
+                    'Ops (hasheq 'enum_open '("put" "hold" "reset" "peek")))
+     'signature
+     (hasheq 'state (list (hasheq 'name "slots" 'len 2 'diag "sl" 'type "Slot")
+                          (hasheq 'name "seen" 'len 2 'diag "sn" 'type (hasheq 'option "Day"))
+                          (hasheq 'name "extra" 'len 2 'diag "ex" 'type (hasheq 'option "Inner"))
+                          (hasheq 'name "last" 'len 1 'diag "ls" 'type "Stamp"))
+             'selector (hasheq 'name "op" 'type "Ops")
+             'input (list (hasheq 'name "idx" 'min 0 'max 1) (hasheq 'name "qty" 'type "QtyPatch")
+                          (hasheq 'name "who" 'type "Name") (hasheq 'name "day" 'type "Day")
+                          (hasheq 'name "at" 'type "When") (hasheq 'name "now" 'type "Stamp"))
+             'output (hasheq 'tag (hasheq 'reject -1))
+             'contracts (hasheq 'keep 0))
+     'transitions
+     (list (list "put" `("and" ("=" ,mode ("enum" "Mode" "idle")) ("=" ("patch_tag" "qty") 2))
+                 `("set" "slots" "idx" ("record" "Slot" ("enum" "Mode" "busy") ("patch_or" "qty" 0) ("none")))
+                 '("set" "seen" "idx" ("some" "day"))
+                 '("set" "extra" "idx" ("some" ("record" "Inner" ("patch_or" "qty" 0) ("enum" "Mode" "busy"))))
+                 '("set" "last" 0 "now") "keep" effects)
+           (list "hold" `("and" ("=" ,mode ("enum" "Mode" "busy")) ("=" "who" ("lit" "Name" "admin")) ("<=" ("lit" "When" "2000-01-01 00:00:00") "at"))
+                 `("set" "slots" "idx" ("record" "Slot" ("enum" "Mode" "done") ("field" ,slot "qty") ("some" ("field" ,slot "qty"))))
+                 "seen" "extra" "last" "keep" effects)
+           (list "reset" `("case" ,mode ("done" #t) ("else" #f))
+                 `("set" "slots" "idx" ("record" "Slot" ("enum" "Mode" "idle") 0 ("none")))
+                 '("set" "seen" "idx" ("none")) '("set" "extra" "idx" ("none")) "last" "keep" effects)
+           (list "peek" `("and" ("!=" ("get" "seen" "idx") ("get" "seen" 0))
+                                ("<=" ("get_or" ("field" ,slot "hold") 0) 500)
+                                ("case" ("get" "extra" "idx") ("some" #t) ("none" #f)))
+                 "slots" "seen" '("set" "extra" "idx" ("none")) "last" "keep" effects)))))
 
 ;; ---- Width (G1-14) -------------------------------------------------------------
 ;; The shipped ledger's signature and rows for n cells, guards regenerated for n.
 (define (width-spec n version)
+  (if (equal? version "v1t") (typed-width-spec n) (untyped-width-spec n version)))
+(define (typed-width-spec n)
+  (define sp (untyped-width-spec n "v1"))
+  (define sg (hash-ref sp 'signature))
+  (define (typed h t) (hash-set (hash-remove (hash-remove h 'min) 'max) 'type t))
+  (hash-set* sp
+             'types (hasheq 'Cell (hasheq 'int (hasheq 'bits 64 'signed #t) 'min 0)
+                            'Flag (hasheq 'bool (hasheq 'storage "tinyint01"))
+                            'Events (hasheq 'enum_open '("deposit" "withdraw" "transfer" "freeze")))
+             'signature (hash-set* sg 'state (map typed (hash-ref sg 'state) '("Cell" "Flag"))
+                                   'selector (hash-set (hash-ref sg 'selector) 'type "Events"))))
+(define (untyped-width-spec n version)
   (unless (and (exact-integer? n) (<= 1 n 64)) (error 'mutant-build "width-spec takes n in 1..64, got ~s" n))
   (unless (member version '("v1" "v2")) (error 'mutant-build "width-spec takes v1 or v2, got ~s" version))
   (define (in-range? x) `(("<=" 0 ,x) ("<=" ,x ,(- n 1))))
@@ -350,32 +415,71 @@
    "  }\n}\n"))
 
 (define (shape-driver spec dir extra)
-  (define s (parse-signature spec))
+  (define s (parse-signature (elaborate-spec spec)))
   (define clauses (checked-ledger spec extra))
+  (define types (hash-ref spec 'types #f))
   (define fields (sig-fields s))
   (define rows (length (hash-ref spec 'transitions)))
   (define (pick lo hi)
     (match (random 6)
       [0 lo] [1 hi] [2 (min hi (+ lo 1))] [3 (max lo (- hi 1))]
       [_ (+ lo (random (add1 (min 1000 (- hi lo)))))]))
+  ;; G2-15: a typed field or input's layout (kir-sig erases int, bool and enum).
+  (define (layout-of h)
+    (define t (and types (hash-ref h 'type #f)))
+    (define l (and t (type-layout types t)))
+    (and l (not (memq (lay-kind l) '(int bool enum))) l))
+  (define (rand-val l)
+    (match (lay-kind l)
+      ['enum (list-ref (lay-sub l) (random (length (lay-sub l))))]
+      ['text
+       (match-define (list _ (list _ cmax) (list _ bmax) _ (list _ cpmax)) (lay-words l))
+       (define c (random (add1 cmax)))
+       (txt (random 4) c (if (zero? c) 0 (+ c (random (add1 (- bmax c))))) (random (add1 c)) (if (zero? c) 0 (pick 1 cpmax)))]
+      ['option (if (zero? (random 3)) 'none (some (rand-val (lay-sub l))))]
+      ['patch (match (random 3) [0 'absent] [1 'null] [_ (some (rand-val (lay-sub l)))])]
+      ['record (for/list ([f (lay-sub l)]) (rand-val (second f)))]
+      [_ (match-define (list (list lo hi)) (lay-words l)) (pick lo hi)]))
+  ;; The erased words of n values of h's type, leaf-major (one list per leaf).
+  (define (typed-words h n)
+    (define l (layout-of h))
+    (define cells (for/list ([_ (in-range n)]) ((lay-enc l) (rand-val l))))
+    (for/list ([k (in-range (length (lay-words l)))]) (map (lambda (ws) (list-ref ws k)) cells)))
+  (define sg (hash-ref spec 'signature))
+  (define (typed-frame)
+    (define state
+      (append* (for/list ([h (hash-ref sg 'state)])
+                 (if (layout-of h) (typed-words h (hash-ref h 'len))
+                     (let ([f (findf (lambda (f) (equal? (sig-field-name f) (hash-ref h 'name))) fields)])
+                       (list (for/list ([_ (in-range (sig-field-len f))]) (pick (sig-field-min f) (sig-field-max f)))))))))
+    (define user-inputs
+      (append* (for/list ([h (hash-ref sg 'input)])
+                 (if (layout-of h) (map car (typed-words h 1))
+                     (let ([p (findf (lambda (p) (equal? (sig-port-name p) (hash-ref h 'name))) (sig-inputs s))])
+                       (list (pick (sig-port-min p) (sig-port-max p))))))))
+    (values state (append user-inputs (for/list ([_ (in-range (- (length (sig-inputs s)) (length user-inputs)))]) (random 4)))))
   (random-seed 7)
   (define lines-in '())
   (define lines-out '())
   (define terms '())
   (for ([k (in-range 2000)])
     (define bad? (zero? (random 10)))
-    (define state
-      (for/list ([f fields])
-        (for/list ([i (in-range (sig-field-len f))])
-          (pick (sig-field-min f) (sig-field-max f)))))
+    (define-values (state inputs0)
+      (if types (typed-frame)
+          (values (for/list ([f fields])
+                    (for/list ([i (in-range (sig-field-len f))])
+                      (pick (sig-field-min f) (sig-field-max f))))
+                  #f)))
     (define state*
       (if bad?
           (let* ([fi (random (length fields))] [f (list-ref fields fi)] [ci (random (sig-field-len f))])
             (list-set state fi (list-set (list-ref state fi) ci
-                                         (if (zero? (random 2)) (- (sig-field-min f) 1) (+ (sig-field-max f) 1)))))
+                                         (cond [(not types) (if (zero? (random 2)) (- (sig-field-min f) 1) (+ (sig-field-max f) 1))]
+                                               ;; typed: one word off by one, which may break its bounds or wf
+                                               [else (+ (list-ref (list-ref state fi) ci) (if (zero? (random 2)) -1 1))]))))
           state))
     (define selector (- (random (+ rows 2)) 1))
-    (define inputs (for/list ([p (sig-inputs s)]) (- (random 12) 2)))
+    (define inputs (or inputs0 (for/list ([p (sig-inputs s)]) (- (random 12) 2))))
     (define env (k-env s state* selector inputs))
     (define words (append (append* state*) (list selector) inputs))
     (set! lines-in (cons (string-join (map number->string words)) lines-in))
@@ -412,7 +516,7 @@
     [(list "alpha-compare" a b m) (alpha-compare a b (read-map m))]
     [(list "shape-spec" k out)
      (call-with-output-file out #:exists 'replace
-       (lambda (o) (write-json (shape-spec (string->number k)) o) (newline o)))]
+       (lambda (o) (write-json (shape-spec (or (string->number k) k)) o) (newline o)))]
     [(list "shape-driver" spec dir rules) (shape-driver (load-json spec) dir (load-rules rules))]
     [(list "width-spec" n version out)
      (call-with-output-file out #:exists 'replace

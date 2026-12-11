@@ -1,0 +1,18 @@
+KM-11 (G2-DESIGN §6.4, G2-15): the elaborator numbers enum codes in reverse
+declaration order (kir-rules.rkt enum-order). The erasure stays a bijection, so
+kir-erase-check cannot see it; the kir-rules.rkt test that compares every enum code
+with the codec's declaration index (codec-ref decode-literal) must fail. Applied by
+g1-mutants.
+
+diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
+--- a/compiler/kir-rules.rkt
++++ b/compiler/kir-rules.rkt
+@@ -128,7 +128,7 @@
+           [else (efail "type" "no type constructor in ~s" t)])))
+ 
+ ;; The code order of an enum's symbols: the declaration order (G2-DESIGN §1.2).
+-(define (enum-order syms) syms)
++(define (enum-order syms) (reverse syms))
+ (define (enum-code l sym)
+   (or (index-of (lay-sub l) sym) (efail "type" "~s is not a symbol of enum ~s" sym (lay-sub l))))
+ 

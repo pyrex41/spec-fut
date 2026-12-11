@@ -23,7 +23,7 @@
 #             compiler's output and the G1-03 oracle goldens;
 #   mutant    every listed catcher FIRES ("KILLED"); the listed must-hold
 #             properties hold; otherwise "NOT KILLED";
-#             G2-14: KM-13 and KM-14 are caught by unit fixtures run with
+#             G2-14: KM-13 and KM-14 (G2-15: KM-11, KM-12, KM-17, KM-18) are caught by unit fixtures run with
 #             raco test in the patched tree (prop_unit), which hold on base;
 #   noop      a comment-only patch run with M1's catchers must be NOT KILLED with
 #             no catcher fired (control of the controls);
@@ -270,6 +270,12 @@ prop_unit() {
 }
 prop_unit_km13() { prop_unit "$1" compiler/test-fixtures/tv-test.rkt 'KM-13: TV2 checks'; }
 prop_unit_km14() { prop_unit "$1" compiler/test-fixtures/kir-verify-test.rkt "KM-14: or's dead arm is path-guarded"; }
+# G2-15 (the type elaborator): KM-11 and KM-17/KM-18 by the kir-rules.rkt tests,
+# KM-12 by the kir-verify-test wf fixture.
+prop_unit_km11() { prop_unit "$1" compiler/kir-rules.rkt 'KM-11: enum'; }
+prop_unit_km12() { prop_unit "$1" compiler/test-fixtures/kir-verify-test.rkt 'KM-12: none pins the payload'; }
+prop_unit_km17() { prop_unit "$1" compiler/kir-rules.rkt 'KM-17: type'; }
+prop_unit_km18() { prop_unit "$1" compiler/kir-rules.rkt 'KM-18: a text leaf in persistent state'; }
 
 # ---- trees ---------------------------------------------------------------------
 make_tree() { # compiled modules go under $PLTCOMPILEDROOTS, never into the tree
@@ -331,7 +337,7 @@ one() {
     T="$W/t-base"; plain_tree "$T"
     emit_cli "$T"; oracle_cli "$T"
     fail=0
-    for p in compile golden_v1 golden_v2 cmp_v1 a35 a51 a66 a69 replay_v1 divergence dst_digest dst_runs unit_km13 unit_km14; do
+    for p in compile golden_v1 golden_v2 cmp_v1 a35 a51 a66 a69 replay_v1 divergence dst_digest dst_runs unit_km13 unit_km14 unit_km11 unit_km12 unit_km17 unit_km18; do
       "prop_$p" "$T"; r=$?
       if [ $r = 0 ]; then echo "  holds   $p"; else echo "  BROKEN  $p on the unmutated tree (rc=$r)"; fail=1; fi
     done
@@ -404,6 +410,23 @@ one() {
     # G2-14: `if` evaluates both arms strictly (kir-interp); the kir-verify KM-14 fixture fails.
     patched_tree KM-14 KM-14.patch
     verdict KM-14 "$T" unit_km14;;
+  KM-11)
+    # G2-15: enum codes in reverse declaration order (kir-rules enum-order); the erasure
+    # stays a bijection, the codec differential in the kir-rules tests fails.
+    patched_tree KM-11 KM-11.patch
+    verdict KM-11 "$T" unit_km11;;
+  KM-12)
+    # G2-15: `none` leaves the payload off its canonical filler; the wf obligation fails.
+    patched_tree KM-12 KM-12.patch
+    verdict KM-12 "$T" unit_km12;;
+  KM-17)
+    # G2-15: the option/patch encoder leaves a nonzero inactive slot; kir-erase-check fails.
+    patched_tree KM-17 KM-17.patch
+    verdict KM-17 "$T" unit_km17;;
+  KM-18)
+    # G2-15: a text leaf in persistent state is accepted; the KM-18 test fails.
+    patched_tree KM-18 KM-18.patch
+    verdict KM-18 "$T" unit_km18;;
   alpha) control_alpha;;
   shape) control_shape;;
   determinism) control_determinism;;
@@ -454,15 +477,21 @@ control_alpha() {
 
 # Shape variants (Critic S1): 1 and 3 state fields, own guards: compile (TV1/TV2
 # unsat), cc -Werror + UBSan driver = k-step corpus, erlc -Werror, Erlang replay.
+# G2-15: and a typed spec (record, option, enum, patch, text, time leaves), whose
+# compile also writes its erased spec, shape_typed.kir.json.
 control_shape() {
   fail=0
   cd "$W/base" || exit 2
-  for k in 1 3; do
+  for k in 1 3 typed; do
     C="$W/c-shape$k"; rm -rf "$C"; mkdir -p "$C/out"
     racket checks/mutant-build.rkt shape-spec $k "$C/spec.json" || { echo "FAIL shape$k: spec"; fail=1; continue; }
-    mod=shape_one; [ $k = 3 ] && mod=shape_three
+    mod=shape_one; [ $k = 3 ] && mod=shape_three; [ $k = typed ] && mod=shape_typed
     out=$(racket compiler/compiler.rkt --json --module $mod "$C/spec.json" "$C/out" specs/ledger-policy.rkt 2>&1)
     [ "$out" = '{"ok":true}' ] || { echo "FAIL shape$k: compile: $out"; fail=1; continue; }
+    if [ $k = typed ]; then
+      [ -s "$C/out/$mod.kir.json" ] && echo "  shape$k: erased spec written ($mod.kir.json)" \
+        || { echo "FAIL shape$k: no $mod.kir.json"; fail=1; }
+    fi
     tr -d ' \n' < "$C/out/evidence/obligations.json" | grep -Fq '"step":"unsat"' \
       && tr -d ' \n' < "$C/out/evidence/obligations.json" | grep -Fq '"valid":"unsat"' \
       || { echo "FAIL shape$k: obligations.json lacks TV1 unsat"; fail=1; }
@@ -610,7 +639,7 @@ chmod -R u+w "$W/base"
 
 overall=0
 summary=""
-for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 KM-13 KM-14 noop alpha shape determinism purity purity2 lint width; do
+for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 KM-13 KM-14 KM-11 KM-12 KM-17 KM-18 noop alpha shape determinism purity purity2 lint width; do
   echo "== $id"
   t0=$(date +%s)
   rc=0

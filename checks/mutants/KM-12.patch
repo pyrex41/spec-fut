@@ -1,0 +1,17 @@
+KM-12 (G2-DESIGN §6.4, G2-15): the elaborator's `none` leaves the payload one
+above its canonical filler (kir-rules.rkt). wf_T is obliged of every state write,
+so the kir-verify-test KM-12 fixture (a row writing none into an option field)
+must fail with rule wf. Applied by g1-mutants.
+
+diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
+--- a/compiler/kir-rules.rkt
++++ b/compiler/kir-rules.rkt
+@@ -324,7 +324,7 @@
+      (ex want #f (cons 1 (as-lay (lay-sub want) (el a (lay-sub want)))))]
+     [(list "none")
+      (unless (and want (eq? (lay-kind want) 'option)) (efail "form" "none needs an option context"))
+-     (ex want #f (cons 0 (map (lambda (w) (klit (first w))) (lay-words (lay-sub want)))))]
++     (ex want #f (cons 0 (map (lambda (w) (klit (add1 (first w)))) (lay-words (lay-sub want)))))]
+     [(list (and op (or "get_or" "patch_or")) o d)
+      (define xo (el o))
+      (define lo (need xo (if (equal? op "get_or") '(option) '(patch)) op))

@@ -57,8 +57,9 @@
 ;; types: the top-level type table (symbol -> type), empty if absent. outputs:
 ;; output fields (sig-port), reject-values (symbol -> int64), ports (the
 ;; effects.ports objects; their bodies are effect-sig's, G2-29) and assumes
-;; (legacy predicate ids): all empty when undeclared.
-(struct sig (fields selector inputs reject contracts types outputs reject-values ports assumes)
+;; (legacy predicate ids): all empty when undeclared. wf (G2-15): the elaborator's
+;; wf_T conjuncts, K-IR bool expressions over the frame, empty when undeclared.
+(struct sig (fields selector inputs reject contracts types outputs reject-values ports assumes wf)
   #:transparent)
 ;; delta: #f, or the name of the input that moves the field's sum. type: #f, or
 ;; the type as written (min/max are then its erased bounds).
@@ -116,9 +117,16 @@
 
 (define (port types where h [role 'input])
   (need-obj where h)
-  (only-keys where h '(name) '(min max type))
+  (only-keys where h '(name) '(min max type leaf))
   (define-values (lo hi t) (typed-bounds types where h role))
-  (sig-port (ident (format "~a.name" where) (hash-ref h 'name)) lo hi t))
+  (sig-port (leaf-name where h 'name) lo hi t))
+
+;; G2-15 (G2-DESIGN §2.1): an elaborated word leaf is named <name>__<seg>..., each
+;; part an identifier without __, so a leaf name never equals a user-written name.
+(define (leaf-name where h key)
+  (string-join (for/list ([x (cons (hash-ref h key) (array (format "~a.leaf" where) (hash-ref h 'leaf '())))])
+                 (ident (format "~a.~a" where key) x))
+               "__"))
 
 ;; ---- Type language (G2-13) -------------------------------------------------
 ;; constructor -> keys allowed next to it in the type object.
@@ -224,7 +232,7 @@
   (define where (format "signature.state[~a]" i))
   (need-obj where h)
   (only-keys where h (if (hash-has-key? h 'type) '(name len diag type) '(name len diag min max))
-             '(conserved))
+             '(conserved leaf))
   (define len (hash-ref h 'len))
   (unless (and (exact-integer? len) (<= 1 len 1024))
     (fail "len" "~a.len must be an integer in 1..1024, got ~s" where len))
@@ -234,8 +242,7 @@
          (let ([c (need-obj (format "~a.conserved" where) (hash-ref h 'conserved))])
            (only-keys (format "~a.conserved" where) c '(delta) '())
            (ident (format "~a.conserved.delta" where) (hash-ref c 'delta)))))
-  (sig-field (ident (format "~a.name" where) (hash-ref h 'name)) len lo hi
-             (ident (format "~a.diag" where) (hash-ref h 'diag)) delta t))
+  (sig-field (leaf-name where h 'name) len lo hi (leaf-name where h 'diag) delta t))
 
 ;; spec: a jsexpr object (symbol keys) with `transitions` and `signature`, and
 ;; optionally `types`. Other top-level keys are not read here (a deprecated
@@ -249,7 +256,7 @@
     (ident (format "types key ~a" k) (symbol->string k) type-name-rx)
     (check-type types (format "types.~a" k) (hash-ref types k)))
   (define s (need-obj "signature" (hash-ref spec 'signature)))
-  (only-keys "signature" s '(state selector input output contracts) '(effects assumes))
+  (only-keys "signature" s '(state selector input output contracts) '(effects assumes wf))
   (define state (hash-ref s 'state))
   (unless (and (list? state) (pair? state))
     (fail "shape" "signature.state must be a non-empty array"))
@@ -294,7 +301,8 @@
   (unique! "name" "name" names)
   ;; The contract table's entries are checked by kir-contracts.rkt (G2-37).
   (define contracts (need-obj "signature.contracts" (hash-ref s 'contracts)))
-  (define result (sig fields selector inputs reject contracts types outputs reject-values ports assumes))
+  (define result (sig fields selector inputs reject contracts types outputs reject-values ports assumes
+                      (array "signature.wf" (hash-ref s 'wf '()))))
   ;; Diagnostic model keys must be unique (diag stems + index, and input names).
   (unique! "diag" "diagnostic key" (sig-model-keys result))
   (check-rows! result (hash-ref spec 'transitions #f))
@@ -520,7 +528,7 @@
   (check-equal? s (sig (list (sig-field "xs" 2 0 7 "x" "qty" #f) (sig-field "ys" 2 0 1 "y" #f #f))
                        (sig-port "op" int64-min int64-max #f)
                        (list (sig-port "src" int64-min int64-max #f) (sig-port "qty" int64-min int64-max #f))
-                       -1 (hasheq 'keep 0 'grow 1 'shrink -1) (hasheq) '() (hasheq) '() '()))
+                       -1 (hasheq 'keep 0 'grow 1 'shrink -1) (hasheq) '() (hasheq) '() '() '()))
   (define u8 (hasheq 'int (hasheq 'bits 8 'signed #f)))
   (define tys (hasheq 'Cell (hasheq 'int (hasheq 'bits 32 'signed #t) 'min 0 'max 7)
                       'Small (hasheq 'newtype "Small" 'of "Cell")
@@ -643,3 +651,27 @@
                 (sig-out-words s))
   ;; Parsing a typed spec is deterministic.
   (check-equal? (parse-signature (tspec "Cell")) ts))
+
+;; ---- G2-15: elaborated leaves and wf ----
+(module+ test
+  (define leafy
+    (hash-set* base-sig
+               'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 7 'diag "x" 'conserved (hasheq 'delta "qty"))
+                            (hasheq 'name "ys" 'leaf '("hold" "tag") 'len 2 'min 0 'max 1 'diag "y")
+                            (hasheq 'name "ys" 'leaf '("hold" "val") 'len 2 'min 0 'max 9 'diag "y"))
+               'input (list (hasheq 'name "src") (hasheq 'name "qty") (hasheq 'name "who" 'leaf '("key") 'min 0))
+               'wf (list '("if" ("=" ("get" "ys__hold__tag" 0) 1) #t ("=" ("get" "ys__hold__val" 0) 0)))))
+  (define lrows (list (list "inc" #t "xs" "ys__hold__tag" "ys__hold__val" "grow" '())))
+  (define ls (parse-signature (spec leafy #:rows lrows)))
+  (check-equal? (sig-state-names ls) '("xs" "ys__hold__tag" "ys__hold__val"))
+  (check-equal? (sig-input-names ls) '("src" "qty" "who__key"))
+  (check-equal? (sig-diag-keys ls) '("x0" "x1" "y__hold__tag0" "y__hold__tag1" "y__hold__val0" "y__hold__val1"))
+  (check-equal? (length (sig-wf ls)) 1)
+  (check-equal? (sig-wf s) '())
+  ;; Each leaf segment is an identifier without __; leaf names stay unique.
+  (define (leaf-set i seg) (hash-set leafy 'state (list-update (hash-ref leafy 'state) i (lambda (h) (hash-set h 'leaf seg)))))
+  (rejects "name" (parse-signature (spec (leaf-set 1 '("ho__ld" "tag")) #:rows lrows)))
+  (rejects "name" (parse-signature (spec (leaf-set 1 '("Hold")) #:rows lrows)))
+  (rejects "name" (parse-signature (spec (leaf-set 1 '("hold" "val")) #:rows lrows)))
+  (rejects "shape" (parse-signature (spec (leaf-set 1 "hold") #:rows lrows)))
+  (rejects "shape" (parse-signature (spec (hash-set leafy 'wf "w") #:rows lrows))))

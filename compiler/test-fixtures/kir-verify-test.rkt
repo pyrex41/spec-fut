@@ -213,3 +213,58 @@
   (check-true (string-contains? (compiled-erl c) "-module(g2_14_if)."))
   (check-true (string-contains? (compiled-kernel c) "kir_step")))
 ;; concrete-tree? is unit-tested in kir-verify.rkt's own test submodule.
+
+;; ---- G2-15: typed specs (erasure, wf_T, KM-12, KM-18) ----
+(module+ test
+  (require (only-in "../kir-compile.rkt" compiled-kir) (only-in "../kir-interp.rkt" k-valid-state k-env)
+           (only-in "../kir-dom.rkt" D-conc))
+  (define ttypes (hasheq 'Qty (hasheq 'int (hasheq 'bits 32 'signed #t) 'min 0 'max 1000)
+                         'MaybeQty (hasheq 'option "Qty")
+                         'Name (hasheq 'text (hasheq 'len 8 'unit "char" 'charset "utf8mb3" 'collation "utf8mb3_general_ci"))))
+  (define (tspec rows #:state [xs-type "MaybeQty"])
+    (hasheq 'module "g2_15_typed" 'types ttypes 'transitions rows
+            'signature (hasheq 'state (list (hasheq 'name "xs" 'len 2 'diag "x" 'type xs-type)
+                                            (hasheq 'name "ys" 'len 2 'min 0 'max 1 'diag "y"))
+                               'selector (hasheq 'name "op")
+                               'input (list (hasheq 'name "src") (hasheq 'name "q" 'type "MaybeQty")
+                                            (hasheq 'name "who" 'type "Name"))
+                               'output (hasheq 'tag (hasheq 'reject -1))
+                               'contracts (hasheq 'keep 0))))
+  (define src-ok '(("<=" 0 "src") ("<=" "src" 1)))
+  (define t-rows
+    (list (list "fill" `("and" ,@src-ok) '("set" "xs" "src" ("some" ("get_or" "q" 0))) "ys" "keep" fx)
+          (list "clear" `("and" ,@src-ok) '("set" "xs" "src" ("none")) "ys" "keep" fx)
+          (list "copy" `("and" ,@src-ok) '("set" "xs" "src" "q") "ys" "keep" fx)
+          (list "named" `("and" ,@src-ok ("=" "who" ("lit" "Name" "admin"))) "xs" "ys" "keep" fx)))
+  (define typed (tspec t-rows))
+  ;; KM-12: `none` pins the payload to its canonical filler; wf_T is obliged of
+  ;; every state write, so a payload left nonzero is a proof failure (rule wf).
+  ;; "copy" proves only because wf_T of the input q is assumed.
+  (check-false (diag (lambda () (kir-verify (elaborate-spec typed) kir-rules)))
+               "KM-12: none pins the payload (wf obliged on every state write)")
+  (define erased (elaborate-spec typed))
+  (define (junk-clear col)
+    (hash-set erased 'transitions
+              (for/list ([r (hash-ref erased 'transitions)])
+                (if (equal? (car r) "clear") (list-set r 3 col) r))))
+  (check-equal? (hash-ref (diag (lambda () (kir-verify (junk-clear '("set" "xs__val" "src" 5)) kir-rules))) 'rule) "wf")
+  (check-false (diag (lambda () (kir-verify (junk-clear '("set" "xs__val" "src" 0)) kir-rules))))
+  ;; An empty domain is refused, not used vacuously.
+  (check-true (string-contains? (hash-ref (diag (lambda () (kir-verify (hash-set erased 'signature (hash-set (hash-ref erased 'signature) 'wf '(#f)))
+                                                                       kir-rules))) 'reason)
+                                "is empty"))
+  ;; k-valid-state checks wf_T: tag 0 with payload 5 is not a valid frame.
+  (define es (parse-signature erased))
+  (define (valid? tags vals) (k-valid-state D-conc es (k-env es (list tags vals '(0 0)) 0 (make-list 9 0))))
+  (check-true (valid? '(0 1) '(0 7)))
+  (check-false (valid? '(0 1) '(5 7)))
+  ;; End to end: TV1/TV2, the erased spec returned as kir (written as <module>.kir.json).
+  (define tc (kir-compile typed "g2_15_typed"))
+  (check-equal? (hash-ref (compiled-tv tc) 'step) "unsat")
+  (check-equal? (compiled-kir tc) erased)
+  (check-equal? (hash-ref erased 'interned) (list (hasheq 'input "lit__n0" 'type "Name" 'text "admin")))
+  (check-false (compiled-kir (kir-compile (hash-set (spec/no-conserved (list derived-row)) 'module "g1_spec") "g1_spec")))
+  ;; KM-18 end to end: a text leaf in persistent state is rejected.
+  (check-equal? (hash-ref (diag (lambda () (kir-compile (tspec (list (list "n" #t "xs" "ys" "keep" fx)) #:state "Name")
+                                                        "g2_15_typed"))) 'rule)
+                "text-state"))

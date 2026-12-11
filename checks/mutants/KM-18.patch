@@ -1,0 +1,16 @@
+KM-18 (G2-DAG G2-15, Critic C22, A5): the elaborator accepts a text leaf in
+persistent state (kir-rules.rkt). The kir-rules.rkt KM-18 test (text, option of
+text and records holding text as state) must fail. Applied by g1-mutants.
+
+diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
+--- a/compiler/kir-rules.rkt
++++ b/compiler/kir-rules.rkt
+@@ -409,7 +409,7 @@
+   (define state (typed-entries types (hash-ref sg 'state)))
+   (define inputs (typed-entries types (hash-ref sg 'input)))
+   (for ([e state] #:when (cdr e))
+-    (when (has-text? (cdr e))
++    (when #f
+       (efail "text-state" "state field ~a holds text: no text in persistent state (A5)" (hash-ref (car e) 'name)))
+     (when (has-patch? (cdr e)) (efail "type" "state field ~a holds a patch, which is input only" (hash-ref (car e) 'name)))
+     (when (hash-has-key? (car e) 'conserved) (efail "type" "a conserved field must be one int word")))

@@ -19,7 +19,7 @@
 ;; This module must not depend on the residual IR or on the partial evaluator.
 (require racket/match "sequent.rkt" "kir-sig.rkt" "prims.rkt")
 (provide (struct-out dom) (struct-out kvec)
-         k-eval k-transition k-step k-valid-state k-env)
+         k-eval k-transition k-step k-valid-state k-wf k-env)
 
 ;; lit:    host value -> D-value
 ;; prim:   (prim-name D-value ...) -> D-value, meaning from prims.rkt
@@ -147,15 +147,21 @@
                    (lambda (then-path) (k-transition D s clause env then-path))
                    (lambda (else-path) (dispatch rest else-path)))])))
 
-;; Every state cell lies within its signature bounds.
+;; G2-15: the signature's wf_T conjuncts (G2-DESIGN §2.2), each a K-IR bool
+;; expression over the frame, evaluated in D. None for an untyped signature.
+(define (k-wf D s env path)
+  (for/list ([w (sig-wf s)]) (term-value (expect (k-eval D s w env path) 'bool))))
+
+;; Every state cell lies within its signature bounds, and the frame satisfies wf.
 (define (k-valid-state D s env [path #t])
   (define (lit v) ((dom-lit D) v))
   (define conjuncts
-    (for*/list ([f (sig-fields s)]
-                [cell (hash-ref env (sig-field-name f))]
-                [c (list ((dom-prim D) 'le (lit (sig-field-min f)) cell)
-                         ((dom-prim D) 'le cell (lit (sig-field-max f))))])
-      c))
+    (append (for*/list ([f (sig-fields s)]
+                        [cell (hash-ref env (sig-field-name f))]
+                        [c (list ((dom-prim D) 'le (lit (sig-field-min f)) cell)
+                                 ((dom-prim D) 'le cell (lit (sig-field-max f))))])
+              c)
+            (k-wf D s env path)))
   (for/fold ([acc (lit #t)]) ([c (reverse conjuncts)])
     ((dom-if D) path c (lambda (then-path) acc) (lambda (else-path) (lit #f)))))
 
