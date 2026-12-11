@@ -21,8 +21,9 @@
 ;;      assumed of the frame, whose domain must then be satisfiable. wf is an
 ;;      assume-guarantee: kir-sig accepts it from any caller (only elaborate-spec
 ;;      writes it; a user-written signature.wf is refused there), and it is safe
-;;      because k-valid-state, hence abi_valid, checks every wf conjunct of an
-;;      incoming frame at run time, and step 6 obliges it of the next state.
+;;      because k-valid-state checks every wf conjunct of an incoming frame (the
+;;      valid residual is TV'd against it, kir-tv "valid", and lowered to
+;;      kir_valid/abi_valid), and step 6 obliges it of the next state.
 ;; Before the rows: parse-signature (kir-sig.rkt), then the signature's contract
 ;; rules (kir-contracts.rkt check-contracts!, G2-37), then the compat aliases.
 ;; After every row is verified, tier-1 reachability (the guard is satisfiable in
