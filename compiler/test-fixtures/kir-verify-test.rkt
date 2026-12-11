@@ -264,6 +264,12 @@
   (check-equal? (compiled-kir tc) erased)
   (check-equal? (hash-ref erased 'interned) (list (hasheq 'input "lit__n0" 'type "Name" 'text "admin")))
   (check-false (compiled-kir (kir-compile (hash-set (spec/no-conserved (list derived-row)) 'module "g1_spec") "g1_spec")))
+  ;; A user-written leaf is refused in an untyped spec too (it would build a __ name).
+  (check-equal? (hash-ref (diag (lambda () (kir-compile (hash-set (spec/no-conserved (list derived-row)) 'signature
+                                                                  (hash-set (signature #:conserved? #f #:contracts (hasheq 'keep 0))
+                                                                            'input (list (hasheq 'name "src") (hasheq 'name "qty" 'leaf '("a")))))
+                                                        "g1_spec"))) 'rule)
+                "shape")
   ;; KM-18 end to end: a text leaf in persistent state is rejected.
   (check-equal? (hash-ref (diag (lambda () (kir-compile (tspec (list (list "n" #t "xs" "ys" "keep" fx)) #:state "Name")
                                                         "g2_15_typed"))) 'rule)

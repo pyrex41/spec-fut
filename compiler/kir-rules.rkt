@@ -388,7 +388,6 @@
 ;; ---- Specs ----
 (define (typed-entries types hs)
   (for/list ([h hs])
-    (for ([k '(leaf)]) (when (hash-has-key? h k) (efail "shape" "~a is the elaborator's key" k)))
     (define t (hash-ref h 'type #f))
     (define l (and t (type-layout types t)))
     ;; kir-sig erases int, bool and enum itself (G2-13); the rest expand here.
@@ -400,6 +399,11 @@
   (define sg (hash-ref spec 'signature (hasheq)))
   (when (and (hash? sg) (hash-has-key? sg 'wf)) (efail "shape" "signature.wf is the elaborator's key"))
   (when (hash-has-key? spec 'interned) (efail "shape" "interned is the elaborator's key"))
+  ;; In every spec, typed or not: a user-written leaf would build a __ name.
+  (when (hash? sg)
+    (for* ([k '(state input)] [h (let ([hs (hash-ref sg k '())]) (if (list? hs) hs '()))]
+           #:when (and (hash? h) (hash-has-key? h 'leaf)))
+      (efail "shape" "signature.~a: leaf is the elaborator's key" k)))
   (if (not (hash-has-key? spec 'types))
       spec
       (parameterize ([interned '()])
@@ -575,6 +579,17 @@
   (check-equal? (list-ref cols 1) '("set" "slots__qty" "idx" ("if" ("=" "q__tag" 2) "q__val" 0)))
   (check-equal? (list-ref cols 8) '("set" "seen__val" "idx" ("-" 0 354285)))
   (check-equal? (elaborate-spec s1) e1)
+  ;; The wf kir-verify assumes is the wf kir-erase-check checks: each typed field's
+  ;; and input's conjuncts are its type's lay-wf over its leaves (a drift check;
+  ;; both come from type-layout).
+  (check-equal? (sig-wf g1)
+                (append (for*/list ([f '(("slots" "Slot") ("seen" #f))] [i 2]
+                                    [c ((lay-wf (type-layout T (or (second f) (hasheq 'option "Day"))))
+                                        (for/list ([x (sig-state-names g1)] #:when (string-prefix? x (string-append (first f) "__")))
+                                          (list "get" x i)))])
+                          c)
+                        ((lay-wf (type-layout T "QtyPatch")) '("q__tag" "q__val"))
+                        ((lay-wf (type-layout T "Name")) '("who__key" "who__char_len" "who__byte_len" "who__trail_sp" "who__max_cp"))))
   ;; An untyped spec elaborates to itself.
   (define g1-spec (hasheq 'signature (hasheq 'state (list (hasheq 'name "xs" 'len 1 'min 0 'max 1 'diag "x"))) 'transitions '()))
   (check-eq? (elaborate-spec g1-spec) g1-spec)
@@ -593,6 +608,10 @@
   (rejects "erasure" (elaborate-spec (tspec (list (field "s" "Money")) '() '())))
   (rejects "shape" (elaborate-spec (tspec (list (hash-set (field "s" "MaybeQty") 'leaf '("x"))) '() '())))
   (rejects "shape" (elaborate-spec (hash-set g1-spec 'interned '())))
+  (define (g1-leaf k) (hash-set g1-spec 'signature (hash-set (hash-ref g1-spec 'signature) k
+                                                              (list (hasheq 'name "xs" 'leaf '("a") 'len 1 'min 0 'max 1 'diag "x")))))
+  (rejects "shape" (elaborate-spec (g1-leaf 'state)))
+  (rejects "shape" (elaborate-spec (g1-leaf 'input)))
   (rejects "shape" (elaborate-spec (hash-set g1-spec 'signature (hasheq 'wf '()))))
   (define (row-of guard [col "s"]) (list (list "r" guard col "keep" fx)))
   (define in2 (list (hasheq 'name "a" 'type "Name") (hasheq 'name "b" 'type "Tag4") (hasheq 'name "o" 'type "MaybeQty")
