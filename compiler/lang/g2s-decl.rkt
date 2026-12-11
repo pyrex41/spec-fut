@@ -527,7 +527,9 @@
                 (list (cadr f) (build-path root (car sc)) (car (field 'sha256 (cdr sc))))))
   (lambda (db table)
     (define e (or (assq db dbs) (error 'g2s-decl "table ~a: no (database ~a ...) form" table db)))
-    (g2s-columns-form (car (import-schema (cadr e) (caddr e) (symbol->string db) (list (symbol->string table)))))))
+    ;; the DSL spells the second database fg-config (or fg_config); its schema tag is fg_config (D§3.9)
+    (define tag (if (memq db '(fg-config fg_config)) "fg_config" (symbol->string db)))
+    (g2s-columns-form (car (import-schema (cadr e) (caddr e) tag (list (symbol->string table)))))))
 
 (module+ main
   (define args (current-command-line-arguments))

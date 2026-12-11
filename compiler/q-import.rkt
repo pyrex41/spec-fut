@@ -250,7 +250,7 @@
        [else (list 'text (list 'len (case kind [("tinytext") 255] [("text") 65535] [("mediumtext") 16777215] [else 4294967295]) 'byte) cs co)])]
     [(enum) (cons 'enum (cons '(storage mysql-enum)
                               (for/list ([l (cadr t)] [i (in-naturals 1)]) (list (string->symbol (format "e~a" i)) l))))]
-    [(decimal) (list 'decimal (cadr t) (caddr t))]
+    [(decimal) (append (list 'decimal (cadr t) (caddr t)) (if (cadddr t) '(unsigned) '()))]
     [(float) (list 'float (cadr t))]
     [(date) '(date)]
     [(datetime timestamp) (list (car t) (list 'fsp (cadr t)))]
@@ -310,6 +310,18 @@
        [(bool) (and (<= clo 0) (<= 1 chi))]
        [else #f])]
     [(eq? (head c) 'bool) (eq? (head r) 'bool)]
+    ;; a json shape, or a decimal's wire spelling, refines the bare imported type
+    [(eq? (head c) 'json) (and (eq? (head r) 'json) (equal? c '(json)))]
+    [(eq? (head c) 'decimal)
+     (and (eq? (head r) 'decimal) (>= (length r) 3) (>= (length c) 3) (equal? (take (cdr r) 2) (take (cdr c) 2))
+          (eq? (and (memq 'unsigned (cdddr c)) #t) (and (memq 'unsigned (cdddr r)) #t)))]
+    ;; a string-stored enum over a text column: every code a string that fits the column
+    [(and (eq? (head c) 'text) (eq? (head r) 'enum) (eq? (enum-storage r) 'string))
+     (let-values ([(cn cu ccs cco cfx cdom) (text-parts c)])
+       (and (null? cdom)
+            (andmap (lambda (k) (and (string? k)
+                                     (<= (if (eq? cu 'char) (string-length k) (bytes-length (string->bytes/utf-8 k))) cn)))
+                    (enum-codes r))))]
     [(eq? (head c) 'text)
      (and (eq? (head r) 'text)
           (let-values ([(cn cu ccs cco cfx cdom) (text-parts c)] [(rn ru rcs rco rfx rdom) (text-parts r)])
@@ -319,8 +331,12 @@
                        [(and (eq? cu 'byte) (eq? ru 'char) (max-bytes rcs)) (<= (* rn (max-bytes rcs)) cn)]
                        [else #f]))))]
     [(and (eq? (head c) 'enum) (eq? (enum-storage c) 'mysql-enum))
-     (and (eq? (head r) 'enum) (eq? (enum-storage r) 'mysql-enum)
-          (andmap (lambda (k) (member k (enum-codes c))) (enum-codes r)))]
+     (case (head r)
+       [(enum) (and (eq? (enum-storage r) 'mysql-enum)
+                    (andmap (lambda (k) (and (member k (enum-codes c)) #t)) (enum-codes r)))]
+       ;; a bool stored as a yes/no enum (DSL-KERNEL K2 bool storage yesno-enum)
+       [(bool) (and (memq 'yesno-enum (flatten r)) #t)]
+       [else #f])]
     [else #f]))
 
 ;; One table's L4.2 verdicts. cols: ((c T null|not-null) ...); refs: ((c T' [(legacy id)]) ...);
@@ -434,6 +450,20 @@
   (check-false (narrows? types 't255 't10) "longer text")
   (check-false (narrows? types 't10u 't10) "another collation")
   (check-false (narrows? types '(int 32 unsigned) '(int 32 signed)) "unsigned 32 exceeds signed 32")
+  ;; the K2 spellings over the bare imported forms (pass twins), and their widenings (fail twins)
+  (check-true (narrows? types '(json (shape t255)) '(json)) "a json shape")
+  (check-false (narrows? types '(json (shape t255)) '(int 32 signed)))
+  (check-true (narrows? types '(decimal 5 1 (wire decimal-number)) '(decimal 5 1)) "a decimal's wire spelling")
+  (check-false (narrows? types '(decimal 6 1) '(decimal 5 1)) "a wider decimal")
+  (check-false (narrows? types '(decimal 5 1) '(decimal 5 1 unsigned)) "a signed decimal over an unsigned column")
+  (check-true (narrows? types '(enum (storage mysql-enum) (yes "Yes")) '(enum (storage mysql-enum) (e1 "Yes") (e2 "No"))))
+  (check-false (narrows? types '(enum (storage mysql-enum) (maybe "Maybe")) '(enum (storage mysql-enum) (e1 "Yes") (e2 "No"))))
+  (check-true (narrows? types '(bool (storage yesno-enum)) '(enum (storage mysql-enum) (e1 "Yes") (e2 "No"))))
+  (check-false (narrows? types '(bool strict01) '(enum (storage mysql-enum) (e1 "Yes") (e2 "No"))))
+  (check-true (narrows? types '(enum (storage string) (a "copy") (b "reclassified")) '(text (len 20 char) utf8mb3 utf8mb3_general_ci)))
+  (check-false (narrows? types '(enum (storage string) (a "a-much-longer-label")) '(text (len 5 char) utf8mb3 utf8mb3_general_ci)))
+  (check-true (narrows? types '(float 64) '(float 64)))
+  (check-false (narrows? types '(float 64) '(float 32)))
   (define cols '((id uid not-null) (a t255 null) (b t255 null) (c t255 null) (d (int 32 signed) null) (e seq-num null)))
   (check-equal? (l42-judge types cols
                            '((a (option t255)) (b t255) (d (option t255)) (e (option seq-num)))
