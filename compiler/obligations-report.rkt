@@ -10,10 +10,11 @@
 ;; source-string). erased: the partial evaluator's (clause-id rule source-string).
 ;; tv: the translation-validation summary translation-validate returns.
 ;; maps (G2-17): the erased spec's `maps` (field, leaves, cap, strategy,
-;; assumption), empty for a spec without bounded maps. An array-index obligation
-;; on a map leaf is that map's capacity obligation (kir-rules full-slot); its
-;; entry gains `bound`: the map, N, the strategy and the assumption, labelled
-;; bounded (G2-DESIGN §2.6). Without maps the report is unchanged.
+;; assumption), empty for a spec without bounded maps. Every array-index
+;; obligation on a map's leaves (a slot read or write; the insert's write at slot
+;; N is the capacity obligation, kir-rules full-slot) is proved for that map's N
+;; slots only: its entry gains `bound`, the map, N, the strategy and the
+;; assumption, labelled bounded (G2-DESIGN §2.6). Without maps nothing changes.
 (require racket/list (only-in "kir-sig.rkt" sig-row-name sig-field-name int64-max)
          (only-in "kir-contracts.rkt" sig-conserved))
 (provide obligations-report)
