@@ -393,6 +393,16 @@
   (row dml:delete delete dml "K8" "L§8.6" ratified)
   (row dml:on on dml "K8" "A6" ratified (note "(on (sql-err s) ...); the arm starts at (err D)"))
   (row dml:affected affected dml "K8" "A7" ratified (note "MySQL changed rows; never branched on"))
+  ;; G2S-11: the clause spelling of update-present / update-dirty / soft-delete / delete fixed by the
+  ;; DECIDE orchestrator rulings 2026-12-10, 12-10b and 12-10c (Shen schemas: G2S-03c, terms.shen g2s-dml)
+  (row dml:assign assign dml "K8" "L§8.6" ratified
+       (note "(assign (COL E) ...): the column writes; COL is always a column of the target table"))
+  (row dml:touch touch dml "K8" "L§8.6" ratified
+       (note "(touch (COL E) ...): bookkeeping columns; update-dirty writes them only when an assign column changes"))
+  (row dml:col col dml "K8" "L§8.6" ratified
+       (note "(col C): the target table's pre-row column C, inside where / assign / touch values"))
+  (row dml:arg arg dml "K8" "L§8.6" ratified
+       (note "(arg X): the in-scope binding X; a bare name that is both a column and in scope is REJECTed (g2s.dml.ambiguous-name)"))
 
   ;; ---------------------------------------------------------------- K9 ops
   (row top:op op top "K9" "L§9" ratified)
@@ -789,6 +799,8 @@
         dml:insert dml:update-present stmt:read-one stmt:swallow stmt:emit)
   (item DECIDE "deviation composition (requires dev-...)" deviation:requires)
   (item DECIDE "CR-11b pipeline order" pipeline:order)
+  (item DECIDE "DML clause spelling (where P) (assign ...) (touch ...) and name resolution (col C) / (arg X), orchestrator rulings 2026-12-10, 12-10b, 12-10c"
+        dml:update-present dml:update-dirty dml:soft-delete dml:delete dml:assign dml:touch dml:col dml:arg)
 
   ;; ---- DSL-KERNEL K1-K11 rows
   (item K "K0 lexical rules" lexical:int-token lexical:string lexical:name lexical:lab-file expr:i64 expr:dec)

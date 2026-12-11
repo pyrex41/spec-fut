@@ -13,9 +13,10 @@
 ;;   c7        the closed K12 excerpt lang/shen/kx/c7-k12.kx.shen must type, its inference count
 ;;             is recorded and must be <= 3000000 (the completed module is G2S-11's to re-measure)
 ;;   doc       (G2S-11) the language examples: specs/c7-shaped.g2s.shen and
-;;             lang/shen/kx/doc/c5-list.g2s.shen lint clean (G2S-02); c7-shaped types PASS within
-;;             3M inferences (count printed); each control of lang/shen/kx/doc/controls.rktd (NL-1,
-;;             Doc-1..4, SW-2: c7-shaped with one substitution) is REJECTed by its named definition
+;;             lang/shen/kx/doc/c5-list.g2s.shen lint clean (G2S-02); both type PASS within
+;;             3M inferences (counts printed); each control of lang/shen/kx/doc/controls.rktd (NL-1,
+;;             Doc-1..4, SW-2, G5-AMB, G5-COL: c7-shaped with one substitution) is REJECTed by its
+;;             named definition
 ;;   int64     limb arithmetic (lang/shen/kernel/int64.shen) against Racket exact integers over
 ;;             the boundary decimals (+-2^63, +-2^61, +-2^31 ...): parse, print, add, sub, compare
 ;;   text      k.txt-attrs / pad / trim (lang/shen/kernel/text.shen) against Racket over UTF-8
@@ -189,7 +190,7 @@
   (reverse problems))
 
 ;; doc (G2S-11): the language examples and their must-fail controls (lang/shen/kx/doc/controls.rktd).
-;; Every LINT module lints clean (G2S-02); MODULE types PASS within 3M inferences (its count is printed);
+;; Every LINT module lints clean (G2S-02); MODULE and every TYPECHECK module type PASS within 3M inferences;
 ;; each control's fixture (MODULE with its needle replaced exactly once) is REJECTed by its named definition.
 (define (suite-doc gen)
   (define C (call-with-input-file (R "lang" "shen" "kx" "doc" "controls.rktd") read))
@@ -205,6 +206,11 @@
   (printf "DOC ~a verdict=~a inferences=~a (maxinferences 3000000)\n" mod v n)
   (unless (eq? v 'pass) (bad! "~a: Shen ~a~a" mod v (detail v out)))
   (unless (<= n 3000000) (bad! "~a: ~a inferences > 3M" mod n))
+  (for ([f (cdr (or (assq 'typecheck C) '(typecheck)))])
+    (define-values (v1 who1 n1 out1) (type-module (R f) gen))
+    (printf "DOC ~a verdict=~a~a inferences=~a (maxinferences 3000000)\n" f v1 (if who1 (format "/~a" who1) "") n1)
+    (unless (eq? v1 'pass) (bad! "~a: Shen ~a~a" f v1 (detail v1 out1)))
+    (unless (<= n1 3000000) (bad! "~a: ~a inferences > 3M" f n1)))
   (for ([c (cdr (assq 'controls C))])
     (match c
       [(list id (? string? needle) (? string? repl) (? symbol? want))

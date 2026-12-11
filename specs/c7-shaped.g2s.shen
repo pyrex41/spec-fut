@@ -18,6 +18,10 @@
 \\   E6            lh-wh-swallowed-deadlock: (post-state tx-lost (continue autocommit)), closing commit
 \\                 -> no-active-transaction -> 500
 \\   E10           (requires dev-...): dev-wh-deadlock requires dev-4224 (DEVC-1)
+\\   DECIDE 12-10  DML: (update-present NAME TABLE (where P) (assign (COL E) ...)); a bare name that is both a
+\\                 column of TABLE and in scope is REJECTed, spelled (col C) / (arg X) (rulings 12-10b, 12-10c)
+\\   DECIDE fg-f4  validation userMessage = every error joined "\n"; LOST-2: a lost tx's continuation
+\\                 re-checks constraints, so a write whose FK names a discarded row never persists (n8)
 \\   N3 N4 N8      no (error ...), val, from-instant, decode-vocab (empty ...); lr-11 linked from the
 \\                 refine; every body text trimmed; description required
 \\ Language gaps, each written around with existing rows and listed in G2S-LANGUAGE.md section 7:
@@ -28,11 +32,20 @@
 \\   G3  from-instant: issue.created/modified are not written here
 \\   G4  op iteration (rev2-OPEN 4): the per-subscription loop is unrolled to at most one active and one
 \\       paused subscription (synthetic schema assumption, stated on webhook_subscriptions)
-\\   G5  the orphan-subscription UPDATE (SubscriptionOwnership.php:98-99, :133-152): BLOCKED at M1a. The
-\\       Shen kernel has no update-present statement schema and K8/K9 give no key-predicate spelling;
-\\       its swallow is recorded, not written (G2S-LANGUAGE.md section 7, the G2S-11 RECORD)
+\\   G5  the orphan-subscription UPDATE (SubscriptionOwnership.php:98-99, :133-152) is written in the
+\\       ruled spelling (DECIDE orchestrator rulings 2026-12-10, 12-10b, 12-10c): `project_id` is both a
+\\       webhook_subscriptions column and an op input, so the input is spelled (arg project_id) and the
+\\       column (col orphan_of) (control G5-AMB writes it bare). Which subscriptions are orphaned is decided by the cross-connection ownership read
+\\       (G6); the synthetic column orphan_of stands in for its result, and the subscription reads
+\\       take only owned rows, so an orphan is never dispatched (:91-96). `(where (= (col orphan_of)
+\\       (arg project_id)))` is one comparison on purpose: each extra 3VL conjunct before a typing
+\\       failure multiplies the Shen search, and the Doc-3/Doc-4/SW-2 controls must still REJECT
+\\       within 3M inferences (measured; G2S-11 RECORD)
 \\   G6  cross-connection ownership read (SubscriptionOwnership.php:54-77): G2-34 / G2E
 \\   G7  the priority default ladder is the codec registry entry priority-default-ladder (G2-30a)
+\\   G8  fk-under-tx-lost (fg-f4 KERNEL-GAP, EQUIPMENT-PORT): the M1a column provision has no foreign-key
+\\       clause. The FK issue_followers.issue_id -> issue.id is a schema fact that q-import (G2-19, K4)
+\\       emits from the pinned schema; until then LOST-2 (n8, second conjunct) is expressed, not decided
 
 (spec-module c7-shaped (language g2s 1) (draft))
 
@@ -71,7 +84,7 @@
 (http-error forbidden-project (status 403))
 (http-error rate-limited (status 429))
 (http-error insufficient-scope (status 403))
-(http-error validation (status 400))                                  \\ E8: userMessage = every error joined "\n"
+(http-error validation (status 400))   \\ E8, DECIDE "fg-f4 additions": userMessage = every error joined "\n", not the first
 (http-error db-rejected (status 400))
 (http-error write-conflict (status 409))
 (http-error lock-busy (status 422))                                   \\ E1: busy-body envelope
@@ -111,12 +124,23 @@
   (columns (project_id project-id not-null) (label text255 not-null) (code issue-status-code not-null)))
 (table issue_priority (db tenant)
   (columns (project_id project-id not-null) (label text255 not-null) (code issue-priority not-null)))
-\\ [synthetic] at most one active and one paused subscription per project (G4)
+\\ [synthetic] at most one active and one paused subscription per project (G4). orphan_of stands in for
+\\ the fg-config ownership read (G5, G6): the subscription's project when its owning OAuth client no
+\\ longer exists or is revoked, else NULL. The subscription reads take owned rows only (orphan_of NULL)
 (table webhook_subscriptions (db tenant)
-  (columns (id sub-id not-null) (project_id project-id not-null) (status sub-status not-null)))
+  (columns (id sub-id not-null) (project_id project-id not-null) (status sub-status not-null)
+           (orphan_of project-id null) (paused_reason text255 null))
+  (refine (orphan_of (option project-id)) (paused_reason (option text255))))
 (table webhook_events (db tenant)
   (columns (id (int 64 signed) not-null) (webhook_subscription_id sub-ref not-null) (issue_id issue-id not-null)
            (event_type event-type not-null) (status wh-event-status not-null)))
+\\ [synthetic] LOST-2 (DECIDE "fg-f4 additions after fe5632d5", tx-lost refinement): a continuation write
+\\ that references the issue row through a foreign key, issue_followers.issue_id -> issue.id (G8). It
+\\ mirrors the equipment dry-run inheritance writes (EQUIPMENT-PORT lh-eq-inherit-deadlock), not C7 PHP.
+\\ Unlike webhook_events.issue_id (a payload id with no FK, so the G2-39 ghost rows persist), a row here
+\\ fails 1452 on a lost tx's autocommit continuation, because the issue row was rolled back.
+(table issue_followers (db tenant)
+  (columns (issue_id issue-id not-null) (user_id user-id not-null)))
 
 (legacy lr-11 issue (in state (lits 1 0 -1 -2 -3 -4 -6)) refuse
   (why "State.php:16-22; issue.state tinyint NOT NULL DEFAULT '0' admits other values"))
@@ -190,11 +214,11 @@
   (body (group (where (from project pr) (= pr.id p)) (keys) (aggs (cx (max pr.cx_company_id)))))
   (result (record (cx (option company-id) nullable))) (cardinality one))
 (query q-active-sub (db tenant) (params (p project-id))
-  (body (group (where (from webhook_subscriptions s) (and (= s.project_id p) (= s.status (enum sub-status active))))
+  (body (group (where (from webhook_subscriptions s) (and (= s.project_id p) (= s.status (enum sub-status active)) (is-null s.orphan_of)))
                (keys) (aggs (sid (max s.id)))))
   (result (record (sid (option sub-id) nullable))) (cardinality one))
 (query q-paused-sub (db tenant) (params (p project-id))
-  (body (group (where (from webhook_subscriptions s) (and (= s.project_id p) (= s.status (enum sub-status paused))))
+  (body (group (where (from webhook_subscriptions s) (and (= s.project_id p) (= s.status (enum sub-status paused)) (is-null s.orphan_of)))
                (keys) (aggs (sid (max s.id)))))
   (result (record (sid (option sub-id) nullable))) (cardinality one))
 \\ dev-4228-fix's queries: every row of the project, every state and status
@@ -264,7 +288,6 @@
       (read-one rp q-paused-sub (project_id))
       (let sa ra.sid)
       (let sp rp.sid))))
-    \\ G5 BLOCKED: (swallow (as wh-orphan-update) (catches throwable) (update-present ...)) goes here
 
 \\ E7, the writes: one webhook_events row per live subscription, paused ones `held` and never enqueued;
 \\ the enqueue is in the same catch as its INSERT (WebhookEventListener.php:145-157; WebhookDispatcher.php:58-78).
@@ -272,6 +295,14 @@
 (syntax (c7-webhook-dispatch Catch IssueId Kick)
   (seq
     (when wh
+      \\ G5: the orphan UPDATE (SubscriptionOwnership.php:98-99, :133-152), in its own catch (:149), after the
+      \\ reads and before any dispatch. A bare `project_id` would be g2s.dml.ambiguous-name: it is a
+      \\ webhook_subscriptions column and an op input (DECIDE ruling 2026-12-10b, 12-10c), hence (arg ...)
+      (swallow (as wh-orphan-update) Catch
+        (update-present upd webhook_subscriptions
+          (where (= (col orphan_of) (arg project_id)))
+          (assign (status (enum sub-status disabled))
+                  (paused_reason (some "Owning OAuth client no longer exists or has been revoked.")))))
       (when (has-sub sa)
         (swallow (as wh-dispatch-active) Catch
           (insert wa webhook_events
@@ -331,7 +362,13 @@
             (on (sql-err s) (fail db-rejected (cause s))))
           (c7-webhook-scan)
           (c7-webhook-dispatch (catches throwable) ins.last-id
-            (emit issue-events created (record (issue-id ins.last-id)) (phase legacy-in-tx))))
+            (emit issue-events created (record (issue-id ins.last-id)) (phase legacy-in-tx)))
+          \\ [synthetic] LOST-2's continuation write (G8): after a lost tx it runs in autocommit, fails its FK
+          \\ to the rolled-back issue row (1452, fk-missing, a statement-class SqlErr) and is swallowed, so
+          \\ nothing of it persists. (catches sql): a deadlock here is not caught and reaches the tx's on-env
+          \\ arm (409), and dev-wh-deadlock's (catches throwable) replacement does not touch it
+          (swallow (as follow-reporter) (catches sql)
+            (insert fw issue_followers (values (issue_id ins.last-id) (user_id actor)))))
         (read-one created q-issue-by-id (ins.last-id) (or (fail server-error)))
         (respond 201 created.id (serialize (reported_on f1-ymd) (created_at f2-iso-zulu)))))))
 
@@ -404,9 +441,15 @@
 (invariant n7-no-race (about (ops c7-create-issue c7-create-issue)) (shape trace)
   (claim (unique issue (group project_id) (key proj_seq_num) (where (not-null proj_seq_num))))
   (expect (counterexample (witness sdlcd-4228 (flags-off fa fb)))))
+\\ n8 also carries LOST-2 (DECIDE "fg-f4 additions after fe5632d5", tx-lost refinement; E6): the lost tx's
+\\ continuation runs against the rolled-back state with constraints re-checked, so the follower row, whose
+\\ FK names the discarded issue row (G8), never persists on an error response. A model where continuation
+\\ writes commit regardless of FKs persists it after a swallowed deadlock at insert wa: the second conjunct
+\\ FAILs (G2S-07 runs it, with the FK fact from q-import). The follower half is the only one a lost tx tests.
 (invariant n8-error-leaves-issue-unchanged (about (op c7-create-issue)) (shape step)
   (assume (not (responds 201)))
-  (claim (= (rows issue post) (rows issue pre)))
+  (claim (and (= (rows issue post) (rows issue pre))
+              (= (rows issue_followers post) (rows issue_followers pre))))
   (expect pass))
 \\ E6 as-is: the only way an error response leaves webhook_events changed is a swallowed env outcome at
 \\ the active row's INSERT, after which the paused row's INSERT autocommits (the G2-39 ghost rows)

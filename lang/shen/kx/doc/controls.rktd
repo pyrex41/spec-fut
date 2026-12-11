@@ -3,9 +3,11 @@
 ;; (the needle must occur exactly once), types it with the pinned Shen, and requires REJECT by the
 ;; named definition (an ERROR, an UNKNOWN or a rejection elsewhere is red). The unchanged module must
 ;; lint clean and type PASS in the same run, so each fixture differs from a PASS module in one place.
-;; LINT lists the example modules that must lint clean (c5-list's Shen leg is not available at M1a).
+;; LINT lists the example modules that must lint clean; TYPECHECK the example modules (besides MODULE)
+;; that must also type PASS within 3M inferences (c5-list, with the G2S-03c page schemas).
 ((module "specs/c7-shaped.g2s.shen")
  (lint "specs/c7-shaped.g2s.shen" "lang/shen/kx/doc/c5-list.g2s.shen")
+ (typecheck "lang/shen/kx/doc/c5-list.g2s.shen")
  (controls
   ;; NL-1 (G2S-11 row; L4.2, the control moved from G2-L0): a nullable column left unrefined
   (NL-1 "(lessons_learned (option lessons-label)) (created_by_user_id (option user-id))"
@@ -30,4 +32,13 @@
   ;; SW-2 (E5): a name bound inside a swallow read after it without a (default ...)
   (SW-2 "(default sa none) (default sp none)"
         "(default sa none)"
-        g2s.op.c7-create-issue)))
+        g2s.op.c7-create-issue)
+  ;; G5-AMB (DECIDE ruling 2026-12-10b): the orphan UPDATE's where with the op input written bare;
+  ;; `project_id` is also a webhook_subscriptions column, so g2s.dml.ambiguous-name (projects:295's shape)
+  (G5-AMB "(where (= (col orphan_of) (arg project_id)))"
+          "(where (= (col orphan_of) project_id))"
+          g2s.op.c7-create-issue)
+  ;; G5-COL (DECIDE ruling 2026-12-10, must-fail 1): the orphan UPDATE assigns a column the table lacks
+  (G5-COL "(paused_reason (some \"Owning OAuth"
+          "(pause_reason (some \"Owning OAuth"
+          g2s.op.c7-create-issue)))

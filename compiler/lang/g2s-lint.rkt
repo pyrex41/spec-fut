@@ -80,14 +80,14 @@
   '((op body) (query body) (invariant assume claim expect) (transition guard update)
     (deviation replace)))
 ;; Call-position forms with binding children. Each key is a table row head (tested):
-;;   record values aggs serialize headers keys update: every list child is (name e ...)
-;;     (update is K10's (update (field e)))
+;;   record values aggs serialize headers keys update assign touch: every list child is (name e ...)
+;;     (update is K10's (update (field e)); assign and touch are the K8 DML column writes)
 ;;   select: child 1 is a relation, the rest are (name e)        (K8)
 ;;   fail: children after the error name are (name e)             (K9; http-error args)
 ;;   read-one read-page: child 3 is the argument tuple            (K9)
 ;;   on: child 1 is the (sql-err s) pattern                       (K8 DML)
 ;;   unique: (group c) (key k) (where p)                          (K11 claim language)
-(define binder-heads '(record values aggs serialize headers keys update))
+(define binder-heads '(record values aggs serialize headers keys update assign touch))
 (define unique-clauses '(group key where))
 
 (define (lint-text text #:table [t (read-table)] #:callables [extra '()])
@@ -894,6 +894,10 @@ END-OF-K12
   (check-equal? (codes (body "(fail db-rejected (cause s))")) '() "binding: fail arguments")
   (check-equal? (codes (body "(fail db-rejected (cause (frobnicate s)))")) '(unknown-head))
   (check-equal? (codes (body "(insert i t (values) (on (sql-err s) (fail db-rejected (cause s))))")) '() "binding: the on pattern")
+  ;; DML clause spelling (DECIDE orchestrator rulings 2026-12-10, 12-10b, 12-10c): assign/touch children bind columns
+  (check-equal? (codes (body "(update-present u t (where (= (col id) (arg id))) (assign (frobnicate 1)) (touch (m (col m))))")) '()
+                "binding: assign/touch column names are not calls; col and arg are known heads")
+  (check-equal? (codes (body "(update-dirty u t (where (= (col id) (arg id))) (assign (a (frobnicate 1))))")) '(unknown-head))
   ;; imports supply callables
   (check-equal? (codes (body "(let x (issue-response-v3 y))")) '(unknown-head))
   (check-equal? (codes (body "(let x (issue-response-v3 y))") #:callables '(issue-response-v3)) '())
