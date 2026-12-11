@@ -1,0 +1,13 @@
+G2S-03b b-q mutant QX-3: duplicate query parameter names are not checked (q-rules rejects them: dup-param-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn suite q red.
+--- a/lang/shen/kernel/forms.shen
++++ b/lang/shen/kernel/forms.shen
+@@ -327,7 +327,7 @@
+              (append (map (/. A (head (tail A))) As) (map (/. P (g2s.exprt (head (tail P)))) Ps))
+              (if (g2s.page-result? (g2s.field result Fs)) [keyset-rel Db] [rel Db])
+              (map (/. E (tail E)) Env)
+-             (if (g2s.dups? (map (/. P (head P)) Ps)) [g2s.q.dup-param] (g2s.expr Env Body)))))
++             (g2s.expr Env Body))))
+ 
+ \\ a query with (result (page ...)) is a page query: its body must be a keyset (G2S-03c)
+ (define g2s.page-result? [[page | _] | _] -> true

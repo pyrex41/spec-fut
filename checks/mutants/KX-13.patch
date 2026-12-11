@@ -2,7 +2,7 @@ G2S-03c mutant KX-13: the map row binder is not hygienic: (row R E) goes through
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
 --- a/lang/shen/kernel/forms.shen
 +++ b/lang/shen/kernel/forms.shen
-@@ -75,8 +75,6 @@
+@@ -78,8 +78,6 @@
    Env [aggs | Fs] -> [aggs | (map (/. F [(head F) (g2s.expr Env (head (tail F)))]) Fs)]
    Env [forall-row R T S P] -> [forall-row R T S (g2s.expr Env P)]
    Env [exists-row R T S P] -> [exists-row R T S (g2s.expr Env P)]

@@ -180,6 +180,13 @@
 # as the generator of the typing instances already is. Mutants KIR-1/KIR-2 (g2s-decl, permissive and
 # strict) and KIR-3 (kir-sig, the oracle side) are killed by suite kir. kir-sig.rkt is unchanged
 # and stays trusted. Nothing here is counted in TCB-K or TCB-Q.
+# G2S-03b stage b-q: g2s-kx.rkt --suite q compares the Shen leg against q-rules (G2-20) on the twins
+# of lang/shen/kx/q/twins.rktd (test data, `out`); q-rules' check-query-policy is the verdict oracle,
+# run in-process. forms.shen (checked, unchanged row) gains the disagreements the twins found: the
+# left-join ON reads the right alias as (row T), and a select with no field or a repeated field name,
+# or a query with a repeated parameter, has no rule. Mutants QX-1/QX-2/QX-3 (forms.shen), KX-1/KX-2
+# (terms.shen, permissive and strict) and QM-28 (q-core, the oracle side) are killed by suite q.
+# q-rules/q-core are unchanged. Nothing here is counted in TCB-K or TCB-Q.
 #
 # G2S-02 (G2S-DESIGN §1.1, §1.2): the lint compiler/lang/g2s-lint.rkt is support, new at
 # G2S-02 (baseline 0), as G2S-DESIGN §1.1 classes it. It reads module bytes and the construct
@@ -371,6 +378,7 @@ out lang/shen/kx/c5-list.kx.shen
 out lang/shen/kx/c5-probe.kx.shen
 out lang/shen/kx/labels.rktd
 out lang/shen/kx/kir/twins.rktd
+out lang/shen/kx/q/twins.rktd
 out lang/shen/kx/cases/bad-coll-fail.kx.shen
 out lang/shen/kx/cases/call-argtype-fail.kx.shen
 out lang/shen/kx/cases/call-arity-fail.kx.shen

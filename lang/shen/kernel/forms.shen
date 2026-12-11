@@ -71,7 +71,10 @@
   Env [and | Es] -> [and | (map (g2s.expr Env) (g2s.flat and Es))]
   Env [or | Es] -> [or | (map (g2s.expr Env) (g2s.flat or Es))]
   Env [record | Fs] -> [record | (map (/. F [(head F) (g2s.expr Env (head (tail F)))]) Fs)]
+  Env [select R | Fs] -> [g2s.q.select-shape (g2s.expr Env R)] where (g2s.bad-select? Fs)
   Env [select R | Fs] -> [select (g2s.expr Env R) | (map (/. F [(head F) (g2s.expr Env (head (tail F)))]) Fs)]
+  Env [left-join R1 [from T A] P] -> [left-join (g2s.expr Env R1) [from T (g2s.sym Env A)]
+                                       (g2s.expr [[A | (g2s.var (g2s.on-alias A))] | Env] P)] where (symbol? A)
   Env [aggs | Fs] -> [aggs | (map (/. F [(head F) (g2s.expr Env (head (tail F)))]) Fs)]
   Env [forall-row R T S P] -> [forall-row R T S (g2s.expr Env P)]
   Env [exists-row R T S P] -> [exists-row R T S (g2s.expr Env P)]
@@ -84,6 +87,16 @@
   Env [F | As] -> [F | (map (g2s.expr Env) As)] where (symbol? F)
   Env S -> (g2s.sym Env S) where (symbol? S)
   Env X -> X)
+
+\\ G2S-03b b-q (twins vs q-rules): a select with no field, or two fields of one name, is a marker with
+\\ no typing rule, so REJECT (q-core: project requires a non-empty list of distinct names; mutant QX-2).
+\\ Inside a left-join's ON predicate the right alias reads its own table's columns (row T), as q-rules
+\\ types ON before the NULL extension: the ON sees it through a second alias (g2s.on-alias, typed
+\\ (row T) by g2s.aliases); after the join it is (row-nl T) (mutant QX-1).
+(define g2s.dups? [] -> false
+  [X | Xs] -> (or (element? X Xs) (g2s.dups? Xs)))
+(define g2s.bad-select? Fs -> (or (empty? Fs) (g2s.dups? (map (/. F (head F)) Fs))))
+(define g2s.on-alias A -> (intern (cn "ON" (str A))))
 
 \\ the map row binder R is hygienic: inside E it is renamed to a fresh symbol, so neither an op input
 \\ nor a body binder named R (whose Shen hypotheses would stay visible) captures it (KX page-maphyg-*,
@@ -259,7 +272,7 @@
 
 \\ query aliases: (from T A) -> (row T); the right side of a left-join -> (row-nl T)
 (define g2s.aliases
-  [left-join R1 [from T A] P] -> (append (g2s.aliases R1) [[A [row-nl T]]])
+  [left-join R1 [from T A] P] -> (append (g2s.aliases R1) [[A [row-nl T]] [(g2s.on-alias A) [row T]]])
   [from T A] -> [[A [row T]]]
   [X | Y] -> (append (g2s.aliases X) (g2s.aliases Y))
   _ -> [])
@@ -313,7 +326,8 @@
     (g2s.def (g2s.name "g2s.q." Name)
              (append (map (/. A (head (tail A))) As) (map (/. P (g2s.exprt (head (tail P)))) Ps))
              (if (g2s.page-result? (g2s.field result Fs)) [keyset-rel Db] [rel Db])
-             (map (/. E (tail E)) Env) (g2s.expr Env Body))))
+             (map (/. E (tail E)) Env)
+             (if (g2s.dups? (map (/. P (head P)) Ps)) [g2s.q.dup-param] (g2s.expr Env Body)))))
 
 \\ a query with (result (page ...)) is a page query: its body must be a keyset (G2S-03c)
 (define g2s.page-result? [[page | _] | _] -> true

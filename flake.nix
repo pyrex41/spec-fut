@@ -121,7 +121,10 @@
           # G2S-04b: dsl-read's typed core (RD-4 coverage, RD-5 call cycle, DV-1 K-IR availability; suite core)
           "RD-4" "RD-5" "DV-1" ];
       # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
-      g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3" ];
+      g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3"
+        # G2S-03b stage b-q: suite q's mutants (forms.shen ON scope, select names, duplicate params;
+        # QM-28, the q-rules oracle side, is also check-q-mutants.sh's)
+        "QX-1" "QX-2" "QX-3" "QM-28" ];
       # G2S-11: the synthetic C7 module specs/c7-shaped.g2s.shen (spec-source), typed and linted by
       # g2s-kx.rkt --suite doc with the controls in lang/shen/kx/doc/ (inside ./lang).
       # G2S-03b stage b-kir: suite kir parses each twin's JSON with kir-sig (the verdict oracle) and
@@ -136,6 +139,11 @@
         # G2S-04b: suite core compares dsl-read's typed core of lang/shen/kx/gread/ledger-core.g2s.shen
         # with kir-sig's parse of specs/ledger.json.
         ./specs/ledger.json
+        # G2S-03b stage b-q: suite q checks each Q-IR twin with q-rules' check-query-policy (G2-20,
+        # in-process) and extracts the rejection sites of q-rules and the typing functions of
+        # q-core/q-interp/q-schema, so q-rules.rkt and its local requires are in the fileset.
+        ./compiler/q-rules.rkt ./compiler/q-core.rkt ./compiler/q-interp.rkt ./compiler/q-dom.rkt
+        ./compiler/q-schema.rkt ./compiler/store-schema.rkt ./compiler/sequent.rkt ./compiler/vc-scope.rkt
       ] ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
@@ -499,6 +507,8 @@
         # lang/shen/kx/doc/controls.rktd (NL-1, Doc-1..4, SW-2, G5-AMB, G5-COL; G2-19: L42-1, L42-2) to be REJECTed by its
         # named definition (the Shen error tail of each is printed).
         # G2S-03b stage b-kir: suite kir (twins vs kir-sig verdicts, both directions; KIR-1..3 killed).
+        # G2S-03b stage b-q: suite q (twins vs q-rules verdicts, both directions; QX-1..3, KX-1, KX-2
+        # and QM-28 killed on suite q).
         # G2S-04a: suite gread (G-READ: dsl-read.rkt vs lang/shen/kernel/sir.shen, byte-equal S-IR over
         # every synthetic module, two runs, source sha256 and form counts printed, reader-pair size vs
         # the 2.5k trigger), suite bridge (SB-1..3 live through shen-bridge.rkt), and the mutants

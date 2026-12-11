@@ -31,6 +31,14 @@
 ;;             site (rule and reason) and by Shen in its named definition, a pass twin is accepted
 ;;             by kir-sig, every fail twin has a pass neighbour; the dispositions equal the rejection
 ;;             sites extracted from compiler/kir-sig.rkt; recorded divergences (known) hold exactly
+;;   q         KX-full stage b-q (G2S-03b): the twins of lang/shen/kx/q/twins.rktd, each DSL query typed by
+;;             the pinned Shen (with the corpus prelude) and its Q-IR twin checked by q-rules'
+;;             check-query-policy (G2-20, in-process, scope admin) over the Q-IR schema derived from the
+;;             prelude. The verdict oracle is q-rules: Shen PASS iff q-rules accepts, in both directions;
+;;             ERROR or UNKNOWN on either side is red. Integrity as suite kir: fail twins rejected at their
+;;             site (rule and reason) and by Shen in g2s.q.qx, pass twins accepted, neighbours, the
+;;             dispositions equal to the rejection sites extracted from q-rules.rkt and the typing
+;;             functions of q-core/q-interp/q-schema; recorded divergences (known) hold exactly
 ;;   gread     (G2S-04a) G-READ: every synthetic module (gread-modules below) is read by dsl-read.rkt
 ;;             and by the Shen reader lang/shen/kernel/sir.shen (with printer.shen and the inactive
 ;;             forms.shen), each twice; the printed S-IR must be byte-identical between the readers
@@ -392,6 +400,162 @@
           (length (filter (lambda (d) (eq? (list-ref d 3) 'twin)) (cdr (assq 'dispositions L)))))
   problems)
 
+;; ---------------------------------------------------------------- KX-full stage b-q (G2S-03b)
+;; q-rules (G2-20) is #lang rosette: it is loaded on demand, so --module (the typecheck command) and
+;; the other suites never load rosette.
+(define (q-rules-fn name) (dynamic-require (R "compiler" "q-rules.rkt") name))
+(define (q-schema-fn name) (dynamic-require (R "compiler" "q-schema.rkt") name))
+;; q-rules' verdict on a Q-IR query at the fixed scope "admin": (values 'pass #f #f) | (values 'reject
+;; RULE REASON) for a q-rules diagnostic | (values 'error #f MESSAGE) for any other failure
+(define (q-verdict schema-j qir params)
+  (define parse (q-schema-fn 'parse-q-schema))
+  (define policy (q-rules-fn 'check-query-policy))
+  (with-handlers ([exn:diagnostic? (lambda (e) (define p (exn:diagnostic-payload e))
+                                     ;; schema-check carries the q-core error through Rosette's VC boundary,
+                                     ;; which prefixes "[assert] " to the message
+                                     (values 'reject (hash-ref p 'rule #f) (regexp-replace #rx"^\\[assert\\] " (hash-ref p 'reason "") "")))]
+                  [exn:fail? (lambda (e) (values 'error #f (exn-message e)))])
+    (policy "admin" qir (parse schema-j) params)
+    (values 'pass #f #f)))
+
+;; the Q-IR schema of the prelude's table forms: int / newtype-of-int -> int, text -> text, bool -> bool
+(define (q-schema-of prelude)
+  (define forms (with-input-from-string prelude (lambda () (for/list ([x (in-port read)]) x))))
+  (define types (for/list ([f forms] #:when (and (pair? f) (eq? (car f) 'type))) (cons (cadr f) (caddr f))))
+  (define (class t)
+    (match t
+      [(? symbol?) (let ([d (assq t types)]) (if d (class (cdr d)) (error 'q-schema-of "unknown type ~s" t)))]
+      [(list 'newtype b) (class b)]
+      [(list* 'int _) "int"] [(list* 'text _) "text"] [(list* 'bool _) "bool"]
+      [_ (error 'q-schema-of "no Q-IR class for ~s" t)]))
+  (hasheq 'tables
+          (for/list ([f forms] #:when (and (pair? f) (eq? (car f) 'table)))
+            (define cl (lambda (k) (let ([c (assq k (cddr f))]) (and c (cdr c)))))
+            (hasheq 'name (symbol->string (cadr f))
+                    'database (symbol->string (car (cl 'db)))
+                    'columns (for/list ([c (cl 'columns)])
+                               (match c
+                                 [(list n t (and nn (or 'not-null 'null)))
+                                  (hasheq 'name (symbol->string n) 'type (class t) 'not_null (eq? nn 'not-null))]))))))
+
+;; every rejection site on check-query-policy's typing path (see lang/shen/kx/q/twins.rktd)
+(define q-site-defs
+  '(("q-core.rkt" normalize-params params-lookup infer-expr-type infer-q-schema verify-noninterference)
+    ("q-interp.rkt" assert-concrete-ast! col-index-and-spec parse-qualified-ref resolve-join-col resolve-single-col parse-project-item)
+    ("q-schema.rkt" parse-q-type schema-table)))
+(define (q-rules-sites)
+  (define (read-mod f) (parameterize ([read-accept-reader #t] [read-accept-lang #t]) (call-with-input-file (R "compiler" f) read)))
+  (define (fmt-of x) (match x [(? string? f) f] [(list 'format (? string? f) _ ...) f] [_ #f]))
+  (define acc '())
+  (define (collect x rule)
+    (let walk ([x x] [rule rule])
+      (when (pair? x)
+        (match x
+          [(list 'module+ 'test _ ...) (void)]
+          [(list 'error (list 'quote (and who (or 'q-core 'q-schema))) (? string? f) _ ...)
+           (set! acc (cons (list "schema-check" (format "~a: ~a" who f)) acc))]
+          [(list 'reject (? string? r) _ (app fmt-of (? string? f))) (set! acc (cons (list r f) acc))]
+          [(list 'raise-diagnostic (app fmt-of (? string? f)) _ ...) (set! acc (cons (list (if (string? rule) rule "rule") f) acc))]
+          [(list 'parameterize (list bs ...) body ...)
+           (define r (for/or ([b bs]) (match b [(list 'current-rule v) v] [_ #f])))
+           (for ([b body]) (walk b (or r rule)))]
+          [_ (when (list? x) (for ([y x]) (walk y rule)))]))))
+  (collect (read-mod "q-rules.rkt") #f)
+  (for ([spec q-site-defs])
+    (let walk ([x (read-mod (car spec))])
+      (when (pair? x)
+        (match x
+          [(list 'define (list* (? symbol? n) _) body ...) #:when (memq n (cdr spec)) (collect body #f)]
+          [_ (when (list? x) (for-each walk x))]))))
+  (remove-duplicates (reverse acc)))
+
+(define (read-q-twins) (call-with-input-file (R "lang" "shen" "kx" "q" "twins.rktd") read))
+
+;; Shen-free half of suite q (also run by the test submodule, so `kir` checks it)
+(define (q-twin-structure L)
+  (define problems '())
+  (define (bad! fmt . xs) (set! problems (cons (apply format fmt xs) problems)))
+  (define schema (q-schema-of (cadr (assq 'prelude L))))
+  (define disp (cdr (assq 'dispositions L)))
+  (define cases (cdr (assq 'cases L)))
+  (define sites (q-rules-sites))
+  (define keyed (for/list ([d disp]) (list (list-ref d 1) (list-ref d 2))))
+  (unless (and (= (length keyed) (length (remove-duplicates keyed)))
+               (equal? (sort (map (lambda (x) (format "~s" x)) keyed) string<?) (sort (map (lambda (x) (format "~s" x)) sites) string<?)))
+    (bad! "q dispositions do not equal the q-rules typing path's rejection sites: missing ~s, extra ~s" (remove* keyed sites) (remove* sites keyed)))
+  (define (disp-of id) (assq id disp))
+  (define (rejects-at? d v rule why) (and d (eq? v 'reject) (equal? rule (list-ref d 1)) (regexp-match? (site-rx (list-ref d 2)) why)))
+  (for ([d disp])
+    (match d
+      [(list id (? string?) (? string?) 'twin)
+       (unless (for/or ([c cases]) (and (eq? (cadr c) 'fail) (eq? (caddr c) id))) (bad! "q site ~a is a twin but has no fail twin" id))]
+      [(list id (? string?) (? string?) 'no-schema (? string?)) (void)]
+      [_ (bad! "malformed q disposition ~s" d)]))
+  (for ([c cases])
+    (match c
+      [(list name 'pass site (? string?) qir (? list? ps))
+       (unless (disp-of site) (bad! "~a: unknown site ~a" name site))
+       (define-values (v rule why) (q-verdict schema qir ps))
+       (unless (eq? v 'pass) (bad! "~a: pass twin, q-rules ~a ~a ~a" name v rule why))]
+      [(list name 'fail site (? symbol?) (? string?) qir (? list? ps))
+       (define d (disp-of site))
+       (cond
+         [(not (and d (eq? (list-ref d 3) 'twin))) (bad! "~a: fail twin cites ~a, not a twin site" name site)]
+         [else
+          (define-values (v rule why) (q-verdict schema qir ps))
+          (unless (rejects-at? d v rule why)
+            (bad! "~a: fail twin at ~a, q-rules ~a ~a ~s (want rule ~a, reason ~s)" name site v rule why (list-ref d 1) (list-ref d 2)))])]
+      [_ (bad! "malformed q case ~s" c)]))
+  (define fails (for/list ([c cases] #:when (eq? (cadr c) 'fail)) (car c)))
+  (define nbs (cdr (assq 'neighbours L)))
+  (unless (equal? (sort (map car nbs) symbol<?) (sort fails symbol<?))
+    (bad! "q neighbours must list every fail twin exactly once: ~a" (append (remove* (map car nbs) fails) (remove* fails (map car nbs)))))
+  (for ([nb nbs])
+    (match nb
+      [(list f (? symbol? p)) (unless (let ([c (assq p cases)]) (and c (eq? (cadr c) 'pass))) (bad! "q neighbour of ~a: ~a is not a pass twin" f p))]
+      [_ (bad! "malformed q neighbour ~s" nb)]))
+  (for ([k (cdr (assq 'known L))])
+    (match k
+      [(list name (or 'pass 'reject) want (? string?) qir (? list? ps) (? string?))
+       (define-values (v rule why) (q-verdict schema qir ps))
+       (unless (if (eq? want 'pass) (eq? v 'pass) (rejects-at? (disp-of want) v rule why))
+         (bad! "known ~a: q-rules ~a ~a ~s, recorded ~a" name v rule why want))]
+      [_ (bad! "malformed q known ~s" k)]))
+  (reverse problems))
+
+(define (suite-q gen)
+  (define L (read-q-twins))
+  (define problems (q-twin-structure L))
+  (define (bad! fmt . xs) (set! problems (append problems (list (apply format fmt xs)))))
+  (define prelude (cadr (assq 'prelude L)))
+  (define schema (q-schema-of prelude))
+  (define (shen-of name text)
+    (define p (build-path gen (format "q-~a.kx.shen" name)))
+    (call-with-output-file p #:exists 'truncate (lambda (o) (write-string prelude o) (newline o) (write-string text o) (newline o)))
+    (type-module p gen))
+  (define agree 0)
+  (for ([c (cdr (assq 'cases L))])
+    (match-define (list name role site rest ...) c)
+    (define-values (who text qir ps) (if (eq? role 'fail) (apply values rest) (apply values #f rest)))
+    (define-values (sv swho n out) (shen-of name text))
+    (define-values (qv rule why) (q-verdict schema qir ps))
+    (printf "KXQ ~a role=~a shen=~a~a q=~a~a\n" name role sv (if swho (format "/~a" swho) "") qv (if rule (format "/~a" rule) ""))
+    (cond
+      [(not (memq sv '(pass reject))) (bad! "~a: Shen ~a (not a verdict)~a" name sv (detail sv out))]
+      [(not (memq qv '(pass reject))) (bad! "~a: q-rules ~a ~a" name qv why)]
+      [(not (eq? sv qv)) (bad! "~a: Shen ~a, q-rules ~a~a" name sv qv (if why (format " (~a: ~a)" rule why) ""))]
+      [(and who (not (eq? swho who))) (bad! "~a: Shen rejected in ~a, twin names ~a" name swho who)]
+      [else (set! agree (add1 agree))]))
+  (for ([k (cdr (assq 'known L))])
+    (match-define (list name want qwant text qir ps why) k)
+    (define-values (sv swho n out) (shen-of name text))
+    (printf "KXQ known-divergence ~a shen=~a (recorded ~a) q=~a\n" name sv want qwant)
+    (unless (eq? sv want) (bad! "known ~a: Shen ~a, recorded ~a (re-rule the divergence)" name sv want)))
+  (define disp (cdr (assq 'dispositions L)))
+  (printf "KXQ twins=~a agree=~a known=~a sites=~a twin-sites=~a\n" (length (cdr (assq 'cases L))) agree
+          (length (cdr (assq 'known L))) (length disp) (length (filter (lambda (d) (eq? (list-ref d 3) 'twin)) disp)))
+  problems)
+
 ;; ---------------------------------------------------------------- value differentials
 (define i64-lo (- (expt 2 63))) (define i64-hi (sub1 (expt 2 63)))
 (define (int64-values)
@@ -728,6 +892,11 @@
     ;; KIR-2 (Shen side, strict: g2s-decl refuses enum storage int), KIR-3 (Racket side: kir-sig
     ;; drops the width check), each red on suite kir's twins
     ("KIR-1" kir) ("KIR-2" kir) ("KIR-3" kir)
+    ;; G2S-03b stage b-q: QX-1 (Shen permissive: the left-join ON reads the right alias NULL-extended),
+    ;; QX-2 (Shen permissive: select field names unchecked), QX-3 (Shen permissive: duplicate query
+    ;; params unchecked), KX-1 and KX-2 on suite q's is-null / anti-join twins (Shen permissive and
+    ;; strict), and QM-28 (the q-rules oracle side: q-core stops deriving the left-join NULL extension)
+    ("QX-1" q) ("QX-2" q) ("QX-3" q) ("KX-1" q) ("KX-2" q) ("QM-28" q)
     ;; G2S-04a: G-READ (dsl-read drops an and conjunct; the Shen reader reverses enum cases; dsl-read
     ;; swaps a defn's first two clauses; dsl-read's printer nests a 3-conjunct and) and the bridge
     ;; (the type-error text, the inference-budget mapping, the sentinel requirement dropped)
@@ -781,7 +950,7 @@
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir c7 doc int64 text printer sound gread bridge core mutants))
+  (define all '(version kx kir q c7 doc int64 text printer sound gread bridge core mutants))
   (define problems
     (append*
      (for/list ([s (if suite (list suite) all)])
@@ -789,6 +958,7 @@
          [(version) (suite-version)]
          [(kx) (suite-kx gen)]
          [(kir) (suite-kir gen)]
+         [(q) (suite-q gen)]
          [(c7) (suite-c7 gen)]
          [(doc) (suite-doc gen)]
          [(int64) (value-diff "int64" (int64-cases) '("int64.shen"))]
@@ -831,6 +1001,21 @@
   (check-not-false (member '("type" "~a names unknown type ~s") sites))
   (check-not-false (member '("enum" "unique! ~a enum spelling") sites))
   (check-equal? (kir-twin-structure (read-twins)) '())
+  ;; G2S-03b b-q, the Shen-free half: q-rules verdicts on the twins, the site extraction, the derived
+  ;; schema, and a vacuous corpus is red (a fail twin whose Q-IR q-rules accepts; a site dropped)
+  (define qL (read-q-twins))
+  (check-equal? (q-twin-structure qL) '())
+  (check-not-false (member '("no-is-null-on-not-null" "is-null / not-null on NOT NULL column ~a (derived nullability)") (q-rules-sites)))
+  (check-not-false (member '("schema-check" "q-core: unknown column: ~a") (q-rules-sites)))
+  (check-equal? (hash-ref (car (hash-ref (q-schema-of "(type u (newtype (int 8 signed)))\n(table t (db fg_config) (columns (a u null)))") 'tables)) 'columns)
+                (list (hasheq 'name "a" 'type "int" 'not_null #f)))
+  (let* ([cs (cdr (assq 'cases qL))]
+         [L2 (map (lambda (e) (if (eq? (car e) 'cases)
+                                   (cons 'cases (map (lambda (c) (if (eq? (car c) 'isnull-nn-fail) (list-set c 5 '(filter (is-null "pseq") (scan "issue"))) c)) cs))
+                                   e)) qL)]
+         [L3 (map (lambda (e) (if (eq? (car e) 'dispositions) (cons 'dispositions (cddr e)) e)) qL)])
+    (check-true (ormap (lambda (p) (regexp-match? #rx"isnull-nn-fail: fail twin" p)) (q-twin-structure L2)))
+    (check-true (ormap (lambda (p) (regexp-match? #rx"do not equal the q-rules typing path" p)) (q-twin-structure L3))))
   ;; a vacuous corpus is red: a fail twin whose JSON kir-sig accepts, a site list missing one row
   (let* ([L (read-twins)] [cs (cdr (assq 'cases L))]
          [L2 (cons (cons 'cases (map (lambda (c) (if (eq? (car c) 'lit-i8-hi-fail) (list-set c 6 '(out "small" 127)) c)) cs)) (cdr L))]

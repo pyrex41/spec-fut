@@ -1,0 +1,13 @@
+G2S-03b b-q mutant QX-2: select field names are not checked for duplicates (q-rules rejects a duplicate projected name: sel-dup-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn suite q red.
+--- a/lang/shen/kernel/forms.shen
++++ b/lang/shen/kernel/forms.shen
+@@ -95,7 +95,7 @@
+ \\ (row T) by g2s.aliases); after the join it is (row-nl T) (mutant QX-1).
+ (define g2s.dups? [] -> false
+   [X | Xs] -> (or (element? X Xs) (g2s.dups? Xs)))
+-(define g2s.bad-select? Fs -> (or (empty? Fs) (g2s.dups? (map (/. F (head F)) Fs))))
++(define g2s.bad-select? Fs -> (empty? Fs))
+ (define g2s.on-alias A -> (intern (cn "ON" (str A))))
+ 
+ \\ the map row binder R is hygienic: inside E it is renamed to a fresh symbol, so neither an op input

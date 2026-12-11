@@ -2,7 +2,7 @@ G2S-03c mutant KX-6: column-first restored (DECIDE 2026-12-10b forbids it): a ba
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
 --- a/lang/shen/kernel/forms.shen
 +++ b/lang/shen/kernel/forms.shen
-@@ -185,7 +185,7 @@
+@@ -207,7 +207,7 @@
    (append (map (/. C [C | (g2s.dml-bare Env C)]) (g2s.cols T))
            (append (map (/. C [[col C] dot g2s.pre C]) (g2s.cols T))
                    (append (map (/. B [[arg (head B)] | (tail B)]) Env) Env))))
