@@ -6,10 +6,10 @@ check-ledger.sh {ReceiptB,FinalF,-1}=Call(0,0,0,9223372036854775807) and
 {ReceiptB,FrozenF,-1}=Call(1,0,0,1) (4fa3461 :66, :69). Applied by g1-mutants.
 
 diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
-index a2662ee..4a1cd1d 100644
+index 1e13e19..7673731 100644
 --- a/compiler/kir-interp.rkt
 +++ b/compiler/kir-interp.rkt
-@@ -119,7 +119,7 @@
+@@ -134,7 +134,7 @@
                            (kvec-cells (term-value (expect (k-eval D s u env then-path) 'array))))
                          (list ((dom-lit D) id))))
                (lambda (else-path)

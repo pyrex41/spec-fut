@@ -5,10 +5,10 @@ goldens, the literal asserts Call(0,0,0,10) / Call(1,0,0,10) and the DST digest 
 Applied by a script to a scratch copy (G1-12: wf2/G1-12/run-M1.sh; G1-13: g1-mutants).
 
 diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
-index a2662ee..39d0d50 100644
+index 1e13e19..cbb58f6 100644
 --- a/compiler/kir-interp.rkt
 +++ b/compiler/kir-interp.rkt
-@@ -90,7 +90,7 @@
+@@ -100,7 +100,7 @@
                     ["=" (prim 'eq l r)]
                     ["!=" (prim 'ne l r)]
                     [">" (prim 'gt l r)]

@@ -4,9 +4,9 @@
 ;; rule set, and kir-rules.rkt requires kir-verify.rkt (a load cycle).
 ;; Never require this module outside a `test` submodule.
 (module+ test
-  (require rackunit racket/list racket/match json
+  (require rackunit racket/list racket/match racket/string json
            "../kir-verify.rkt" "../kir-rules.rkt" "../kir-sig.rkt" "../sequent.rkt"
-           "../diagnostics.rkt")
+           "../diagnostics.rkt" (only-in "../kir-compile.rkt" kir-compile compiled-tv compiled-erl compiled-kernel))
   (current-bitwidth #f)
 
   (define fx '(("begin" "t") ("journal-append" "t") ("journal-sync" "t") ("commit" "t")))
@@ -159,5 +159,57 @@
                 (call-with-values (lambda () (kir-verify (spec (list grow nop)) kir-rules)) list))
   ;; The rules fail closed outside kir-verify (no signature in scope).
   (check-exn #rx"no signature in scope"
-             (lambda () ((make-judgment kir-rules) #t "xs" 8))))
+             (lambda () ((make-judgment kir-rules) #t "xs" 8)))
+
+  ;; ---- G2-14: the `if` form and the derived operators ---------------------------
+  ;; < >= not or elaborate onto > <= if (kir-rules); only `if` (and #f) reach the
+  ;; interpreter.
+  (define (verify-nc rows)
+    (call-with-values (lambda () (kir-verify (spec/no-conserved rows) kir-rules)) list))
+  (define derived-row
+    (list "derived" '("and" ("<=" 0 "src") ("<" "src" 2) (">=" "qty" 0) ("not" ("=" "qty" 7))
+                      ("or" ("=" "qty" 1) ("=" "qty" 2) ("<=" "qty" 1000)))
+          '("set" "xs" "src" "qty") "ys" "keep" fx))
+  (match-define (list d-clauses d-live _) (verify-nc (list derived-row)))
+  (check-equal? d-live '(0))
+  (check-equal? (second (first d-clauses))
+                '("and" ("<=" 0 "src") ("and" (">" 2 "src") ("and" ("<=" 0 "qty")
+                  ("and" ("if" ("=" "qty" 7) #f #t)
+                         ("if" ("=" "qty" 1) #t ("if" ("=" "qty" 2) #t ("<=" "qty" 1000))))))))
+  ;; KM-14: `or` is lazy. Its right operand reads xs[src], which is in range only
+  ;; when the left operand (src > 1) is false; the dead arm's obligation must not
+  ;; fire. With strict arms the array-index obligation fails.
+  (define lazy-row
+    (list "lazy" '("and" ("<=" 0 "src") ("or" (">" "src" 1) ("=" ("get" "xs" "src") 0))) "xs" "ys" "keep" fx))
+  (check-false (diag (lambda () (verify-rows (list lazy-row))))
+               "KM-14: or's dead arm is path-guarded (if evaluates its arms lazily)")
+  ;; ... and an arm's obligation still fires on its own live path.
+  (define live-arm (list "live" '("and" ("<=" 0 "src") ("if" (">" "src" 1) ("=" ("get" "xs" "src") 0) #t))
+                         "xs" "ys" "keep" fx))
+  (check-equal? (hash-ref (diag (lambda () (verify-rows (list live-arm)))) 'rule) "array-index")
+  ;; `if` at int sort (a set value) and at array sort (a whole column).
+  (define int-if (list "clamp" `("and" ,@in-range ("<=" 0 "qty"))
+                       '("set" "xs" "src" ("if" (">" "qty" 1000) 1000 "qty")) "ys" "keep" fx))
+  (define col-if (list "maybe" `("and" ,@in-range ("<=" 0 "qty"))
+                       '("if" ("<=" "qty" 1000) ("set" "xs" "src" ("-" 1000 "qty")) "xs") '("if" ("=" "qty" 0) ("set" "ys" "src" 1) "ys")
+                       "keep" fx))
+  (match-define (list i-clauses i-live _) (verify-nc (list int-if col-if)))
+  (check-equal? i-live '(0 1))
+  (check-equal? (third (second i-clauses)) '("if" ("<=" "qty" 1000) ("set" "xs" "src" ("-" 1000 "qty")) "xs"))
+  ;; Without its condition the int-sorted arm breaks the field bound.
+  (check-equal? (hash-ref (diag (lambda () (verify-nc (list (list-set int-if 2 '("set" "xs" "src" ("if" (">" "qty" 2000) 1000 "qty"))))))) 'rule)
+                "array-value")
+  ;; Arms of different sorts are rejected by the elaborator, even under a
+  ;; constant condition (D-conc would run one arm only).
+  (check-not-false (diag (lambda () (verify-nc (list (list "mixed" '("=" ("if" #t 1 ("=" 0 0)) 1) "xs" "ys" "keep" fx))))))
+  ;; Column arms over different state fields are rejected.
+  (check-not-false (diag (lambda () (verify-nc (list (list "cross" #t '("if" ("=" "qty" 0) "xs" "ys") "ys" "keep" fx))))))
+  ;; End to end: the rows compile (TV1, TV2, lowering to C and Erlang) with the
+  ;; frozen lowering set.
+  (define c (kir-compile (hash-set (spec/no-conserved (list derived-row lazy-row int-if col-if)) 'module "g2_14_if")
+                         "g2_14_if"))
+  (check-equal? (hash-ref (compiled-tv c) 'step) "unsat")
+  (check-true (> (hash-ref (compiled-tv c) 'residual_range_nodes) 0) "TV2 proves the sub inside an if arm")
+  (check-true (string-contains? (compiled-erl c) "-module(g2_14_if)."))
+  (check-true (string-contains? (compiled-kernel c) "kir_step")))
 ;; concrete-tree? is unit-tested in kir-verify.rkt's own test submodule.

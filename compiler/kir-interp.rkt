@@ -33,7 +33,11 @@
 ;; K-IR expression -> (term sort D-value); sort is 'int, 'bool or 'array (a kvec).
 ;; The nine forms of the old eval-core (core.rkt, deleted at G1-12), with
 ;; variable sorts taken from the signature and array limits from the signature's
-;; per-field bounds.
+;; per-field bounds, plus (G2-14, G2-DESIGN §2.3) the literal #f and the one new
+;; form ["if", c, a, b]: c is evaluated, then (dom-if D) runs each arm as a thunk
+;; under its own path, exactly like `and`, so a dead arm's obligations are
+;; path-guarded (KM-14). The arms have the same sort: kir-rules' `if` rule
+;; requires it of every elaborated AST (D-conc runs one arm and cannot see it).
 (define (k-eval D s expr env path)
   (define (lit v) ((dom-lit D) v))
   (define (prim op . args) (apply (dom-prim D) op args))
@@ -42,6 +46,7 @@
   (define (index-in-range index len) (lambda () (<= 0 index (sub1 len))))
   (match expr
     [#t (term 'bool (lit #t))]
+    [#f (term 'bool (lit #f))]
     [(? exact-integer? literal)
      (unless (<= 0 literal hi) (error 'core "invalid literal ~a" literal))
      (term 'int (lit literal))]
@@ -76,6 +81,11 @@
      (term 'bool ((dom-if D) path left
                              (lambda (then-path) (child b 'bool then-path))
                              (lambda (else-path) (lit #f))))]
+    [(list "if" cnd a b)
+     (define test (child cnd 'bool))
+     ((dom-if D) path test
+                 (lambda (then-path) (k-eval D s a env then-path))
+                 (lambda (else-path) (k-eval D s b env else-path)))]
     [(list (and op (or "+" "-")) a b)
      (define l (child a 'int))
      (define r (child b 'int))
@@ -94,11 +104,16 @@
     [_ (error 'core "unknown K-IR form ~s" expr)]))
 
 ;; The state field an update column denotes, read from the AST alone: a column is
-;; a state variable or nested `set`s over one.
+;; a state variable, nested `set`s over one, or an `if` whose arms denote the same one.
 (define (column-root e)
   (match e
     [(? string? x) x]
     [(list "set" a _ _) (column-root a)]
+    [(list "if" _ a b)
+     (define root (column-root a))
+     (unless (equal? root (column-root b))
+       (error 'core "update column arms denote different state fields: ~s" e))
+     root]
     [_ (error 'core "update column is not an array expression: ~s" e)]))
 
 (define (state-of s env) (for/list ([name (sig-state-names s)]) (hash-ref env name)))

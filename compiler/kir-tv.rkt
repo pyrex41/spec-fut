@@ -9,10 +9,13 @@
 ;;               ALL clauses (unpruned, so pruning is validated, not trusted);
 ;;        valid: int64(w)  => eval-res(valid, w) = k-valid-state (the validator
 ;;               must be right on every int64 frame, not only on valid ones).
-;;  TV2 (tv-range)  per-node int64 range. Walks the FINAL residual tracking the
-;;        path condition pc of the enclosing `if`s; every add/sub node v must
-;;        satisfy domain(w) /\ pc => lo <= v <= hi. This is what makes plain
-;;        int64_t +/- in the C lowering free of undefined behaviour.
+;;  TV2 (tv-range)  per-node range. Walks the FINAL residual tracking the path
+;;        condition pc of the enclosing `if`s; every node v of a primitive op with
+;;        a precondition (prims.rkt prim-pre; today add/sub, the int64 range)
+;;        must satisfy domain(w) /\ pc => (prim-pre op)(v). This is what makes
+;;        plain int64_t +/- in the C lowering free of undefined behaviour. It is
+;;        generic over prim-pre (G2-14): the precondition table is an optional
+;;        argument (default prim-pre), so a test can supply one (KM-13).
 ;;  Manifest (check-erased)  every obligation the partial evaluator erased, named
 ;;        by its row, is one kir-verify discharged (erased is a subset of
 ;;        discharged, per live transition).
@@ -31,7 +34,7 @@
 (require racket/match racket/list
          (only-in "sequent.rkt" discharge diagnostic-vars lo hi)
          "diagnostics.rkt" "vc-scope.rkt" "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt"
-         "residual.rkt" "residual-eval.rkt")
+         "residual.rkt" "residual-eval.rkt" (only-in "prims.rkt" prim-pre))
 (provide tv-step tv-valid tv-range check-erased translation-validate)
 
 ;; ---- Symbolic frame -----------------------------------------------------------
@@ -91,32 +94,31 @@
                  "translation-validation"))))
 
 ;; ---- TV2 ----------------------------------------------------------------------
-(define range-ops '(add sub))
-
 (define (atom->datum a) (match a [(i64 n) (list 'i64 n)] [(bool b) (list 'bool b)] [x x]))
 
 ;; -> the number of range nodes proved. The walk is eval-res's own, with a
-;; per-node hook that records the path condition and value of every add/sub.
-(define (tv-range s p)
+;; per-node hook that records the path condition and the precondition of every
+;; node whose op has one under pre-of.
+(define (tv-range s p [pre-of prim-pre])
   (in-stage "residual-range"
     (define fr (symbolic-frame s))
-    (define nodes '()) ; reversed (pc value source)
+    (define nodes '()) ; reversed (pc proposition source)
     (define (note! pc op v bd)
-      (when (memq op range-ops)
-        (set! nodes (cons (list pc v (list* (param-name (first (bind-vars bd))) op
-                                            (map atom->datum (prim-rhs-args (bind-rhs bd)))))
+      (define pre (pre-of op))
+      (when pre
+        (set! nodes (cons (list pc (pre v) (list* (param-name (first (bind-vars bd))) op
+                                                  (map atom->datum (prim-rhs-args (bind-rhs bd)))))
                           nodes))))
     (pure "residual walk" (lambda () (eval-res p (frame-words fr) note!)))
     (define ordered (reverse nodes))
-    (define (in-range? v) (<= lo v hi))
     ;; One combined query; per-node queries only to name a failing node.
     (define all-safe
       (fresh-vc (verify (assert (=> (frame-domain fr)
-                                    (apply && (for/list ([n ordered]) (=> (first n) (in-range? (second n))))))))))
+                                    (apply && (for/list ([n ordered]) (=> (first n) (second n)))))))))
     (unless (unsat? all-safe)
       (parameterize ([diagnostic-vars (frame-model fr)])
         (for ([n ordered])
-          (discharge (&& (frame-domain fr) (first n)) (in-range? (second n)) (third n) "residual-range"))))
+          (discharge (&& (frame-domain fr) (first n)) (second n) (third n) "residual-range"))))
     (length ordered)))
 
 ;; ---- Erased-obligation manifest -----------------------------------------------

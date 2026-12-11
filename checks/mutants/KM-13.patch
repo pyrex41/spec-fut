@@ -1,0 +1,19 @@
+KM-13 (G2-DESIGN §6.4, G2-14): TV2 back to `range-ops '(add sub)` after it was made
+generic over prim-pre: the supplied precondition table is ignored and only add/sub
+nodes are checked, against the fixed int64 range. kir-tv only. The KM-13 fixture in
+compiler/test-fixtures/tv-test.rkt (a stricter pre on add, a pre on gt) must fail.
+Applied by g1-mutants.
+
+diff --git a/compiler/kir-tv.rkt b/compiler/kir-tv.rkt
+index f04d1ad..5ae0833 100644
+--- a/compiler/kir-tv.rkt
++++ b/compiler/kir-tv.rkt
+@@ -104,7 +104,7 @@
+     (define fr (symbolic-frame s))
+     (define nodes '()) ; reversed (pc proposition source)
+     (define (note! pc op v bd)
+-      (define pre (pre-of op))
++      (define pre (and (memq op '(add sub)) (lambda (v) (<= lo v hi))))
+       (when pre
+         (set! nodes (cons (list pc (pre v) (list* (param-name (first (bind-vars bd))) op
+                                                   (map atom->datum (prim-rhs-args (bind-rhs bd)))))

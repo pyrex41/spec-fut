@@ -3,10 +3,10 @@ kir-interp.rkt. checks/check-kir-lint.rkt must fail on the patched tree. Applied
 g1-mutants.
 
 diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
-index a2662ee..09fe208 100644
+index 1e13e19..a91aac2 100644
 --- a/compiler/kir-interp.rkt
 +++ b/compiler/kir-interp.rkt
-@@ -93,6 +93,9 @@
+@@ -103,6 +103,9 @@
                     ["<=" (prim 'le l r)]))]
      [_ (error 'core "unknown K-IR form ~s" expr)]))
  
@@ -14,5 +14,5 @@ index a2662ee..09fe208 100644
 +(define (lint-control D s e env) (if (k-eval D s e env #t) 1 0))
 +
  ;; The state field an update column denotes, read from the AST alone: a column is
- ;; a state variable or nested `set`s over one.
+ ;; a state variable, nested `set`s over one, or an `if` whose arms denote the same one.
  (define (column-root e)

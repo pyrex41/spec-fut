@@ -23,6 +23,8 @@
 #             compiler's output and the G1-03 oracle goldens;
 #   mutant    every listed catcher FIRES ("KILLED"); the listed must-hold
 #             properties hold; otherwise "NOT KILLED";
+#             G2-14: KM-13 and KM-14 are caught by unit fixtures run with
+#             raco test in the patched tree (prop_unit), which hold on base;
 #   noop      a comment-only patch run with M1's catchers must be NOT KILLED with
 #             no catcher fired (control of the controls);
 #   controls  alpha-rename, shape variants (1 and 3 state fields), determinism
@@ -255,6 +257,20 @@ prop_dst_runs() {
 prop_kernel() { [ -f "$1/a/v1/kernel.c" ] || return 2; cmp -s "$W/t-base/a/v1/kernel.c" "$1/a/v1/kernel.c" && return 0; return 1; }
 prop_erl() { [ -f "$1/a/v1/ledger_ref.erl" ] || return 2; cmp -s "$W/t-base/a/v1/ledger_ref.erl" "$1/a/v1/ledger_ref.erl" && return 0; return 1; }
 
+# property (G2-14): a unit fixture passes under raco test in the tree. Fires when
+# raco test fails and its output carries the fixture's pinned check message $3
+# (KM-13 and KM-14, G2-DESIGN §6.4: their catchers are unit fixtures).
+prop_unit() {
+  T=$1 mod=$2 pat=$3
+  log="$T/unit-$(basename "$mod" .rkt).log"
+  [ -f "$log.rc" ] || { (cd "$T" && raco test "$mod") > "$log" 2>&1; echo $? > "$log.rc"; }
+  [ "$(cat "$log.rc")" = 0 ] && return 0
+  grep -Fq "$pat" "$log" && return 1
+  return 2
+}
+prop_unit_km13() { prop_unit "$1" compiler/test-fixtures/tv-test.rkt 'KM-13: TV2 checks'; }
+prop_unit_km14() { prop_unit "$1" compiler/test-fixtures/kir-verify-test.rkt "KM-14: or's dead arm is path-guarded"; }
+
 # ---- trees ---------------------------------------------------------------------
 make_tree() { # compiled modules go under $PLTCOMPILEDROOTS, never into the tree
   (cd "$1" && raco make compiler/compiler.rkt compiler/rollout-compiler.rkt checks/oracle.rkt \
@@ -315,7 +331,7 @@ one() {
     T="$W/t-base"; plain_tree "$T"
     emit_cli "$T"; oracle_cli "$T"
     fail=0
-    for p in compile golden_v1 golden_v2 cmp_v1 a35 a51 a66 a69 replay_v1 divergence dst_digest dst_runs; do
+    for p in compile golden_v1 golden_v2 cmp_v1 a35 a51 a66 a69 replay_v1 divergence dst_digest dst_runs unit_km13 unit_km14; do
       "prop_$p" "$T"; r=$?
       if [ $r = 0 ]; then echo "  holds   $p"; else echo "  BROKEN  $p on the unmutated tree (rc=$r)"; fail=1; fi
     done
@@ -380,6 +396,14 @@ one() {
   M10)
     patched_tree M10 M10.patch; emit_cli "$T"; oracle_cli "$T"
     verdict M10 "$T" kernel erl golden_v1 golden_v2 dst_digest -- compile cmp_v1 replay_v1 a35 a51 a66 a69;;
+  KM-13)
+    # G2-14: TV2 back to range-ops '(add sub) (kir-tv); the tv-test KM-13 fixture fails.
+    patched_tree KM-13 KM-13.patch
+    verdict KM-13 "$T" unit_km13;;
+  KM-14)
+    # G2-14: `if` evaluates both arms strictly (kir-interp); the kir-verify KM-14 fixture fails.
+    patched_tree KM-14 KM-14.patch
+    verdict KM-14 "$T" unit_km14;;
   alpha) control_alpha;;
   shape) control_shape;;
   determinism) control_determinism;;
@@ -586,7 +610,7 @@ chmod -R u+w "$W/base"
 
 overall=0
 summary=""
-for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 noop alpha shape determinism purity purity2 lint width; do
+for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 KM-13 KM-14 noop alpha shape determinism purity purity2 lint width; do
   echo "== $id"
   t0=$(date +%s)
   rc=0
@@ -601,7 +625,7 @@ for id in base M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 noop alpha shape determinism purit
     noop:*) line="FAIL  noop: expected NOT KILLED, rc=$rc"; overall=1;;
     *:0) line="ok    $id";;
     *:124) line="FAIL  $id: timed out after ${PER_TIMEOUT}s"; overall=1;;
-    M*:1) line="FAIL  $id: NOT KILLED"; overall=1;;
+    M*:1|KM-*:1) line="FAIL  $id: NOT KILLED"; overall=1;;
     *) line="FAIL  $id: rc=$rc"; overall=1;;
   esac
   echo "$line (${secs}s)"

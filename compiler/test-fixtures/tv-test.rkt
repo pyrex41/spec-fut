@@ -16,7 +16,11 @@
 ;;      under "pruned";
 ;;  (4) M5 (kir-pe test hook swap-select-arms) is rejected with
 ;;      specialize/translation-validation, and M6 (hoist-branch-binds) with
-;;      specialize/residual-range, and in both cases nothing is written.
+;;      specialize/residual-range, and in both cases nothing is written;
+;;  (5) G2-14 (KM-13): TV2 is generic over prim-pre. On a neutral spec, a
+;;      precondition table supplied to tv-range is what TV2 checks: a stricter
+;;      pre on `add`, or a pre on `gt` (an op outside add/sub), is reported as
+;;      specialize/residual-range; with prims.rkt's table the residual passes.
 ;;
 ;; It names ledger fields, so it lives under test-fixtures/ (kir-tv.rkt stays
 ;; app-neutral). Never require it outside a `test` submodule.
@@ -26,6 +30,8 @@
            "../compiler.rkt" "../residual.rkt" "residual-reader.rkt" "../diagnostics.rkt"
            (only-in "../kir-sig.rkt" parse-signature) (only-in "../lower-erl.rkt" lower-erl)
            (submod "../kir-pe.rkt" test-hooks)
+           (only-in "../kir-pe.rkt" specialize pe-result-step)
+           (only-in "../kir-tv.rkt" tv-range) (only-in "../prims.rkt" prim-pre)
            (only-in "../../specs/ledger-policy.rkt" rules))
   (current-bitwidth #f)
 
@@ -114,5 +120,31 @@
     (define dir (build-path tmp "mutant"))
     (check-equal? (diagnostic-of (lambda () (parameterize ([hook #t]) (compile-quietly v1 dir)))) expected)
     (check-false (directory-exists? dir) "a rejected compile writes nothing"))
+
+  ;; (5) G2-14 KM-13: the range obligation comes from the precondition table. The
+  ;; clause adds qty (0..10) to a cell (0..100), so the add node reaches 110.
+  (let ()
+    (define s
+      (parse-signature
+       (hasheq 'signature
+               (hasheq 'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 100 'diag "x"))
+                       'selector (hasheq 'name "op")
+                       'input (list (hasheq 'name "src") (hasheq 'name "qty"))
+                       'output (hasheq 'tag (hasheq 'reject -1))
+                       'contracts (hasheq 'keep 0))
+               'transitions '())))
+    (define clause
+      (list 0 '("and" ("<=" 0 "src") ("and" ("<=" "src" 1) ("and" (">" "qty" 0) ("<=" "qty" 10))))
+            '("set" "xs" "src" ("+" ("get" "xs" "src") "qty"))))
+    (define step (pe-result-step (specialize s (list clause) '(0))))
+    (define (pre-with op pre) (lambda (o) (if (eq? o op) pre (prim-pre o))))
+    (check-equal? (diagnostic-of (lambda () (tv-range s step))) 'ok
+                  "KM-13: prims.rkt's add pre (int64) holds")
+    (check-equal? (diagnostic-of (lambda () (tv-range s step (pre-with 'add (lambda (v) (<= v 100))))))
+                  '("specialize" "residual-range")
+                  "KM-13: TV2 checks the supplied add precondition, not a fixed int64 range")
+    (check-equal? (diagnostic-of (lambda () (tv-range s step (pre-with 'gt (lambda (v) v)))))
+                  '("specialize" "residual-range")
+                  "KM-13: TV2 checks every op with a precondition, not only add/sub"))
 
   (delete-directory/files tmp))

@@ -187,6 +187,15 @@
     (check-equal? (map (lambda (op) (ev (list op "src" "qty") e0)) '("=" "!=" ">" "<="))
                   '(#f #t #f #t))
     (check-equal? (ev (list "+" hi 1) e0) (+ hi 1)) ; D-conc arithmetic is unbounded
+    ;; G2-14: the literal #f and the `if` form, at every sort; one arm runs.
+    (check-equal? (ev #f e0) #f)
+    (check-equal? (ev '("if" ("<=" "src" 0) 10 ("+" "qty" 1)) e0) 4)
+    (check-equal? (ev '("if" ("=" "src" 1) ("=" "qty" 3) #f) e0) #t)
+    (check-equal? (kvec-cells (ev '("if" (">" "qty" 0) ("set" "xs" 0 1) "xs") e0)) '(1 7))
+    (check-equal? (ev '("if" #t 1 ("get" "nope" 0)) e0) 1) ; the dead arm is not evaluated
+    ;; < >= not or are elaboration only (kir-rules): the interpreter rejects them.
+    (for ([e '(("<" 1 2) (">=" 1 2) ("not" #t) ("or" #t #f))])
+      (check-exn #rx"unknown K-IR form" (lambda () (ev e e0))))
 
     ;; Static errors.
     (check-exn #rx"invalid literal -1" (lambda () (ev -1 e0)))
@@ -207,6 +216,21 @@
     (check-equal? (k-step D-conc s clauses (env '(5 7) '(0 1) 0 2 3)) '((5 7) (0 1) -1))
     (check-exn #rx"one column per state field"
                (lambda () (k-step D-conc s (list (list 0 #t "ys" "xs")) e0)))
+    ;; G2-14: an `if` column denotes its arms' field; arms over different fields fail.
+    (check-equal? (k-step D-conc s (list (list 0 #t '("if" (">" "qty" 0) ("set" "xs" 0 0) "xs") "ys")) e0)
+                  '((0 7) (0 1) 0))
+    (check-exn #rx"arms denote different state fields"
+               (lambda () (k-step D-conc s (list (list 0 #t '("if" #t "xs" "ys") "ys")) e0)))
+    ;; Under D-sym the arms run under path /\ c and path /\ not c: an obligation
+    ;; in an arm is discharged under its own path (KM-14 at the interpreter).
+    (define get-dyn '("=" ("get" "xs" "src") 0))
+    (let ()
+      (define-symbolic src2 qty2 integer?)
+      (define env2 (env (list 0 0) (list 0 0) 0 src2 qty2))
+      (define (chk e) (with-handlers ([exn:diagnostic? (lambda (x) (hash-ref (exn:diagnostic-payload x) 'rule))])
+                        (k-eval D-sym/check s e env2 (<= 0 src2)) 'ok))
+      (check-equal? (chk (list "if" '(">" "src" 1) #t get-dyn)) 'ok)
+      (check-equal? (chk (list "if" '(">" "src" 1) get-dyn #t)) "array-index"))
 
     ;; Validity of the state against the signature bounds.
     (check-true (k-valid-state D-conc s (env '(0 100) '(0 1) 0 0 0)))

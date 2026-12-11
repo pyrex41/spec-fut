@@ -1,0 +1,23 @@
+KM-14 (G2-DESIGN §6.4, G2-14): K-IR `if` evaluates both arms strictly, under the
+enclosing path, before branching, so `or`'s dead-arm obligation fires. kir-interp
+only. The KM-14 fixture in compiler/test-fixtures/kir-verify-test.rkt (an `or` whose
+right operand reads xs[src], in range only when the left is false) must fail.
+Applied by g1-mutants.
+
+diff --git a/compiler/kir-interp.rkt b/compiler/kir-interp.rkt
+index 1e13e19..4947d84 100644
+--- a/compiler/kir-interp.rkt
++++ b/compiler/kir-interp.rkt
+@@ -83,9 +83,10 @@
+                              (lambda (else-path) (lit #f))))]
+     [(list "if" cnd a b)
+      (define test (child cnd 'bool))
++     (define arms (list (k-eval D s a env path) (k-eval D s b env path)))
+      ((dom-if D) path test
+-                 (lambda (then-path) (k-eval D s a env then-path))
+-                 (lambda (else-path) (k-eval D s b env else-path)))]
++                 (lambda (then-path) (first arms))
++                 (lambda (else-path) (second arms)))]
+     [(list (and op (or "+" "-")) a b)
+      (define l (child a 'int))
+      (define r (child b 'int))

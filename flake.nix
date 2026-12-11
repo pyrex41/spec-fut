@@ -293,6 +293,9 @@
         # G2-08: the purity2 control (P2 and the `state` fixture spec) and the
         # spec-derived denylist's inputs (every specs/*.json, the reserved vocabulary).
         # G2-11: the DST builds generate kir_dst.h with compiler/harness-gen.rkt.
+        # G2-14: KM-13 (TV2 back to add/sub, kir-tv) and KM-14 (strict `if` arms,
+        # kir-interp), each killed by its unit fixture (tv-test.rkt, kir-verify-test.rkt,
+        # both already classified and in kir's raco list) run in the patched tree.
         g1-mutants = check "g1-mutants-check" (core ++ rollout ++ posix ++ solo5 ++ runtime ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
           ./checks/purity-reserved-vocab.txt ./checks/purity-fixture-state.json ./checks/mutants/P2.patch
@@ -307,6 +310,8 @@
           ./checks/mutants/M7.patch ./checks/mutants/M8.patch ./checks/mutants/M9.patch
           ./checks/mutants/M10.patch ./checks/mutants/noop.patch
           ./checks/mutants/P1.patch ./checks/mutants/L1.patch
+          ./checks/mutants/KM-13.patch ./checks/mutants/KM-14.patch
+          ./compiler/test-fixtures/tv-test.rkt ./compiler/test-fixtures/kir-verify-test.rkt
         ]) [ p.beam27Packages.erlang ] [] "sh checks/check-interp-mutants.sh";
         # G2-04: compiler/kir-verify.rkt runs here for its concrete-tree? unit
         # tests (core.rkt's, before core.rkt was folded in), keeping the count.
