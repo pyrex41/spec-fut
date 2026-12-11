@@ -1,0 +1,13 @@
+G2S-03b mutant KIR-2 (Shen side, strict, KX-2-style): g2s-decl refuses enum storage int, so a well-formed int enum gets no facts (twin enum-pass: Shen reject, kir-sig pass).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/compiler/lang/g2s-decl.rkt
++++ b/compiler/lang/g2s-decl.rkt
+@@ -286,7 +286,7 @@
+                                [else 'bad])))
+   (define (int64? x) (and (exact-integer? x) (<= (- (expt 2 63)) x (sub1 (expt 2 63)))))
+   (cond
+-    [(not (and (memq storage '(int string mysql-enum)) (= (length (filter (lambda (c) (and (pair? c) (eq? (car c) 'storage))) cs)) 1)
++    [(not (and (memq storage '(string mysql-enum)) (= (length (filter (lambda (c) (and (pair? c) (eq? (car c) 'storage))) cs)) 1)
+                (pair? es) (andmap (lambda (e) (and (pair? e) (symbol? (car e)))) es)
+                (let ([ws (map (lambda (e) (and (wire-of e) #t)) es)]) (or (andmap values ws) (not (ormap values ws))))))
+      "enum needs (storage int|string|mysql-enum) and uniform (tag store [(wire w)]) entries"]

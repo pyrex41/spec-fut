@@ -162,7 +162,8 @@
    (format "(set g2s.sir-lets [~a])\n" (lst (cdr (assq 'nested-let cs))))
    (format "(set g2s.sir-ctors [~a])\n" (lst ctors))
    (apply string-append
-          (for/list ([ty (decls-types d)] #:when (and (pair? (cadr ty)) (eq? (car (cadr ty)) 'int)))
+          (for/list ([ty (decls-types d)] #:when (and (pair? (cadr ty)) (eq? (car (cadr ty)) 'int)
+                                                      (not (decl-problem t (decls-types d) (cadr ty)))))
             (define-values (w s lo hi) (int-spec (cadr ty)))
             (define g (range-guard t (symbol->string (car ty)) w s lo hi))
             (if (eq? g 'unknown)
@@ -182,7 +183,10 @@
     (define name (symbol->string (car ty)))
     (define def (cadr ty))
     (define k (and (pair? def) (car def)))
-    (case k
+    (define bad (decl-problem t (decls-types d) def))
+    (if bad
+     (format "\\\\ ~a: ill-formed declaration (~a): no Shen facts, so every use is a type error (kir-sig twin, G2S-03b)\n" name bad)
+     (case k
       [(int)
        (define-values (w s lo hi) (int-spec def))
        (define g (range-guard t name w s lo hi))
@@ -214,7 +218,89 @@
        (format "(synonyms ~a ~a)\n" name (type-def->shen def))]
       ;; G2S-03c: a declared keyset cursor type is opaque; it may be a keyset's (cursor C) parameter
       [(cursor) (datatype (string-append name "-facts") (list (fact name "cursor-ty")))]
-      [else (format "\\\\ ~a: no Shen schema (Racket-only)\n" name)])))
+      [else (format "\\\\ ~a: no Shen schema (Racket-only)\n" name)]))))
+
+;; G2S-03b stage b-kir: kir-sig's type-table judgments (compiler/kir-sig.rkt check-type, int-range,
+;; enum-codes) on the DSL spelling of an int, newtype, enum or enum-open declaration. -> #f, or the
+;; reason the declaration is ill-formed. An ill-formed declaration gets no Shen facts, so every use
+;; of it is a type error (the EM-08 pattern); kir-sig rejects the same declaration in its types
+;; table. The KX-full suite kir (g2s-kx.rkt) compares the two verdicts on twinned cases.
+(define (decl-problem t types def [seen '()])
+  (define k (and (pair? def) (car def)))
+  (case k
+    [(int) (int-problem t def)]
+    [(newtype)
+     (define base (and (pair? (cdr def)) (null? (cddr def)) (cadr def)))
+     (cond
+       [(and (pair? base) (eq? (car base) 'int)) (int-problem t base)]
+       [(and (symbol? base) (memq base seen)) "newtype: cyclic base"]
+       [(and (symbol? base) (assq base types))
+        => (lambda (e) (define b (cadr e))
+             (if (and (pair? b) (memq (car b) '(int newtype)))
+                 (decl-problem t types b (cons base seen))
+                 "newtype must be of an int type"))]
+       [else "newtype must be of an int type"])]
+    [(enum) (enum-problem (cdr def))]
+    [(enum-open)
+     (define xs (cdr def))
+     (cond [(null? xs) "enum-open is empty"]
+           [(not (andmap symbol? xs)) "enum-open takes tag symbols only"]
+           [(check-duplicates xs) "duplicate enum-open tag"]
+           [else #f])]
+    [else #f]))
+
+;; kir-sig int-range: width in the table's int-widths, signed|unsigned, then (bounds) min <= max,
+;; then the width range contains min..max (unsigned 64 stops at the unsigned cap, 2^63-1)
+(define (int-problem t def)
+  (define w (and (pair? (cdr def)) (cadr def)))
+  (define s (and (pair? (cdr def)) (pair? (cddr def)) (caddr def)))
+  (define opts (if (and w s) (cdddr def) '()))
+  (cond
+    [(not (and (memv w (kernel-ref t 'int-widths)) (memq s '(signed unsigned))))
+     "int needs a width in the table's int-widths and signed|unsigned"]
+    [(not (and (andmap (lambda (o) (and (pair? o) (memq (car o) '(min max)) (pair? (cdr o))
+                                        (null? (cddr o)) (exact-integer? (cadr o)))) opts)
+               (not (check-duplicates (map car opts)))))
+     "int takes at most one (min N) and one (max N)"]
+    [else
+     (define wlo (if (eq? s 'signed) (- (expt 2 (sub1 w))) 0))
+     (define whi (if (eq? s 'signed) (sub1 (expt 2 (sub1 w))) (min (sub1 (expt 2 w)) (car (kernel-ref t 'unsigned-cap)))))
+     (define lo (let ([m (field 'min opts)]) (if m (car m) wlo)))
+     (define hi (let ([m (field 'max opts)]) (if m (car m) whi)))
+     (cond [(> lo hi) "int min > max"]
+           [(not (<= wlo lo hi whi)) "int min/max leave the width range"]
+           [else #f])]))
+
+;; kir-sig enum-codes on (enum (storage S) (tag [code] [(wire "w")]) ...): S is int, string or
+;; mysql-enum; every entry has a wire or none does; an int store is an int64, a string store a
+;; string; a mysql-enum member may omit its store (the tag's spelling) and is never "" or ends in a
+;; space; tags, stores and wires are each unique
+(define (enum-problem cs)
+  (define st (field 'storage cs))
+  (define storage (and st (pair? st) (null? (cdr st)) (car st)))
+  (define es (filter (lambda (c) (not (and (pair? c) (eq? (car c) 'storage)))) cs))
+  (define (wire-of e) (let ([w (filter (lambda (x) (and (pair? x) (eq? (car x) 'wire))) (cdr e))]) (and (pair? w) (car w))))
+  (define (store-of e) (let ([xs (filter (lambda (x) (not (and (pair? x) (eq? (car x) 'wire)))) (cdr e))])
+                         (cond [(null? xs) (and (eq? storage 'mysql-enum) (symbol->string (car e)))]
+                               [(null? (cdr xs)) (car xs)]
+                               [else 'bad])))
+  (define (int64? x) (and (exact-integer? x) (<= (- (expt 2 63)) x (sub1 (expt 2 63)))))
+  (cond
+    [(not (and (memq storage '(int string mysql-enum)) (= (length (filter (lambda (c) (and (pair? c) (eq? (car c) 'storage))) cs)) 1)
+               (pair? es) (andmap (lambda (e) (and (pair? e) (symbol? (car e)))) es)
+               (let ([ws (map (lambda (e) (and (wire-of e) #t)) es)]) (or (andmap values ws) (not (ormap values ws))))))
+     "enum needs (storage int|string|mysql-enum) and uniform (tag store [(wire w)]) entries"]
+    [(not (andmap (lambda (e)
+                    (define v (store-of e)) (define w (wire-of e))
+                    (and (if (eq? storage 'int) (int64? v)
+                             (and (string? v) (not (and (eq? storage 'mysql-enum) (regexp-match? #px"^$| $" v)))))
+                         (or (not w) (and (= (length w) 2) (string? (cadr w))))))
+                  es))
+     "enum has a bad store or wire spelling"]
+    [(check-duplicates (map car es)) "duplicate enum tag"]
+    [(check-duplicates (map store-of es)) "duplicate enum store"]
+    [(check-duplicates (filter values (map (lambda (e) (let ([w (wire-of e)]) (and w (cadr w)))) es))) "duplicate enum wire"]
+    [else #f]))
 
 (define (type-def->shen def)
   (case (car def)
@@ -527,4 +613,29 @@
     (check-false (string-contains? txt3 "[qcall qj") "a joined page has no row table: no facts")
     (check-true (string-contains? txt3 "query qj: a page whose rows are not one table's"))
     (check-true (string-contains? txt3 "[qcall qs A1] : (qres qs);")))
-  (check-true (string-contains? (props-text t d) "(put issue g2s.columns [id seq_num pseq name])")))
+  (check-true (string-contains? (props-text t d) "(put issue g2s.columns [id seq_num pseq name])"))
+  ;; G2S-03b b-kir: kir-sig's type-table judgments on the DSL spelling; an ill-formed declaration
+  ;; gets a comment and no facts (and no T-RANGE bounds in the props file)
+  (define (dp s) (let ([f (car (read-shen-forms s))]) (decl-problem t (list (list (cadr f) (caddr f)) '(small (int 8 signed)) '(tx (text (len 9 char) utf8mb4 utf8mb4_bin))) (caddr f))))
+  (for ([ok '(#"(type x (int 8 signed))" #"(type x (int 8 signed (min -128) (max 127)))" #"(type x (int 64 unsigned))"
+              #"(type x (int 24 unsigned (min 1)))" #"(type x (newtype (int 32 signed (min 1))))" #"(type x (newtype small))"
+              #"(type x (enum (storage int) (on 1) (off 0)))" #"(type x (enum (storage mysql-enum) (bug) (task)))"
+              #"(type x (enum (storage string) (a \"a\" (wire \"A\")) (b \"b\" (wire \"B\"))))" #"(type x (enum-open a b))"
+              #"(type x (text (len 9 char) utf8mb4 utf8mb4_bin))" #"(type x (bool strict01))")])
+    (check-false (dp ok) (format "~a" ok)))
+  (for ([bad '(#"(type x (int 12 signed))" #"(type x (int 8 sgned))" #"(type x (int 8 signed (min -129)))"
+               #"(type x (int 8 unsigned (max 256)))" #"(type x (int 8 signed (min 5) (max 4)))" #"(type x (int 8 signed (min 1) (min 2)))"
+               #"(type x (newtype tx))" #"(type x (newtype (text (len 9 char) utf8mb4 utf8mb4_bin)))" #"(type x (newtype nosuch))"
+               #"(type x (enum (storage float) (on 1)))" #"(type x (enum (on 1)))" #"(type x (enum (storage int)))"
+               #"(type x (enum (storage int) (on 1) (on 0)))" #"(type x (enum (storage int) (on 1) (off 1)))"
+               #"(type x (enum (storage int) (on \"1\")))" #"(type x (enum (storage mysql-enum) (bug \"bug \")))"
+               #"(type x (enum (storage string) (a \"a\" (wire \"A\")) (b \"b\")))" #"(type x (enum-open))" #"(type x (enum-open a a))")])
+    (check-true (string? (dp bad)) (format "~a" bad)))
+  (let* ([d2 (module-decls (read-shen-forms #"(type x (int 8 signed (min -200)))\n(type y (int 12 signed))\n(type z (int 8 signed))"))]
+         [txt (decl-text t d2)] [pr (props-text t d2)])
+    (check-true (string-contains? txt "x: ill-formed declaration (int min/max leave the width range)"))
+    (check-true (string-contains? txt "y: ill-formed declaration (int needs a width"))
+    (check-false (regexp-match? #rx"datatype [xy]" txt))
+    (check-true (string-contains? txt "(datatype z"))
+    (check-false (regexp-match? #rx"put [xy] g2s.range" pr))
+    (check-true (string-contains? pr "(put z g2s.range [-128 127])"))))

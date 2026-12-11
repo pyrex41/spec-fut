@@ -1,0 +1,12 @@
+G2S-03b mutant KIR-3 (Racket side): kir-sig's int-range drops the width containment check, so the oracle accepts (int 8 signed (min -200)) (twin width-lo-fail: Shen reject, kir-sig pass).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/compiler/kir-sig.rkt
++++ b/compiler/kir-sig.rkt
+@@ -210,7 +210,6 @@
+   (define tlo (if (hash-ref b 'signed) (- (expt 2 (sub1 bits))) 0))
+   (define thi (min int64-max (sub1 (expt 2 (if (hash-ref b 'signed) (sub1 bits) bits)))))
+   (define-values (lo hi) (bounds where (hasheq 'min (hash-ref t 'min tlo) 'max (hash-ref t 'max thi))))
+-  (unless (<= tlo lo hi thi) (fail "range" "~a min/max leave the int range ~a..~a" where tlo thi))
+   (values lo hi))
+ 
+ (define (unique! rule what xs)

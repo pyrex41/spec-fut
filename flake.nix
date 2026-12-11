@@ -87,13 +87,18 @@
       g2sKxMutants03c = map (m: ./checks/mutants + "/${m}.patch") [ "KX-3" "KX-4" "KX-5" "KX-6" "KX-7" "KX-8" "KX-9" "KX-10" "KX-11" "KX-12" "KX-13" "KX-14" ];
       # G2S-03: the Shen kernel, the KX corpus and its runner. g2s-kx.rkt applies the mutant patches
       # below to a scratch copy (lang/, compiler/, checks/), so each must be in this fileset.
-      g2sKxMutants = g2sKxMutants03c ++ map (m: ./checks/mutants + "/${m}.patch")
+      g2sKxMutants = g2sKxMutants03c ++ g2sKxMutants03b ++ map (m: ./checks/mutants + "/${m}.patch")
         [ "KX-1" "KX-2" "EM-LP1" "SG-1" "DF-1" "SM-0" "TXT-1" "PR-1" "KS-1" "KS-2" ];
+      # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
+      g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3" ];
       # G2S-11: the synthetic C7 module specs/c7-shaped.g2s.shen (spec-source), typed and linted by
       # g2s-kx.rkt --suite doc with the controls in lang/shen/kx/doc/ (inside ./lang).
+      # G2S-03b stage b-kir: suite kir parses each twin's JSON with kir-sig (the verdict oracle) and
+      # extracts kir-sig's rejection sites, so kir-sig.rkt and its one local require are in the fileset.
       g2sKxSrc = [
         ./lang
         (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler/lang)
+        ./compiler/kir-sig.rkt ./compiler/diagnostics.rkt
         ./specs/c7-shaped.g2s.shen
       ] ++ g2sKxMutants;
     in {
@@ -414,6 +419,7 @@
         # replace target to occur exactly once in its op (K11), and requires each control of
         # lang/shen/kx/doc/controls.rktd (NL-1, Doc-1..4, SW-2, G5-AMB, G5-COL) to be REJECTed by its
         # named definition (the Shen error tail of each is printed).
+        # G2S-03b stage b-kir: suite kir (twins vs kir-sig verdicts, both directions; KIR-1..3 killed).
         g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch ] [] ''
           racket compiler/lang/g2s-kx.rkt
         '';

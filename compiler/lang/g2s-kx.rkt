@@ -23,6 +23,14 @@
 ;;   printer   the Shen canonical printer (printer.shen) against sir-canonical (g2s-table.rkt)
 ;;             printed here, over every form of the corpus
 ;;   sound     compiler/lang/kernel-sound.rkt over the kernel files
+;;   kir       KX-full stage b-kir (G2S-03b): the twins of lang/shen/kx/kir/twins.rktd, each typed by
+;;             the pinned Shen (no prelude) and its JSON twin parsed by kir-sig's parse-signature
+;;             (G2-13, in-process). The verdict oracle is kir-sig, not a label: Shen PASS iff kir-sig
+;;             accepts, Shen REJECT iff kir-sig raises a diagnostic, in both directions; ERROR or
+;;             UNKNOWN on either side is red. Integrity: a fail twin is rejected by kir-sig at its
+;;             site (rule and reason) and by Shen in its named definition, a pass twin is accepted
+;;             by kir-sig, every fail twin has a pass neighbour; the dispositions equal the rejection
+;;             sites extracted from compiler/kir-sig.rkt; recorded divergences (known) hold exactly
 ;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red
 ;;
 ;; Verdict mapping (G2S-R1): PASS iff exit 0, this run's sentinel nonce printed, and no
@@ -43,8 +51,10 @@
 ;;             types one module and prints `g2s-typecheck: FILE verdict=V [rejector=F] inferences=N`;
 ;;             exit 0 iff PASS. Imports are prepended in order; their sha256 pins are not checked here)
 (require racket/list racket/string racket/file racket/port racket/system racket/runtime-path racket/match
-         "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt" "g2s-lint.rkt")
-(provide verdict-of run-bounded int64-cases text-cases racket-print)
+         "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt" "g2s-lint.rkt"
+         (only-in "../kir-sig.rkt" parse-signature)
+         (only-in "../diagnostics.rkt" exn:diagnostic? exn:diagnostic-payload))
+(provide verdict-of run-bounded int64-cases text-cases racket-print kir-verdict kir-spec kir-sig-sites)
 
 (define-runtime-path here-dir ".")
 (define root (make-parameter (simplify-path (build-path here-dir 'up 'up))))
@@ -270,6 +280,141 @@
           (if (<= n 3000000) '() (list (format "~a: ~a inferences > 3M" f n)))))
 (define (tail-lines s k) (let ([ls (string-split s "\n")]) (string-join (take-right ls (min k (length ls))) "\n")))
 
+;; ---------------------------------------------------------------- KX-full stage b-kir (G2S-03b)
+;; kir-sig's verdict on a jsexpr spec: (values 'pass #f #f) | (values 'reject RULE REASON) for a
+;; kir-sig diagnostic | (values 'error #f MESSAGE) for any other failure (never a rejection)
+(define (kir-verdict spec)
+  (with-handlers ([exn:diagnostic? (lambda (e) (define p (exn:diagnostic-payload e))
+                                     (values 'reject (hash-ref p 'rule #f) (hash-ref p 'reason "")))]
+                  [exn:fail? (lambda (e) (values 'error #f (exn-message e)))])
+    (parse-signature spec)
+    (values 'pass #f #f)))
+
+;; the minimal signature around a twin's use: one plain state field, an untyped selector (or the
+;; typed one of (sel T rows)), no inputs, the output tag, and (out T [V]) an output field r of
+;; type T with reject_values r = V
+(define (kir-spec types use)
+  (define (row n) (list n #t 0 'null '()))
+  (define-values (selector rows fields rv)
+    (match use
+      [(list 'out (? string? t)) (values (hasheq 'name "op") '() (list (hasheq 'name "r" 'type t)) #f)]
+      [(list 'out (? string? t) (? exact-integer? v)) (values (hasheq 'name "op") '() (list (hasheq 'name "r" 'type t)) (hasheq 'r v))]
+      [(list 'sel (? string? t) (list (? string? ns) ...)) (values (hasheq 'name "op" 'type t) (map row ns) '() #f)]
+      [_ (error 'kir-spec "bad twin use ~s" use)]))
+  (hasheq 'types types
+          'signature (hasheq 'state (list (hasheq 'name "bal" 'len 1 'diag "bal" 'min 0 'max 10))
+                             'selector selector 'input '()
+                             'output (let ([o (hasheq 'tag (hasheq 'reject -1))])
+                                       (let* ([o (if (null? fields) o (hash-set o 'fields fields))])
+                                         (if rv (hash-set o 'reject_values rv) o)))
+                             'contracts (hasheq))
+          'transitions rows))
+
+;; every rejection site of kir-sig.rkt: (RULE FORMAT) for (fail RULE FORMAT ...), (RULE "unique! W")
+;; for (unique! RULE W ...) with W a literal or (format W ...)
+(define (kir-sig-sites file)
+  (define m (parameterize ([read-accept-reader #t] [read-accept-lang #t]) (call-with-input-file file read)))
+  (define acc '())
+  (let walk ([x m])
+    (when (pair? x)
+      (match x
+        [(list 'fail (? string? r) (? string? f) _ ...) (set! acc (cons (list r f) acc))]
+        [(list 'unique! (? string? r) (? string? w) _ ...) (set! acc (cons (list r (string-append "unique! " w)) acc))]
+        [(list 'unique! (? string? r) (list 'format (? string? w) _ ...) _ ...) (set! acc (cons (list r (string-append "unique! " w)) acc))]
+        [_ (void)])
+      (when (list? x) (for-each walk x))))
+  (reverse acc))
+;; a site's FORMAT as a regexp over the diagnostic reason (~a/~s match anything)
+(define (site-rx fmt)
+  (define f (if (string-prefix? fmt "unique! ") (string-append "duplicate " (substring fmt 8) " ~s") fmt))
+  (pregexp (string-append "^" (string-join (map regexp-quote (regexp-split #rx"~[as]" f)) ".*") "$")))
+
+(define (read-twins) (call-with-input-file (R "lang" "shen" "kx" "kir" "twins.rktd") read))
+
+;; Shen-free half of suite kir (also run by the test submodule, so `kir` checks it): dispositions vs
+;; the extracted sites, roles, neighbours, and every twin's kir-sig verdict against its role/site
+(define (kir-twin-structure L)
+  (define problems '())
+  (define (bad! fmt . xs) (set! problems (cons (apply format fmt xs) problems)))
+  (define disp (cdr (assq 'dispositions L)))
+  (define cases (cdr (assq 'cases L)))
+  (define sites (kir-sig-sites (R "compiler" "kir-sig.rkt")))
+  (define keyed (for/list ([d disp]) (list (list-ref d 1) (list-ref d 2))))
+  (unless (and (= (length keyed) (length (remove-duplicates keyed))) (equal? (sort (map (lambda (x) (format "~s" x)) keyed) string<?) (sort (map (lambda (x) (format "~s" x)) sites) string<?)))
+    (bad! "kir dispositions do not equal kir-sig.rkt's rejection sites: missing ~s, extra ~s" (remove* keyed sites) (remove* sites keyed)))
+  (define (disp-of id) (assq id disp))
+  (define (case-site c) (match c [(list _ 'pass site _ ...) site] [(list _ 'fail site _ ...) site] [_ #f]))
+  (for ([d disp])
+    (match d
+      [(list id (? string?) (? string?) 'twin)
+       (unless (for/or ([c cases]) (and (eq? (cadr c) 'fail) (eq? (case-site c) id))) (bad! "kir site ~a is a twin but has no fail twin" id))]
+      [(list id (? string?) (? string?) 'no-schema (? string?)) (void)]
+      [_ (bad! "malformed kir disposition ~s" d)]))
+  (for ([c cases])
+    (match c
+      [(list name 'pass site (? string?) (? hash? types) use)
+       (unless (disp-of site) (bad! "~a: unknown site ~a" name site))
+       (define-values (v rule why) (kir-verdict (kir-spec types use)))
+       (unless (eq? v 'pass) (bad! "~a: pass twin, kir-sig ~a ~a ~a" name v rule why))]
+      [(list name 'fail site (? symbol? who) (? string?) (? hash? types) use)
+       (define d (disp-of site))
+       (cond
+         [(not (and d (eq? (list-ref d 3) 'twin))) (bad! "~a: fail twin cites ~a, not a twin site" name site)]
+         [else
+          (define-values (v rule why) (kir-verdict (kir-spec types use)))
+          (unless (and (eq? v 'reject) (equal? rule (list-ref d 1)) (regexp-match? (site-rx (list-ref d 2)) why))
+            (bad! "~a: fail twin at ~a, kir-sig ~a ~a ~s (want rule ~a, reason ~s)" name site v rule why (list-ref d 1) (list-ref d 2)))])]
+      [_ (bad! "malformed kir case ~s" c)]))
+  (define fails (for/list ([c cases] #:when (eq? (cadr c) 'fail)) (car c)))
+  (define nbs (cdr (assq 'neighbours L)))
+  (unless (equal? (sort (map car nbs) symbol<?) (sort fails symbol<?))
+    (bad! "kir neighbours must list every fail twin exactly once: ~a" (append (remove* (map car nbs) fails) (remove* fails (map car nbs)))))
+  (for ([nb nbs])
+    (match nb
+      [(list f (? symbol? p)) (unless (let ([c (assq p cases)]) (and c (eq? (cadr c) 'pass))) (bad! "kir neighbour of ~a: ~a is not a pass twin" f p))]
+      [_ (bad! "malformed kir neighbour ~s" nb)]))
+  (for ([k (cdr (assq 'known L))])
+    (match k
+      [(list name (? symbol?) site (? string?) (? hash? types) use (? string?))
+       (define d (disp-of site))
+       (define-values (v rule why) (kir-verdict (kir-spec types use)))
+       (unless (and d (eq? v 'reject) (equal? rule (list-ref d 1)) (regexp-match? (site-rx (list-ref d 2)) why))
+         (bad! "known ~a: kir-sig ~a ~a ~s, not a rejection at ~a" name v rule why site))]
+      [_ (bad! "malformed kir known ~s" k)]))
+  (reverse problems))
+
+(define (suite-kir gen)
+  (define L (read-twins))
+  (define problems (kir-twin-structure L))
+  (define (bad! fmt . xs) (set! problems (append problems (list (apply format fmt xs)))))
+  (define (shen-of name text)
+    (define p (build-path gen (format "kir-~a.kx.shen" name)))
+    (call-with-output-file p #:exists 'truncate (lambda (o) (write-string text o) (newline o)))
+    (type-module p gen))
+  (define agree 0)
+  (for ([c (cdr (assq 'cases L))])
+    (match-define (list name role site rest ...) c)
+    (define-values (who text types use)
+      (if (eq? role 'fail) (apply values rest) (apply values #f rest)))
+    (define-values (sv swho n out) (shen-of name text))
+    (define-values (kv rule why) (kir-verdict (kir-spec types use)))
+    (printf "KXK ~a role=~a shen=~a~a kir=~a~a\n" name role sv (if swho (format "/~a" swho) "") kv (if rule (format "/~a" rule) ""))
+    (cond
+      [(not (memq sv '(pass reject))) (bad! "~a: Shen ~a (not a verdict)~a" name sv (detail sv out))]
+      [(not (memq kv '(pass reject))) (bad! "~a: kir-sig ~a ~a" name kv why)]
+      [(not (eq? sv kv)) (bad! "~a: Shen ~a, kir-sig ~a~a" name sv kv (if why (format " (~a: ~a)" rule why) ""))]
+      [(and who (not (eq? swho who))) (bad! "~a: Shen rejected in ~a, twin names ~a" name swho who)]
+      [else (set! agree (add1 agree))]))
+  (for ([k (cdr (assq 'known L))])
+    (match-define (list name want site text types use why) k)
+    (define-values (sv swho n out) (shen-of name text))
+    (printf "KXK known-divergence ~a shen=~a (recorded ~a) kir=reject at ~a\n" name sv want site)
+    (unless (eq? sv want) (bad! "known ~a: Shen ~a, recorded ~a (re-rule the divergence)" name sv want)))
+  (printf "KXK twins=~a agree=~a known=~a sites=~a twin-sites=~a\n" (length (cdr (assq 'cases L))) agree
+          (length (cdr (assq 'known L))) (length (cdr (assq 'dispositions L)))
+          (length (filter (lambda (d) (eq? (list-ref d 3) 'twin)) (cdr (assq 'dispositions L)))))
+  problems)
+
 ;; ---------------------------------------------------------------- value differentials
 (define i64-lo (- (expt 2 63))) (define i64-hi (sub1 (expt 2 63)))
 (define (int64-values)
@@ -414,7 +559,11 @@
     ("KX-9" kx) ("KX-10" kx) ("KX-11" kx)
     ;; G2S-03c rev 4: the on-arm sql-err binder in scope, the map row binder hygienic, the g2s-decl.rkt
     ;; page-row-table agreement check
-    ("KX-12" kx) ("KX-13" kx) ("KX-14" kx)))
+    ("KX-12" kx) ("KX-13" kx) ("KX-14" kx)
+    ;; G2S-03b stage b-kir: KIR-1 (Shen side, permissive: g2s-decl drops the int width check),
+    ;; KIR-2 (Shen side, strict: g2s-decl refuses enum storage int), KIR-3 (Racket side: kir-sig
+    ;; drops the width check), each red on suite kir's twins
+    ("KIR-1" kir) ("KIR-2" kir) ("KIR-3" kir)))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
@@ -461,13 +610,14 @@
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx c7 doc int64 text printer sound mutants))
+  (define all '(version kx kir c7 doc int64 text printer sound mutants))
   (define problems
     (append*
      (for/list ([s (if suite (list suite) all)])
        (case s
          [(version) (suite-version)]
          [(kx) (suite-kx gen)]
+         [(kir) (suite-kir gen)]
          [(c7) (suite-c7 gen)]
          [(doc) (suite-doc gen)]
          [(int64) (value-diff "int64" (int64-cases) '("int64.shen"))]
@@ -509,6 +659,29 @@
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) "RANGE")))
   (check-true (for/or ([c (text-cases)]) (string-contains? (car c) "\U1F600")))
   (check-equal? (racket-print '(and a "\u00e9" 7)) "(and a (text 233) 7)")
+  ;; G2S-03b b-kir, the Shen-free half: kir-sig verdicts on the twin skeleton, the site extraction,
+  ;; and suite kir's structure check over lang/shen/kx/kir/twins.rktd (dispositions = kir-sig's sites,
+  ;; every twin's kir-sig verdict matching its role and site, neighbours, known divergences)
+  (define (kv . a) (call-with-values (lambda () (kir-verdict (apply kir-spec a))) list))
+  (check-equal? (kv (hasheq) '(out "nosuch" 1)) (list 'reject "type" "signature.output.fields[0].type names unknown type \"nosuch\""))
+  (check-equal? (car (kv (hasheq 'x (hasheq 'int (hasheq 'bits 8 'signed #t))) '(out "x" 127))) 'pass)
+  (check-equal? (cadr (kv (hasheq 'x (hasheq 'int (hasheq 'bits 8 'signed #t))) '(out "x" 128))) "range")
+  (check-equal? (car (kv (hasheq 'o (hasheq 'enum_open '("a" "b"))) '(sel "o" ("a" "b")))) 'pass)
+  (check-equal? (car (kv (hasheq 'o (hasheq 'enum_open '("a" "b"))) '(sel "o" ("b" "a")))) 'reject)
+  (check-equal? (car (call-with-values (lambda () (kir-verdict 7)) list)) 'reject)
+  (check-true (regexp-match? (site-rx "unique! ~a enum spelling") "duplicate types.st enum spelling \"on\""))
+  (check-false (regexp-match? (site-rx "~a min/max leave the int range ~a..~a") "x has min 5 > max 4"))
+  (define sites (kir-sig-sites (R "compiler" "kir-sig.rkt")))
+  (check-true (>= (length sites) 40))
+  (check-not-false (member '("type" "~a names unknown type ~s") sites))
+  (check-not-false (member '("enum" "unique! ~a enum spelling") sites))
+  (check-equal? (kir-twin-structure (read-twins)) '())
+  ;; a vacuous corpus is red: a fail twin whose JSON kir-sig accepts, a site list missing one row
+  (let* ([L (read-twins)] [cs (cdr (assq 'cases L))]
+         [L2 (cons (cons 'cases (map (lambda (c) (if (eq? (car c) 'lit-i8-hi-fail) (list-set c 6 '(out "small" 127)) c)) cs)) (cdr L))]
+         [L3 (map (lambda (e) (if (eq? (car e) 'dispositions) (cons 'dispositions (cddr e)) e)) L)])
+    (check-true (ormap (lambda (p) (regexp-match? #rx"lit-i8-hi-fail: fail twin" p)) (kir-twin-structure L2)))
+    (check-true (ormap (lambda (p) (regexp-match? #rx"do not equal kir-sig.rkt's rejection sites" p)) (kir-twin-structure L3))))
   ;; K11 deviation targets: counted as forms in the op as written (G2S-11 review)
   (define (k11 txt) (deviation-target-counts (read-shen-forms (string->bytes/utf-8 txt))))
   (check-equal? (k11 "(op o (body (f (catches throwable)) \\\\ (catches throwable)\n (g [h (catches throwable)])))

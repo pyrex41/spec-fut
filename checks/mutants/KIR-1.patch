@@ -1,0 +1,12 @@
+G2S-03b mutant KIR-1 (Shen side, permissive, KX-1-style): g2s-decl drops kir-sig's int width check, so (int 8 signed (min -200)) types again (twin width-lo-fail: Shen pass, kir-sig reject).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/compiler/lang/g2s-decl.rkt
++++ b/compiler/lang/g2s-decl.rkt
+@@ -268,7 +268,6 @@
+      (define lo (let ([m (field 'min opts)]) (if m (car m) wlo)))
+      (define hi (let ([m (field 'max opts)]) (if m (car m) whi)))
+      (cond [(> lo hi) "int min > max"]
+-           [(not (<= wlo lo hi whi)) "int min/max leave the width range"]
+            [else #f])]))
+ 
+ ;; kir-sig enum-codes on (enum (storage S) (tag [code] [(wire "w")]) ...): S is int, string or
