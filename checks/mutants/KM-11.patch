@@ -7,7 +7,7 @@ g1-mutants.
 diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
 --- a/compiler/kir-rules.rkt
 +++ b/compiler/kir-rules.rkt
-@@ -128,7 +128,7 @@
+@@ -137,7 +137,7 @@
            [else (efail "type" "no type constructor in ~s" t)])))
  
  ;; The code order of an enum's symbols: the declaration order (G2-DESIGN §1.2).

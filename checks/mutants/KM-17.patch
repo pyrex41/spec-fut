@@ -6,7 +6,7 @@ table. Applied by g1-mutants.
 diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
 --- a/compiler/kir-rules.rkt
 +++ b/compiler/kir-rules.rkt
-@@ -206,7 +206,7 @@
+@@ -215,7 +215,7 @@
         (lambda (v) (for/all ([v v])
                       (cond [(some? v) (cons present ((lay-enc p) (some-v v)))]
                             [(eq? v 'null) (cons 1 canon)]

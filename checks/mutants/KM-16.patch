@@ -8,7 +8,7 @@ Applied by g1-mutants.
 diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
 --- a/compiler/kir-rules.rkt
 +++ b/compiler/kir-rules.rkt
-@@ -483,7 +483,7 @@
+@@ -492,7 +492,7 @@
  ;; the insert's `set` fails kir-interp's array-index obligation unless the row's
  ;; path excludes a full map. That obligation is the map-capacity obligation
  ;; (KM-16); at run time such a step is refused by its guard, never truncated.

@@ -5,7 +5,7 @@ text and records holding text as state) must fail. Applied by g1-mutants.
 diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
 --- a/compiler/kir-rules.rkt
 +++ b/compiler/kir-rules.rkt
-@@ -541,7 +541,7 @@
+@@ -563,7 +563,7 @@
    (define state (typed-entries types (hash-ref sg 'state)))
    (define inputs (typed-entries types (hash-ref sg 'input)))
    (for ([e state] #:when (cdr e))

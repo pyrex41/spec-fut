@@ -5,10 +5,9 @@ compiler/test-fixtures/tv-test.rkt (a stricter pre on add, a pre on gt) must fai
 Applied by g1-mutants.
 
 diff --git a/compiler/kir-tv.rkt b/compiler/kir-tv.rkt
-index f04d1ad..5ae0833 100644
 --- a/compiler/kir-tv.rkt
 +++ b/compiler/kir-tv.rkt
-@@ -104,7 +104,7 @@
+@@ -105,7 +105,7 @@
      (define fr (symbolic-frame s))
      (define nodes '()) ; reversed (pc proposition source)
      (define (note! pc op v bd)
