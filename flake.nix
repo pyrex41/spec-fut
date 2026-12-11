@@ -55,6 +55,15 @@
       # MySQL 8.0 (FG prod is Aurora 3.14.0 = 8.0.46): mysql80 8.0.46 from the pinned nixos-25.11 input.
       mysqlDeps = p: [ nixpkgs-mysql80.legacyPackages.${p.stdenv.hostPlatform.system}.mysql80 ];
       dbSandbox = [ ./nix/db-sandbox.sh ];
+      # G2-30a: the codec reference's differential (checks/check-codec.sh). PHP 8.2 from the same
+      # pinned nixos-25.11 input as mysql80 (prod runs PHP 8.2.29; nixos-unstable dropped php82).
+      phpRef = p: nixpkgs-mysql80.legacyPackages.${p.stdenv.hostPlatform.system}.php82;
+      codecMutants = map (m: ./checks/mutants + "/${m}.patch") [ "QM-46" "QM-47" "VT17-F2" ];
+      codecSrc = dbSandbox ++ [
+        ./compiler/codec-ref.rkt ./checks/codec-diff.rkt ./checks/check-codec.sh ./checks/lib-s0.sh
+        ./checks/codec/php-ref.php ./checks/codec/php-corpus.tsv ./checks/codec/php-fixtures.tsv
+        ./checks/codec/text-corpus.tsv
+      ] ++ codecMutants;
       # G2-02: pre-initialized data dirs, built once per (server package, nix/db-sandbox.sh) and
       # copied per run. Each output holds data/, its SHA256SUMS manifest and the server-version line;
       # db-sandbox.sh refuses a copy whose manifest or server version does not match (see its header).
@@ -244,6 +253,7 @@
           ./checks/check-ledger.sh ./checks/mutants/M8.patch
           ./checks/check-kir-lint.rkt
           ./checks/mutants/CV-1.patch
+          ./checks/check-codec.sh ./checks/codec-diff.rkt ./checks/mutants/QM-46.patch
         ] ++ g2sKxMutants ++ [
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
@@ -353,6 +363,17 @@
             export SPEC_FUT_PG_DATADIR=${pgDatadir p}
             export SPEC_FUT_MYSQL_DATADIR=${mysqlDatadir p}
             sh checks/check-db-sandbox.sh
+          '';
+        # G2-30a (G2-DAG row G2-30a, Critic C9/C13): compiler/codec-ref.rkt, class `checked` in
+        # tcb-report.sh (differential checks/check-codec.sh, mutant QM-46). The check runs its unit
+        # tests, the php leg (PHP 8.2 over checks/codec/php-corpus.tsv, byte-equal with the recorded
+        # php-fixtures.tsv and with the codec), the codec-attrs leg (MySQL 8.0.46 under S0: CHAR_LENGTH,
+        # LENGTH, the trailing-space and max-code-point probes over checks/codec/text-corpus.tsv), and
+        # kills QM-46, QM-47 and VT17-F2. kir takes check-codec.sh, codec-diff.rkt (classified
+        # untrusted) and QM-46.patch for the classification gate's existence test only.
+        codec = check "codec-check" codecSrc (mysqlDeps p ++ [ (phpRef p) p.patch ]) [] ''
+            export SPEC_FUT_MYSQL_DATADIR=${mysqlDatadir p}
+            sh checks/check-codec.sh
           '';
         docs = check "docs-check" (docsSrc ++ [ ./checks/check-docs.sh ])
           [] [] "sh checks/check-docs.sh";

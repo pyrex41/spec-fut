@@ -1,0 +1,1111 @@
+ser:F2_iso_zulu:datetime	0	"1970-01-01T00:00:00Z"
+ser:F2_iso_zulu:datetime	-1	"1969-12-31T23:59:59Z"
+ser:F2_iso_zulu:datetime	-30610224000000000	"1000-01-01T00:00:00Z"
+ser:F2_iso_zulu:datetime	253402300799999999	"9999-12-31T23:59:59Z"
+ser:F2_iso_zulu:datetime	1796637600000000	"2026-12-07T10:00:00Z"
+ser:F2_iso_zulu:datetime	951827696000001	"2000-02-29T12:34:56Z"
+ser:F2_iso_zulu:datetime	-2203891200000000	"1900-03-01T00:00:00Z"
+ser:F2_iso_zulu:datetime	2147483647999999	"2038-01-19T03:14:07Z"
+ser:F2_iso_zulu:datetime	1000000	"1970-01-01T00:00:01Z"
+ser:F2_iso_zulu:datetime	1735689599500000	"2024-12-31T23:59:59Z"
+ser:F2_iso_zulu:datetime	-11670976371876544	"1600-02-29T06:07:08Z"
+ser:F2_iso_zulu:datetime	946684799000000	"1999-12-31T23:59:59Z"
+ser:F4_iso_offset:datetime	0	"1970-01-01T00:00:00+00:00"
+ser:F4_iso_offset:datetime	-1	"1969-12-31T23:59:59+00:00"
+ser:F4_iso_offset:datetime	-30610224000000000	"1000-01-01T00:00:00+00:00"
+ser:F4_iso_offset:datetime	253402300799999999	"9999-12-31T23:59:59+00:00"
+ser:F4_iso_offset:datetime	1796637600000000	"2026-12-07T10:00:00+00:00"
+ser:F4_iso_offset:datetime	951827696000001	"2000-02-29T12:34:56+00:00"
+ser:F4_iso_offset:datetime	-2203891200000000	"1900-03-01T00:00:00+00:00"
+ser:F4_iso_offset:datetime	2147483647999999	"2038-01-19T03:14:07+00:00"
+ser:F4_iso_offset:datetime	1000000	"1970-01-01T00:00:01+00:00"
+ser:F4_iso_offset:datetime	1735689599500000	"2024-12-31T23:59:59+00:00"
+ser:F4_iso_offset:datetime	-11670976371876544	"1600-02-29T06:07:08+00:00"
+ser:F4_iso_offset:datetime	946684799000000	"1999-12-31T23:59:59+00:00"
+ser:F5_ymd_hms:datetime	0	"1970-01-01 00:00:00"
+ser:F5_ymd_hms:datetime	-1	"1969-12-31 23:59:59"
+ser:F5_ymd_hms:datetime	-30610224000000000	"1000-01-01 00:00:00"
+ser:F5_ymd_hms:datetime	253402300799999999	"9999-12-31 23:59:59"
+ser:F5_ymd_hms:datetime	1796637600000000	"2026-12-07 10:00:00"
+ser:F5_ymd_hms:datetime	951827696000001	"2000-02-29 12:34:56"
+ser:F5_ymd_hms:datetime	-2203891200000000	"1900-03-01 00:00:00"
+ser:F5_ymd_hms:datetime	2147483647999999	"2038-01-19 03:14:07"
+ser:F5_ymd_hms:datetime	1000000	"1970-01-01 00:00:01"
+ser:F5_ymd_hms:datetime	1735689599500000	"2024-12-31 23:59:59"
+ser:F5_ymd_hms:datetime	-11670976371876544	"1600-02-29 06:07:08"
+ser:F5_ymd_hms:datetime	946684799000000	"1999-12-31 23:59:59"
+ser:F6_iso_micro_zulu:datetime	0	"1970-01-01T00:00:00.000000Z"
+ser:F6_iso_micro_zulu:datetime	-1	"1969-12-31T23:59:59.999999Z"
+ser:F6_iso_micro_zulu:datetime	-30610224000000000	"1000-01-01T00:00:00.000000Z"
+ser:F6_iso_micro_zulu:datetime	253402300799999999	"9999-12-31T23:59:59.999999Z"
+ser:F6_iso_micro_zulu:datetime	1796637600000000	"2026-12-07T10:00:00.000000Z"
+ser:F6_iso_micro_zulu:datetime	951827696000001	"2000-02-29T12:34:56.000001Z"
+ser:F6_iso_micro_zulu:datetime	-2203891200000000	"1900-03-01T00:00:00.000000Z"
+ser:F6_iso_micro_zulu:datetime	2147483647999999	"2038-01-19T03:14:07.999999Z"
+ser:F6_iso_micro_zulu:datetime	1000000	"1970-01-01T00:00:01.000000Z"
+ser:F6_iso_micro_zulu:datetime	1735689599500000	"2024-12-31T23:59:59.500000Z"
+ser:F6_iso_micro_zulu:datetime	-11670976371876544	"1600-02-29T06:07:08.123456Z"
+ser:F6_iso_micro_zulu:datetime	946684799000000	"1999-12-31T23:59:59.000000Z"
+ser:F8_cursor:datetime	0	"1970-01-01 00:00:00.000000"
+ser:F8_cursor:datetime	-1	"1969-12-31 23:59:59.999999"
+ser:F8_cursor:datetime	-30610224000000000	"1000-01-01 00:00:00.000000"
+ser:F8_cursor:datetime	253402300799999999	"9999-12-31 23:59:59.999999"
+ser:F8_cursor:datetime	1796637600000000	"2026-12-07 10:00:00.000000"
+ser:F8_cursor:datetime	951827696000001	"2000-02-29 12:34:56.000001"
+ser:F8_cursor:datetime	-2203891200000000	"1900-03-01 00:00:00.000000"
+ser:F8_cursor:datetime	2147483647999999	"2038-01-19 03:14:07.999999"
+ser:F8_cursor:datetime	1000000	"1970-01-01 00:00:01.000000"
+ser:F8_cursor:datetime	1735689599500000	"2024-12-31 23:59:59.500000"
+ser:F8_cursor:datetime	-11670976371876544	"1600-02-29 06:07:08.123456"
+ser:F8_cursor:datetime	946684799000000	"1999-12-31 23:59:59.000000"
+ser:F1_ymd:date	0	"1970-01-01"
+ser:F1_ymd:date	-354285	"1000-01-01"
+ser:F1_ymd:date	2932896	"9999-12-31"
+ser:F1_ymd:date	11016	"2000-02-29"
+ser:F1_ymd:date	-25509	"1900-02-28"
+ser:F1_ymd:date	-25508	"1900-03-01"
+ser:F1_ymd:date	20794	"2026-12-07"
+ser:F1_ymd:date	-1	"1969-12-31"
+ser:F1_ymd:date	47541	"2100-03-01"
+ser:F1_ymd:date	-135081	"1600-02-29"
+ser:F3_date_as_zulu_midnight:date	0	"1970-01-01T00:00:00Z"
+ser:F3_date_as_zulu_midnight:date	-354285	"1000-01-01T00:00:00Z"
+ser:F3_date_as_zulu_midnight:date	2932896	"9999-12-31T00:00:00Z"
+ser:F3_date_as_zulu_midnight:date	11016	"2000-02-29T00:00:00Z"
+ser:F3_date_as_zulu_midnight:date	-25509	"1900-02-28T00:00:00Z"
+ser:F3_date_as_zulu_midnight:date	-25508	"1900-03-01T00:00:00Z"
+ser:F3_date_as_zulu_midnight:date	20794	"2026-12-07T00:00:00Z"
+ser:F3_date_as_zulu_midnight:date	-1	"1969-12-31T00:00:00Z"
+ser:F3_date_as_zulu_midnight:date	47541	"2100-03-01T00:00:00Z"
+ser:F3_date_as_zulu_midnight:date	-135081	"1600-02-29T00:00:00Z"
+ser:json_bool:bool	0	false
+ser:json_bool:bool	1	true
+ser:yes_no:bool	0	"No"
+ser:yes_no:bool	1	"Yes"
+ser:zero_one:bool	0	0
+ser:zero_one:bool	1	1
+ser:decimal_number:decimal:1	0.0	0
+ser:decimal_string:decimal:1	0.0	"0.0"
+ser:decimal_number:decimal:1	12.0	12
+ser:decimal_string:decimal:1	12.0	"12.0"
+ser:decimal_number:decimal:1	12.5	12.5
+ser:decimal_string:decimal:1	12.5	"12.5"
+ser:decimal_number:decimal:1	-0.5	-0.5
+ser:decimal_string:decimal:1	-0.5	"-0.5"
+ser:decimal_number:decimal:1	9999.9	9999.9
+ser:decimal_string:decimal:1	9999.9	"9999.9"
+ser:decimal_number:decimal:1	-9999.9	-9999.9
+ser:decimal_string:decimal:1	-9999.9	"-9999.9"
+ser:decimal_number:decimal:2	0.10	0.1
+ser:decimal_string:decimal:2	0.10	"0.10"
+ser:decimal_number:decimal:1	0.1	0.1
+ser:decimal_string:decimal:1	0.1	"0.1"
+ser:decimal_number:decimal:2	0.01	0.01
+ser:decimal_string:decimal:2	0.01	"0.01"
+ser:decimal_number:decimal:5	0.00001	1.0e-5
+ser:decimal_string:decimal:5	0.00001	"0.00001"
+ser:decimal_number:decimal:4	0.0001	0.0001
+ser:decimal_string:decimal:4	0.0001	"0.0001"
+ser:decimal_number:decimal:0	123456789012345678	1.2345678901234568e+17
+ser:decimal_string:decimal:0	123456789012345678	"123456789012345678"
+ser:decimal_number:decimal:0	999999999999999999	1.0e+18
+ser:decimal_string:decimal:0	999999999999999999	"999999999999999999"
+ser:decimal_number:decimal:0	100000000000000000	1.0e+17
+ser:decimal_string:decimal:0	100000000000000000	"100000000000000000"
+ser:decimal_number:decimal:0	10000000000000000	10000000000000000
+ser:decimal_string:decimal:0	10000000000000000	"10000000000000000"
+ser:decimal_number:decimal:0	1000000000000000	1000000000000000
+ser:decimal_string:decimal:0	1000000000000000	"1000000000000000"
+ser:decimal_number:decimal:2	1234567890123456.78	1234567890123456.8
+ser:decimal_string:decimal:2	1234567890123456.78	"1234567890123456.78"
+ser:decimal_number:decimal:18	0.333333333333333333	0.3333333333333333
+ser:decimal_string:decimal:18	0.333333333333333333	"0.333333333333333333"
+ser:decimal_number:decimal:0	7	7
+ser:decimal_string:decimal:0	7	"7"
+ser:decimal_number:decimal:1	1.5	1.5
+ser:decimal_string:decimal:1	1.5	"1.5"
+ser:decimal_number:decimal:3	2.675	2.675
+ser:decimal_string:decimal:3	2.675	"2.675"
+ser:enum_spelling:enum	""	""
+text:json	""	""
+ser:enum_spelling:enum	"Yes"	"Yes"
+text:json	"Yes"	"Yes"
+ser:enum_spelling:enum	"a/b"	"a\/b"
+text:json	"a/b"	"a\/b"
+ser:enum_spelling:enum	"quote\"back\\slash"	"quote\"back\\slash"
+text:json	"quote\"back\\slash"	"quote\"back\\slash"
+ser:enum_spelling:enum	"tab\tnl\ncr\r"	"tab\tnl\ncr\r"
+text:json	"tab\tnl\ncr\r"	"tab\tnl\ncr\r"
+ser:enum_spelling:enum	"\u0001\u001f\u007f"	"\u0001\u001f"
+text:json	"\u0001\u001f\u007f"	"\u0001\u001f"
+ser:enum_spelling:enum	"\u00e9\u20ac\u4e2d"	"\u00e9\u20ac\u4e2d"
+text:json	"\u00e9\u20ac\u4e2d"	"\u00e9\u20ac\u4e2d"
+ser:enum_spelling:enum	"\ud83d\ude00"	"\ud83d\ude00"
+text:json	"\ud83d\ude00"	"\ud83d\ude00"
+ser:enum_spelling:enum	"\u2028\u2029"	"\u2028\u2029"
+text:json	"\u2028\u2029"	"\u2028\u2029"
+ser:enum_spelling:enum	"<>&'"	"<>&'"
+text:json	"<>&'"	"<>&'"
+ser:enum_spelling:enum	"\u00df"	"\u00df"
+text:json	"\u00df"	"\u00df"
+rule:empty_to_null	""	NULL|null
+rule:empty_to_null	"0"	string|"0"
+rule:empty_to_null	"0.0"	string|"0.0"
+rule:empty_to_null	"  "	string|"  "
+rule:empty_to_null	" a "	string|" a "
+rule:empty_to_null	"\u0000a\u000b\t"	string|"\u0000a\u000b\t"
+rule:empty_to_null	null	NULL|null
+rule:empty_to_null	ABSENT	absent
+rule:empty_to_null	0	integer|0
+rule:empty_to_null	0.0	double|0
+rule:empty_to_null	-0.0	double|-0
+rule:empty_to_null	1	integer|1
+rule:empty_to_null	2.7	double|2.7
+rule:empty_to_null	-2.7	double|-2.7
+rule:empty_to_null	2.5	double|2.5
+rule:empty_to_null	-2.5	double|-2.5
+rule:empty_to_null	"2.7"	string|"2.7"
+rule:empty_to_null	" 2.7 "	string|" 2.7 "
+rule:empty_to_null	"2.7abc"	string|"2.7abc"
+rule:empty_to_null	"abc"	string|"abc"
+rule:empty_to_null	true	boolean|true
+rule:empty_to_null	false	boolean|false
+rule:empty_to_null	[]	array|[]
+rule:empty_to_null	[""]	array|[null]
+rule:empty_to_null	{"a":""}	array|{"a":null}
+rule:empty_to_null	1e300	double|1.0e+300
+rule:empty_to_null	9.5e18	double|9.5e+18
+rule:empty_to_null	-9.3e18	double|-9.3e+18
+rule:empty_to_null	"9223372036854775807"	string|"9223372036854775807"
+rule:empty_to_null	"9223372036854775808"	string|"9223372036854775808"
+rule:empty_to_null	"1e3"	string|"1e3"
+rule:empty_to_null	"1."	string|"1."
+rule:empty_to_null	".5"	string|".5"
+rule:empty_to_null	"."	string|"."
+rule:empty_to_null	"0x1A"	string|"0x1A"
+rule:empty_to_null	"5"	string|"5"
+rule:empty_to_null	"-5"	string|"-5"
+rule:empty_to_null	"10"	string|"10"
+rule:empty_to_null	"9999"	string|"9999"
+rule:empty_to_null	"01"	string|"01"
+rule:empty_to_null	"1 "	string|"1 "
+rule:empty_to_null	" 1"	string|" 1"
+rule:empty_to_null	1.0	double|1
+rule:empty_to_null	"1.0"	string|"1.0"
+rule:empty_to_null	"1"	string|"1"
+rule:empty_to_null	"abcd"	string|"abcd"
+rule:empty_to_null	"日本語x"	string|"\u65e5\u672c\u8a9ex"
+rule:trim	""	string|""
+rule:trim	"0"	string|"0"
+rule:trim	"0.0"	string|"0.0"
+rule:trim	"  "	string|""
+rule:trim	" a "	string|"a"
+rule:trim	"\u0000a\u000b\t"	string|"a"
+rule:trim	null	NULL|null
+rule:trim	ABSENT	absent
+rule:trim	0	ERR:bad_input
+rule:trim	0.0	ERR:bad_input
+rule:trim	-0.0	ERR:bad_input
+rule:trim	1	ERR:bad_input
+rule:trim	2.7	ERR:bad_input
+rule:trim	-2.7	ERR:bad_input
+rule:trim	2.5	ERR:bad_input
+rule:trim	-2.5	ERR:bad_input
+rule:trim	"2.7"	string|"2.7"
+rule:trim	" 2.7 "	string|"2.7"
+rule:trim	"2.7abc"	string|"2.7abc"
+rule:trim	"abc"	string|"abc"
+rule:trim	true	ERR:bad_input
+rule:trim	false	ERR:bad_input
+rule:trim	[]	ERR:bad_input
+rule:trim	[""]	ERR:bad_input
+rule:trim	{"a":""}	ERR:bad_input
+rule:trim	1e300	ERR:bad_input
+rule:trim	9.5e18	ERR:bad_input
+rule:trim	-9.3e18	ERR:bad_input
+rule:trim	"9223372036854775807"	string|"9223372036854775807"
+rule:trim	"9223372036854775808"	string|"9223372036854775808"
+rule:trim	"1e3"	string|"1e3"
+rule:trim	"1."	string|"1."
+rule:trim	".5"	string|".5"
+rule:trim	"."	string|"."
+rule:trim	"0x1A"	string|"0x1A"
+rule:trim	"5"	string|"5"
+rule:trim	"-5"	string|"-5"
+rule:trim	"10"	string|"10"
+rule:trim	"9999"	string|"9999"
+rule:trim	"01"	string|"01"
+rule:trim	"1 "	string|"1"
+rule:trim	" 1"	string|"1"
+rule:trim	1.0	ERR:bad_input
+rule:trim	"1.0"	string|"1.0"
+rule:trim	"1"	string|"1"
+rule:trim	"abcd"	string|"abcd"
+rule:trim	"日本語x"	string|"\u65e5\u672c\u8a9ex"
+rule:floor	""	ERR:not_numeric
+rule:floor	"0"	integer|0
+rule:floor	"0.0"	integer|0
+rule:floor	"  "	ERR:not_numeric
+rule:floor	" a "	ERR:not_numeric
+rule:floor	"\u0000a\u000b\t"	ERR:not_numeric
+rule:floor	null	NULL|null
+rule:floor	ABSENT	absent
+rule:floor	0	integer|0
+rule:floor	0.0	integer|0
+rule:floor	-0.0	integer|0
+rule:floor	1	integer|1
+rule:floor	2.7	integer|2
+rule:floor	-2.7	integer|-3
+rule:floor	2.5	integer|2
+rule:floor	-2.5	integer|-3
+rule:floor	"2.7"	integer|2
+rule:floor	" 2.7 "	integer|2
+rule:floor	"2.7abc"	ERR:not_numeric
+rule:floor	"abc"	ERR:not_numeric
+rule:floor	true	ERR:not_numeric
+rule:floor	false	ERR:not_numeric
+rule:floor	[]	ERR:not_numeric
+rule:floor	[""]	ERR:not_numeric
+rule:floor	{"a":""}	ERR:not_numeric
+rule:floor	1e300	ERR:out_of_range
+rule:floor	9.5e18	ERR:out_of_range
+rule:floor	-9.3e18	ERR:out_of_range
+rule:floor	"9223372036854775807"	ERR:out_of_range
+rule:floor	"9223372036854775808"	ERR:out_of_range
+rule:floor	"1e3"	integer|1000
+rule:floor	"1."	integer|1
+rule:floor	".5"	integer|0
+rule:floor	"."	ERR:not_numeric
+rule:floor	"0x1A"	ERR:not_numeric
+rule:floor	"5"	integer|5
+rule:floor	"-5"	integer|-5
+rule:floor	"10"	integer|10
+rule:floor	"9999"	integer|9999
+rule:floor	"01"	integer|1
+rule:floor	"1 "	integer|1
+rule:floor	" 1"	integer|1
+rule:floor	1.0	integer|1
+rule:floor	"1.0"	integer|1
+rule:floor	"1"	integer|1
+rule:floor	"abcd"	ERR:not_numeric
+rule:floor	"日本語x"	ERR:not_numeric
+rule:clamp(1,5000)	""	ERR:not_int
+rule:clamp(1,5000)	"0"	integer|1
+rule:clamp(1,5000)	"0.0"	ERR:not_int
+rule:clamp(1,5000)	"  "	ERR:not_int
+rule:clamp(1,5000)	" a "	ERR:not_int
+rule:clamp(1,5000)	"\u0000a\u000b\t"	ERR:not_int
+rule:clamp(1,5000)	null	NULL|null
+rule:clamp(1,5000)	ABSENT	absent
+rule:clamp(1,5000)	0	integer|1
+rule:clamp(1,5000)	0.0	ERR:not_int
+rule:clamp(1,5000)	-0.0	ERR:not_int
+rule:clamp(1,5000)	1	integer|1
+rule:clamp(1,5000)	2.7	ERR:not_int
+rule:clamp(1,5000)	-2.7	ERR:not_int
+rule:clamp(1,5000)	2.5	ERR:not_int
+rule:clamp(1,5000)	-2.5	ERR:not_int
+rule:clamp(1,5000)	"2.7"	ERR:not_int
+rule:clamp(1,5000)	" 2.7 "	ERR:not_int
+rule:clamp(1,5000)	"2.7abc"	ERR:not_int
+rule:clamp(1,5000)	"abc"	ERR:not_int
+rule:clamp(1,5000)	true	ERR:not_int
+rule:clamp(1,5000)	false	ERR:not_int
+rule:clamp(1,5000)	[]	ERR:not_int
+rule:clamp(1,5000)	[""]	ERR:not_int
+rule:clamp(1,5000)	{"a":""}	ERR:not_int
+rule:clamp(1,5000)	1e300	ERR:not_int
+rule:clamp(1,5000)	9.5e18	ERR:not_int
+rule:clamp(1,5000)	-9.3e18	ERR:not_int
+rule:clamp(1,5000)	"9223372036854775807"	integer|5000
+rule:clamp(1,5000)	"9223372036854775808"	integer|5000
+rule:clamp(1,5000)	"1e3"	ERR:not_int
+rule:clamp(1,5000)	"1."	ERR:not_int
+rule:clamp(1,5000)	".5"	ERR:not_int
+rule:clamp(1,5000)	"."	ERR:not_int
+rule:clamp(1,5000)	"0x1A"	ERR:not_int
+rule:clamp(1,5000)	"5"	integer|5
+rule:clamp(1,5000)	"-5"	integer|1
+rule:clamp(1,5000)	"10"	integer|10
+rule:clamp(1,5000)	"9999"	integer|5000
+rule:clamp(1,5000)	"01"	integer|1
+rule:clamp(1,5000)	"1 "	ERR:not_int
+rule:clamp(1,5000)	" 1"	ERR:not_int
+rule:clamp(1,5000)	1.0	ERR:not_int
+rule:clamp(1,5000)	"1.0"	ERR:not_int
+rule:clamp(1,5000)	"1"	integer|1
+rule:clamp(1,5000)	"abcd"	ERR:not_int
+rule:clamp(1,5000)	"日本語x"	ERR:not_int
+rule:max_len(3)	""	string|""
+rule:max_len(3)	"0"	string|"0"
+rule:max_len(3)	"0.0"	string|"0.0"
+rule:max_len(3)	"  "	string|"  "
+rule:max_len(3)	" a "	string|" a "
+rule:max_len(3)	"\u0000a\u000b\t"	ERR:too_long
+rule:max_len(3)	null	NULL|null
+rule:max_len(3)	ABSENT	absent
+rule:max_len(3)	0	integer|0
+rule:max_len(3)	0.0	double|0
+rule:max_len(3)	-0.0	double|-0
+rule:max_len(3)	1	integer|1
+rule:max_len(3)	2.7	double|2.7
+rule:max_len(3)	-2.7	double|-2.7
+rule:max_len(3)	2.5	double|2.5
+rule:max_len(3)	-2.5	double|-2.5
+rule:max_len(3)	"2.7"	string|"2.7"
+rule:max_len(3)	" 2.7 "	ERR:too_long
+rule:max_len(3)	"2.7abc"	ERR:too_long
+rule:max_len(3)	"abc"	string|"abc"
+rule:max_len(3)	true	boolean|true
+rule:max_len(3)	false	boolean|false
+rule:max_len(3)	[]	array|[]
+rule:max_len(3)	[""]	array|[""]
+rule:max_len(3)	{"a":""}	array|{"a":""}
+rule:max_len(3)	1e300	double|1.0e+300
+rule:max_len(3)	9.5e18	double|9.5e+18
+rule:max_len(3)	-9.3e18	double|-9.3e+18
+rule:max_len(3)	"9223372036854775807"	ERR:too_long
+rule:max_len(3)	"9223372036854775808"	ERR:too_long
+rule:max_len(3)	"1e3"	string|"1e3"
+rule:max_len(3)	"1."	string|"1."
+rule:max_len(3)	".5"	string|".5"
+rule:max_len(3)	"."	string|"."
+rule:max_len(3)	"0x1A"	ERR:too_long
+rule:max_len(3)	"5"	string|"5"
+rule:max_len(3)	"-5"	string|"-5"
+rule:max_len(3)	"10"	string|"10"
+rule:max_len(3)	"9999"	ERR:too_long
+rule:max_len(3)	"01"	string|"01"
+rule:max_len(3)	"1 "	string|"1 "
+rule:max_len(3)	" 1"	string|" 1"
+rule:max_len(3)	1.0	double|1
+rule:max_len(3)	"1.0"	string|"1.0"
+rule:max_len(3)	"1"	string|"1"
+rule:max_len(3)	"abcd"	ERR:too_long
+rule:max_len(3)	"日本語x"	ERR:too_long
+rule:default(50)	""	string|""
+rule:default(50)	"0"	string|"0"
+rule:default(50)	"0.0"	string|"0.0"
+rule:default(50)	"  "	string|"  "
+rule:default(50)	" a "	string|" a "
+rule:default(50)	"\u0000a\u000b\t"	string|"\u0000a\u000b\t"
+rule:default(50)	null	integer|50
+rule:default(50)	ABSENT	integer|50
+rule:default(50)	0	integer|0
+rule:default(50)	0.0	double|0
+rule:default(50)	-0.0	double|-0
+rule:default(50)	1	integer|1
+rule:default(50)	2.7	double|2.7
+rule:default(50)	-2.7	double|-2.7
+rule:default(50)	2.5	double|2.5
+rule:default(50)	-2.5	double|-2.5
+rule:default(50)	"2.7"	string|"2.7"
+rule:default(50)	" 2.7 "	string|" 2.7 "
+rule:default(50)	"2.7abc"	string|"2.7abc"
+rule:default(50)	"abc"	string|"abc"
+rule:default(50)	true	boolean|true
+rule:default(50)	false	boolean|false
+rule:default(50)	[]	array|[]
+rule:default(50)	[""]	array|[""]
+rule:default(50)	{"a":""}	array|{"a":""}
+rule:default(50)	1e300	double|1.0e+300
+rule:default(50)	9.5e18	double|9.5e+18
+rule:default(50)	-9.3e18	double|-9.3e+18
+rule:default(50)	"9223372036854775807"	string|"9223372036854775807"
+rule:default(50)	"9223372036854775808"	string|"9223372036854775808"
+rule:default(50)	"1e3"	string|"1e3"
+rule:default(50)	"1."	string|"1."
+rule:default(50)	".5"	string|".5"
+rule:default(50)	"."	string|"."
+rule:default(50)	"0x1A"	string|"0x1A"
+rule:default(50)	"5"	string|"5"
+rule:default(50)	"-5"	string|"-5"
+rule:default(50)	"10"	string|"10"
+rule:default(50)	"9999"	string|"9999"
+rule:default(50)	"01"	string|"01"
+rule:default(50)	"1 "	string|"1 "
+rule:default(50)	" 1"	string|" 1"
+rule:default(50)	1.0	double|1
+rule:default(50)	"1.0"	string|"1.0"
+rule:default(50)	"1"	string|"1"
+rule:default(50)	"abcd"	string|"abcd"
+rule:default(50)	"日本語x"	string|"\u65e5\u672c\u8a9ex"
+rule:php_empty_to_null	""	NULL|null
+rule:php_empty_to_null	"0"	NULL|null
+rule:php_empty_to_null	"0.0"	string|"0.0"
+rule:php_empty_to_null	"  "	string|"  "
+rule:php_empty_to_null	" a "	string|" a "
+rule:php_empty_to_null	"\u0000a\u000b\t"	string|"\u0000a\u000b\t"
+rule:php_empty_to_null	null	NULL|null
+rule:php_empty_to_null	ABSENT	absent
+rule:php_empty_to_null	0	NULL|null
+rule:php_empty_to_null	0.0	NULL|null
+rule:php_empty_to_null	-0.0	NULL|null
+rule:php_empty_to_null	1	integer|1
+rule:php_empty_to_null	2.7	double|2.7
+rule:php_empty_to_null	-2.7	double|-2.7
+rule:php_empty_to_null	2.5	double|2.5
+rule:php_empty_to_null	-2.5	double|-2.5
+rule:php_empty_to_null	"2.7"	string|"2.7"
+rule:php_empty_to_null	" 2.7 "	string|" 2.7 "
+rule:php_empty_to_null	"2.7abc"	string|"2.7abc"
+rule:php_empty_to_null	"abc"	string|"abc"
+rule:php_empty_to_null	true	boolean|true
+rule:php_empty_to_null	false	NULL|null
+rule:php_empty_to_null	[]	NULL|null
+rule:php_empty_to_null	[""]	array|[""]
+rule:php_empty_to_null	{"a":""}	array|{"a":""}
+rule:php_empty_to_null	1e300	double|1.0e+300
+rule:php_empty_to_null	9.5e18	double|9.5e+18
+rule:php_empty_to_null	-9.3e18	double|-9.3e+18
+rule:php_empty_to_null	"9223372036854775807"	string|"9223372036854775807"
+rule:php_empty_to_null	"9223372036854775808"	string|"9223372036854775808"
+rule:php_empty_to_null	"1e3"	string|"1e3"
+rule:php_empty_to_null	"1."	string|"1."
+rule:php_empty_to_null	".5"	string|".5"
+rule:php_empty_to_null	"."	string|"."
+rule:php_empty_to_null	"0x1A"	string|"0x1A"
+rule:php_empty_to_null	"5"	string|"5"
+rule:php_empty_to_null	"-5"	string|"-5"
+rule:php_empty_to_null	"10"	string|"10"
+rule:php_empty_to_null	"9999"	string|"9999"
+rule:php_empty_to_null	"01"	string|"01"
+rule:php_empty_to_null	"1 "	string|"1 "
+rule:php_empty_to_null	" 1"	string|" 1"
+rule:php_empty_to_null	1.0	double|1
+rule:php_empty_to_null	"1.0"	string|"1.0"
+rule:php_empty_to_null	"1"	string|"1"
+rule:php_empty_to_null	"abcd"	string|"abcd"
+rule:php_empty_to_null	"日本語x"	string|"\u65e5\u672c\u8a9ex"
+rule:php_loose_eq(1)	""	boolean|false
+rule:php_loose_eq(1)	"0"	boolean|false
+rule:php_loose_eq(1)	"0.0"	boolean|false
+rule:php_loose_eq(1)	"  "	boolean|false
+rule:php_loose_eq(1)	" a "	boolean|false
+rule:php_loose_eq(1)	"\u0000a\u000b\t"	boolean|false
+rule:php_loose_eq(1)	null	boolean|false
+rule:php_loose_eq(1)	ABSENT	boolean|false
+rule:php_loose_eq(1)	0	boolean|false
+rule:php_loose_eq(1)	0.0	boolean|false
+rule:php_loose_eq(1)	-0.0	boolean|false
+rule:php_loose_eq(1)	1	boolean|true
+rule:php_loose_eq(1)	2.7	boolean|false
+rule:php_loose_eq(1)	-2.7	boolean|false
+rule:php_loose_eq(1)	2.5	boolean|false
+rule:php_loose_eq(1)	-2.5	boolean|false
+rule:php_loose_eq(1)	"2.7"	boolean|false
+rule:php_loose_eq(1)	" 2.7 "	boolean|false
+rule:php_loose_eq(1)	"2.7abc"	boolean|false
+rule:php_loose_eq(1)	"abc"	boolean|false
+rule:php_loose_eq(1)	true	boolean|true
+rule:php_loose_eq(1)	false	boolean|false
+rule:php_loose_eq(1)	[]	boolean|false
+rule:php_loose_eq(1)	[""]	boolean|false
+rule:php_loose_eq(1)	{"a":""}	boolean|false
+rule:php_loose_eq(1)	1e300	boolean|false
+rule:php_loose_eq(1)	9.5e18	boolean|false
+rule:php_loose_eq(1)	-9.3e18	boolean|false
+rule:php_loose_eq(1)	"9223372036854775807"	boolean|false
+rule:php_loose_eq(1)	"9223372036854775808"	boolean|false
+rule:php_loose_eq(1)	"1e3"	boolean|false
+rule:php_loose_eq(1)	"1."	boolean|true
+rule:php_loose_eq(1)	".5"	boolean|false
+rule:php_loose_eq(1)	"."	boolean|false
+rule:php_loose_eq(1)	"0x1A"	boolean|false
+rule:php_loose_eq(1)	"5"	boolean|false
+rule:php_loose_eq(1)	"-5"	boolean|false
+rule:php_loose_eq(1)	"10"	boolean|false
+rule:php_loose_eq(1)	"9999"	boolean|false
+rule:php_loose_eq(1)	"01"	boolean|true
+rule:php_loose_eq(1)	"1 "	boolean|true
+rule:php_loose_eq(1)	" 1"	boolean|true
+rule:php_loose_eq(1)	1.0	boolean|true
+rule:php_loose_eq(1)	"1.0"	boolean|true
+rule:php_loose_eq(1)	"1"	boolean|true
+rule:php_loose_eq(1)	"abcd"	boolean|false
+rule:php_loose_eq(1)	"日本語x"	boolean|false
+rule:php_loose_eq(0)	""	boolean|false
+rule:php_loose_eq(0)	"0"	boolean|true
+rule:php_loose_eq(0)	"0.0"	boolean|true
+rule:php_loose_eq(0)	"  "	boolean|false
+rule:php_loose_eq(0)	" a "	boolean|false
+rule:php_loose_eq(0)	"\u0000a\u000b\t"	boolean|false
+rule:php_loose_eq(0)	null	boolean|true
+rule:php_loose_eq(0)	ABSENT	boolean|false
+rule:php_loose_eq(0)	0	boolean|true
+rule:php_loose_eq(0)	0.0	boolean|true
+rule:php_loose_eq(0)	-0.0	boolean|true
+rule:php_loose_eq(0)	1	boolean|false
+rule:php_loose_eq(0)	2.7	boolean|false
+rule:php_loose_eq(0)	-2.7	boolean|false
+rule:php_loose_eq(0)	2.5	boolean|false
+rule:php_loose_eq(0)	-2.5	boolean|false
+rule:php_loose_eq(0)	"2.7"	boolean|false
+rule:php_loose_eq(0)	" 2.7 "	boolean|false
+rule:php_loose_eq(0)	"2.7abc"	boolean|false
+rule:php_loose_eq(0)	"abc"	boolean|false
+rule:php_loose_eq(0)	true	boolean|false
+rule:php_loose_eq(0)	false	boolean|true
+rule:php_loose_eq(0)	[]	boolean|false
+rule:php_loose_eq(0)	[""]	boolean|false
+rule:php_loose_eq(0)	{"a":""}	boolean|false
+rule:php_loose_eq(0)	1e300	boolean|false
+rule:php_loose_eq(0)	9.5e18	boolean|false
+rule:php_loose_eq(0)	-9.3e18	boolean|false
+rule:php_loose_eq(0)	"9223372036854775807"	boolean|false
+rule:php_loose_eq(0)	"9223372036854775808"	boolean|false
+rule:php_loose_eq(0)	"1e3"	boolean|false
+rule:php_loose_eq(0)	"1."	boolean|false
+rule:php_loose_eq(0)	".5"	boolean|false
+rule:php_loose_eq(0)	"."	boolean|false
+rule:php_loose_eq(0)	"0x1A"	boolean|false
+rule:php_loose_eq(0)	"5"	boolean|false
+rule:php_loose_eq(0)	"-5"	boolean|false
+rule:php_loose_eq(0)	"10"	boolean|false
+rule:php_loose_eq(0)	"9999"	boolean|false
+rule:php_loose_eq(0)	"01"	boolean|false
+rule:php_loose_eq(0)	"1 "	boolean|false
+rule:php_loose_eq(0)	" 1"	boolean|false
+rule:php_loose_eq(0)	1.0	boolean|false
+rule:php_loose_eq(0)	"1.0"	boolean|false
+rule:php_loose_eq(0)	"1"	boolean|false
+rule:php_loose_eq(0)	"abcd"	boolean|false
+rule:php_loose_eq(0)	"日本語x"	boolean|false
+rule:php_loose_eq("1")	""	boolean|false
+rule:php_loose_eq("1")	"0"	boolean|false
+rule:php_loose_eq("1")	"0.0"	boolean|false
+rule:php_loose_eq("1")	"  "	boolean|false
+rule:php_loose_eq("1")	" a "	boolean|false
+rule:php_loose_eq("1")	"\u0000a\u000b\t"	boolean|false
+rule:php_loose_eq("1")	null	boolean|false
+rule:php_loose_eq("1")	ABSENT	boolean|false
+rule:php_loose_eq("1")	0	boolean|false
+rule:php_loose_eq("1")	0.0	boolean|false
+rule:php_loose_eq("1")	-0.0	boolean|false
+rule:php_loose_eq("1")	1	boolean|true
+rule:php_loose_eq("1")	2.7	boolean|false
+rule:php_loose_eq("1")	-2.7	boolean|false
+rule:php_loose_eq("1")	2.5	boolean|false
+rule:php_loose_eq("1")	-2.5	boolean|false
+rule:php_loose_eq("1")	"2.7"	boolean|false
+rule:php_loose_eq("1")	" 2.7 "	boolean|false
+rule:php_loose_eq("1")	"2.7abc"	boolean|false
+rule:php_loose_eq("1")	"abc"	boolean|false
+rule:php_loose_eq("1")	true	boolean|true
+rule:php_loose_eq("1")	false	boolean|false
+rule:php_loose_eq("1")	[]	boolean|false
+rule:php_loose_eq("1")	[""]	boolean|false
+rule:php_loose_eq("1")	{"a":""}	boolean|false
+rule:php_loose_eq("1")	1e300	boolean|false
+rule:php_loose_eq("1")	9.5e18	boolean|false
+rule:php_loose_eq("1")	-9.3e18	boolean|false
+rule:php_loose_eq("1")	"9223372036854775807"	boolean|false
+rule:php_loose_eq("1")	"9223372036854775808"	boolean|false
+rule:php_loose_eq("1")	"1e3"	boolean|false
+rule:php_loose_eq("1")	"1."	boolean|true
+rule:php_loose_eq("1")	".5"	boolean|false
+rule:php_loose_eq("1")	"."	boolean|false
+rule:php_loose_eq("1")	"0x1A"	boolean|false
+rule:php_loose_eq("1")	"5"	boolean|false
+rule:php_loose_eq("1")	"-5"	boolean|false
+rule:php_loose_eq("1")	"10"	boolean|false
+rule:php_loose_eq("1")	"9999"	boolean|false
+rule:php_loose_eq("1")	"01"	boolean|true
+rule:php_loose_eq("1")	"1 "	boolean|true
+rule:php_loose_eq("1")	" 1"	boolean|true
+rule:php_loose_eq("1")	1.0	boolean|true
+rule:php_loose_eq("1")	"1.0"	boolean|true
+rule:php_loose_eq("1")	"1"	boolean|true
+rule:php_loose_eq("1")	"abcd"	boolean|false
+rule:php_loose_eq("1")	"日本語x"	boolean|false
+rule:php_loose_eq("")	""	boolean|true
+rule:php_loose_eq("")	"0"	boolean|false
+rule:php_loose_eq("")	"0.0"	boolean|false
+rule:php_loose_eq("")	"  "	boolean|false
+rule:php_loose_eq("")	" a "	boolean|false
+rule:php_loose_eq("")	"\u0000a\u000b\t"	boolean|false
+rule:php_loose_eq("")	null	boolean|true
+rule:php_loose_eq("")	ABSENT	boolean|false
+rule:php_loose_eq("")	0	boolean|false
+rule:php_loose_eq("")	0.0	boolean|false
+rule:php_loose_eq("")	-0.0	boolean|false
+rule:php_loose_eq("")	1	boolean|false
+rule:php_loose_eq("")	2.7	boolean|false
+rule:php_loose_eq("")	-2.7	boolean|false
+rule:php_loose_eq("")	2.5	boolean|false
+rule:php_loose_eq("")	-2.5	boolean|false
+rule:php_loose_eq("")	"2.7"	boolean|false
+rule:php_loose_eq("")	" 2.7 "	boolean|false
+rule:php_loose_eq("")	"2.7abc"	boolean|false
+rule:php_loose_eq("")	"abc"	boolean|false
+rule:php_loose_eq("")	true	boolean|false
+rule:php_loose_eq("")	false	boolean|true
+rule:php_loose_eq("")	[]	boolean|false
+rule:php_loose_eq("")	[""]	boolean|false
+rule:php_loose_eq("")	{"a":""}	boolean|false
+rule:php_loose_eq("")	1e300	boolean|false
+rule:php_loose_eq("")	9.5e18	boolean|false
+rule:php_loose_eq("")	-9.3e18	boolean|false
+rule:php_loose_eq("")	"9223372036854775807"	boolean|false
+rule:php_loose_eq("")	"9223372036854775808"	boolean|false
+rule:php_loose_eq("")	"1e3"	boolean|false
+rule:php_loose_eq("")	"1."	boolean|false
+rule:php_loose_eq("")	".5"	boolean|false
+rule:php_loose_eq("")	"."	boolean|false
+rule:php_loose_eq("")	"0x1A"	boolean|false
+rule:php_loose_eq("")	"5"	boolean|false
+rule:php_loose_eq("")	"-5"	boolean|false
+rule:php_loose_eq("")	"10"	boolean|false
+rule:php_loose_eq("")	"9999"	boolean|false
+rule:php_loose_eq("")	"01"	boolean|false
+rule:php_loose_eq("")	"1 "	boolean|false
+rule:php_loose_eq("")	" 1"	boolean|false
+rule:php_loose_eq("")	1.0	boolean|false
+rule:php_loose_eq("")	"1.0"	boolean|false
+rule:php_loose_eq("")	"1"	boolean|false
+rule:php_loose_eq("")	"abcd"	boolean|false
+rule:php_loose_eq("")	"日本語x"	boolean|false
+rule:php_loose_eq(null)	""	boolean|true
+rule:php_loose_eq(null)	"0"	boolean|false
+rule:php_loose_eq(null)	"0.0"	boolean|false
+rule:php_loose_eq(null)	"  "	boolean|false
+rule:php_loose_eq(null)	" a "	boolean|false
+rule:php_loose_eq(null)	"\u0000a\u000b\t"	boolean|false
+rule:php_loose_eq(null)	null	boolean|true
+rule:php_loose_eq(null)	ABSENT	boolean|false
+rule:php_loose_eq(null)	0	boolean|true
+rule:php_loose_eq(null)	0.0	boolean|true
+rule:php_loose_eq(null)	-0.0	boolean|true
+rule:php_loose_eq(null)	1	boolean|false
+rule:php_loose_eq(null)	2.7	boolean|false
+rule:php_loose_eq(null)	-2.7	boolean|false
+rule:php_loose_eq(null)	2.5	boolean|false
+rule:php_loose_eq(null)	-2.5	boolean|false
+rule:php_loose_eq(null)	"2.7"	boolean|false
+rule:php_loose_eq(null)	" 2.7 "	boolean|false
+rule:php_loose_eq(null)	"2.7abc"	boolean|false
+rule:php_loose_eq(null)	"abc"	boolean|false
+rule:php_loose_eq(null)	true	boolean|false
+rule:php_loose_eq(null)	false	boolean|true
+rule:php_loose_eq(null)	[]	boolean|true
+rule:php_loose_eq(null)	[""]	boolean|false
+rule:php_loose_eq(null)	{"a":""}	boolean|false
+rule:php_loose_eq(null)	1e300	boolean|false
+rule:php_loose_eq(null)	9.5e18	boolean|false
+rule:php_loose_eq(null)	-9.3e18	boolean|false
+rule:php_loose_eq(null)	"9223372036854775807"	boolean|false
+rule:php_loose_eq(null)	"9223372036854775808"	boolean|false
+rule:php_loose_eq(null)	"1e3"	boolean|false
+rule:php_loose_eq(null)	"1."	boolean|false
+rule:php_loose_eq(null)	".5"	boolean|false
+rule:php_loose_eq(null)	"."	boolean|false
+rule:php_loose_eq(null)	"0x1A"	boolean|false
+rule:php_loose_eq(null)	"5"	boolean|false
+rule:php_loose_eq(null)	"-5"	boolean|false
+rule:php_loose_eq(null)	"10"	boolean|false
+rule:php_loose_eq(null)	"9999"	boolean|false
+rule:php_loose_eq(null)	"01"	boolean|false
+rule:php_loose_eq(null)	"1 "	boolean|false
+rule:php_loose_eq(null)	" 1"	boolean|false
+rule:php_loose_eq(null)	1.0	boolean|false
+rule:php_loose_eq(null)	"1.0"	boolean|false
+rule:php_loose_eq(null)	"1"	boolean|false
+rule:php_loose_eq(null)	"abcd"	boolean|false
+rule:php_loose_eq(null)	"日本語x"	boolean|false
+rule:php_loose_eq(true)	""	boolean|false
+rule:php_loose_eq(true)	"0"	boolean|false
+rule:php_loose_eq(true)	"0.0"	boolean|true
+rule:php_loose_eq(true)	"  "	boolean|true
+rule:php_loose_eq(true)	" a "	boolean|true
+rule:php_loose_eq(true)	"\u0000a\u000b\t"	boolean|true
+rule:php_loose_eq(true)	null	boolean|false
+rule:php_loose_eq(true)	ABSENT	boolean|false
+rule:php_loose_eq(true)	0	boolean|false
+rule:php_loose_eq(true)	0.0	boolean|false
+rule:php_loose_eq(true)	-0.0	boolean|false
+rule:php_loose_eq(true)	1	boolean|true
+rule:php_loose_eq(true)	2.7	boolean|true
+rule:php_loose_eq(true)	-2.7	boolean|true
+rule:php_loose_eq(true)	2.5	boolean|true
+rule:php_loose_eq(true)	-2.5	boolean|true
+rule:php_loose_eq(true)	"2.7"	boolean|true
+rule:php_loose_eq(true)	" 2.7 "	boolean|true
+rule:php_loose_eq(true)	"2.7abc"	boolean|true
+rule:php_loose_eq(true)	"abc"	boolean|true
+rule:php_loose_eq(true)	true	boolean|true
+rule:php_loose_eq(true)	false	boolean|false
+rule:php_loose_eq(true)	[]	boolean|false
+rule:php_loose_eq(true)	[""]	boolean|true
+rule:php_loose_eq(true)	{"a":""}	boolean|true
+rule:php_loose_eq(true)	1e300	boolean|true
+rule:php_loose_eq(true)	9.5e18	boolean|true
+rule:php_loose_eq(true)	-9.3e18	boolean|true
+rule:php_loose_eq(true)	"9223372036854775807"	boolean|true
+rule:php_loose_eq(true)	"9223372036854775808"	boolean|true
+rule:php_loose_eq(true)	"1e3"	boolean|true
+rule:php_loose_eq(true)	"1."	boolean|true
+rule:php_loose_eq(true)	".5"	boolean|true
+rule:php_loose_eq(true)	"."	boolean|true
+rule:php_loose_eq(true)	"0x1A"	boolean|true
+rule:php_loose_eq(true)	"5"	boolean|true
+rule:php_loose_eq(true)	"-5"	boolean|true
+rule:php_loose_eq(true)	"10"	boolean|true
+rule:php_loose_eq(true)	"9999"	boolean|true
+rule:php_loose_eq(true)	"01"	boolean|true
+rule:php_loose_eq(true)	"1 "	boolean|true
+rule:php_loose_eq(true)	" 1"	boolean|true
+rule:php_loose_eq(true)	1.0	boolean|true
+rule:php_loose_eq(true)	"1.0"	boolean|true
+rule:php_loose_eq(true)	"1"	boolean|true
+rule:php_loose_eq(true)	"abcd"	boolean|true
+rule:php_loose_eq(true)	"日本語x"	boolean|true
+rule:php_loose_eq("abc")	""	boolean|false
+rule:php_loose_eq("abc")	"0"	boolean|false
+rule:php_loose_eq("abc")	"0.0"	boolean|false
+rule:php_loose_eq("abc")	"  "	boolean|false
+rule:php_loose_eq("abc")	" a "	boolean|false
+rule:php_loose_eq("abc")	"\u0000a\u000b\t"	boolean|false
+rule:php_loose_eq("abc")	null	boolean|false
+rule:php_loose_eq("abc")	ABSENT	boolean|false
+rule:php_loose_eq("abc")	0	boolean|false
+rule:php_loose_eq("abc")	0.0	boolean|false
+rule:php_loose_eq("abc")	-0.0	boolean|false
+rule:php_loose_eq("abc")	1	boolean|false
+rule:php_loose_eq("abc")	2.7	boolean|false
+rule:php_loose_eq("abc")	-2.7	boolean|false
+rule:php_loose_eq("abc")	2.5	boolean|false
+rule:php_loose_eq("abc")	-2.5	boolean|false
+rule:php_loose_eq("abc")	"2.7"	boolean|false
+rule:php_loose_eq("abc")	" 2.7 "	boolean|false
+rule:php_loose_eq("abc")	"2.7abc"	boolean|false
+rule:php_loose_eq("abc")	"abc"	boolean|true
+rule:php_loose_eq("abc")	true	boolean|true
+rule:php_loose_eq("abc")	false	boolean|false
+rule:php_loose_eq("abc")	[]	boolean|false
+rule:php_loose_eq("abc")	[""]	boolean|false
+rule:php_loose_eq("abc")	{"a":""}	boolean|false
+rule:php_loose_eq("abc")	1e300	boolean|false
+rule:php_loose_eq("abc")	9.5e18	boolean|false
+rule:php_loose_eq("abc")	-9.3e18	boolean|false
+rule:php_loose_eq("abc")	"9223372036854775807"	boolean|false
+rule:php_loose_eq("abc")	"9223372036854775808"	boolean|false
+rule:php_loose_eq("abc")	"1e3"	boolean|false
+rule:php_loose_eq("abc")	"1."	boolean|false
+rule:php_loose_eq("abc")	".5"	boolean|false
+rule:php_loose_eq("abc")	"."	boolean|false
+rule:php_loose_eq("abc")	"0x1A"	boolean|false
+rule:php_loose_eq("abc")	"5"	boolean|false
+rule:php_loose_eq("abc")	"-5"	boolean|false
+rule:php_loose_eq("abc")	"10"	boolean|false
+rule:php_loose_eq("abc")	"9999"	boolean|false
+rule:php_loose_eq("abc")	"01"	boolean|false
+rule:php_loose_eq("abc")	"1 "	boolean|false
+rule:php_loose_eq("abc")	" 1"	boolean|false
+rule:php_loose_eq("abc")	1.0	boolean|false
+rule:php_loose_eq("abc")	"1.0"	boolean|false
+rule:php_loose_eq("abc")	"1"	boolean|false
+rule:php_loose_eq("abc")	"abcd"	boolean|false
+rule:php_loose_eq("abc")	"日本語x"	boolean|false
+rule:php_loose_eq(1.5)	""	boolean|false
+rule:php_loose_eq(1.5)	"0"	boolean|false
+rule:php_loose_eq(1.5)	"0.0"	boolean|false
+rule:php_loose_eq(1.5)	"  "	boolean|false
+rule:php_loose_eq(1.5)	" a "	boolean|false
+rule:php_loose_eq(1.5)	"\u0000a\u000b\t"	boolean|false
+rule:php_loose_eq(1.5)	null	boolean|false
+rule:php_loose_eq(1.5)	ABSENT	boolean|false
+rule:php_loose_eq(1.5)	0	boolean|false
+rule:php_loose_eq(1.5)	0.0	boolean|false
+rule:php_loose_eq(1.5)	-0.0	boolean|false
+rule:php_loose_eq(1.5)	1	boolean|false
+rule:php_loose_eq(1.5)	2.7	boolean|false
+rule:php_loose_eq(1.5)	-2.7	boolean|false
+rule:php_loose_eq(1.5)	2.5	boolean|false
+rule:php_loose_eq(1.5)	-2.5	boolean|false
+rule:php_loose_eq(1.5)	"2.7"	boolean|false
+rule:php_loose_eq(1.5)	" 2.7 "	boolean|false
+rule:php_loose_eq(1.5)	"2.7abc"	boolean|false
+rule:php_loose_eq(1.5)	"abc"	boolean|false
+rule:php_loose_eq(1.5)	true	boolean|true
+rule:php_loose_eq(1.5)	false	boolean|false
+rule:php_loose_eq(1.5)	[]	boolean|false
+rule:php_loose_eq(1.5)	[""]	boolean|false
+rule:php_loose_eq(1.5)	{"a":""}	boolean|false
+rule:php_loose_eq(1.5)	1e300	boolean|false
+rule:php_loose_eq(1.5)	9.5e18	boolean|false
+rule:php_loose_eq(1.5)	-9.3e18	boolean|false
+rule:php_loose_eq(1.5)	"9223372036854775807"	boolean|false
+rule:php_loose_eq(1.5)	"9223372036854775808"	boolean|false
+rule:php_loose_eq(1.5)	"1e3"	boolean|false
+rule:php_loose_eq(1.5)	"1."	boolean|false
+rule:php_loose_eq(1.5)	".5"	boolean|false
+rule:php_loose_eq(1.5)	"."	boolean|false
+rule:php_loose_eq(1.5)	"0x1A"	boolean|false
+rule:php_loose_eq(1.5)	"5"	boolean|false
+rule:php_loose_eq(1.5)	"-5"	boolean|false
+rule:php_loose_eq(1.5)	"10"	boolean|false
+rule:php_loose_eq(1.5)	"9999"	boolean|false
+rule:php_loose_eq(1.5)	"01"	boolean|false
+rule:php_loose_eq(1.5)	"1 "	boolean|false
+rule:php_loose_eq(1.5)	" 1"	boolean|false
+rule:php_loose_eq(1.5)	1.0	boolean|false
+rule:php_loose_eq(1.5)	"1.0"	boolean|false
+rule:php_loose_eq(1.5)	"1"	boolean|false
+rule:php_loose_eq(1.5)	"abcd"	boolean|false
+rule:php_loose_eq(1.5)	"日本語x"	boolean|false
+rule:trim:empty_to_null	""	NULL|null
+rule:trim:empty_to_null	"0"	string|"0"
+rule:trim:empty_to_null	"0.0"	string|"0.0"
+rule:trim:empty_to_null	"  "	NULL|null
+rule:trim:empty_to_null	" a "	string|"a"
+rule:trim:empty_to_null	"\u0000a\u000b\t"	string|"a"
+rule:trim:empty_to_null	null	NULL|null
+rule:trim:empty_to_null	ABSENT	absent
+rule:trim:empty_to_null	0	ERR:bad_input
+rule:trim:empty_to_null	0.0	ERR:bad_input
+rule:trim:empty_to_null	-0.0	ERR:bad_input
+rule:trim:empty_to_null	1	ERR:bad_input
+rule:trim:empty_to_null	2.7	ERR:bad_input
+rule:trim:empty_to_null	-2.7	ERR:bad_input
+rule:trim:empty_to_null	2.5	ERR:bad_input
+rule:trim:empty_to_null	-2.5	ERR:bad_input
+rule:trim:empty_to_null	"2.7"	string|"2.7"
+rule:trim:empty_to_null	" 2.7 "	string|"2.7"
+rule:trim:empty_to_null	"2.7abc"	string|"2.7abc"
+rule:trim:empty_to_null	"abc"	string|"abc"
+rule:trim:empty_to_null	true	ERR:bad_input
+rule:trim:empty_to_null	false	ERR:bad_input
+rule:trim:empty_to_null	[]	ERR:bad_input
+rule:trim:empty_to_null	[""]	ERR:bad_input
+rule:trim:empty_to_null	{"a":""}	ERR:bad_input
+rule:trim:empty_to_null	1e300	ERR:bad_input
+rule:trim:empty_to_null	9.5e18	ERR:bad_input
+rule:trim:empty_to_null	-9.3e18	ERR:bad_input
+rule:trim:empty_to_null	"9223372036854775807"	string|"9223372036854775807"
+rule:trim:empty_to_null	"9223372036854775808"	string|"9223372036854775808"
+rule:trim:empty_to_null	"1e3"	string|"1e3"
+rule:trim:empty_to_null	"1."	string|"1."
+rule:trim:empty_to_null	".5"	string|".5"
+rule:trim:empty_to_null	"."	string|"."
+rule:trim:empty_to_null	"0x1A"	string|"0x1A"
+rule:trim:empty_to_null	"5"	string|"5"
+rule:trim:empty_to_null	"-5"	string|"-5"
+rule:trim:empty_to_null	"10"	string|"10"
+rule:trim:empty_to_null	"9999"	string|"9999"
+rule:trim:empty_to_null	"01"	string|"01"
+rule:trim:empty_to_null	"1 "	string|"1"
+rule:trim:empty_to_null	" 1"	string|"1"
+rule:trim:empty_to_null	1.0	ERR:bad_input
+rule:trim:empty_to_null	"1.0"	string|"1.0"
+rule:trim:empty_to_null	"1"	string|"1"
+rule:trim:empty_to_null	"abcd"	string|"abcd"
+rule:trim:empty_to_null	"日本語x"	string|"\u65e5\u672c\u8a9ex"
+rule:empty_to_null:default(50):clamp(1,5000)	""	integer|50
+rule:empty_to_null:default(50):clamp(1,5000)	"0"	integer|1
+rule:empty_to_null:default(50):clamp(1,5000)	"0.0"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"  "	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	" a "	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"\u0000a\u000b\t"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	null	integer|50
+rule:empty_to_null:default(50):clamp(1,5000)	ABSENT	integer|50
+rule:empty_to_null:default(50):clamp(1,5000)	0	integer|1
+rule:empty_to_null:default(50):clamp(1,5000)	0.0	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	-0.0	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	1	integer|1
+rule:empty_to_null:default(50):clamp(1,5000)	2.7	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	-2.7	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	2.5	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	-2.5	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"2.7"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	" 2.7 "	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"2.7abc"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"abc"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	true	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	false	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	[]	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	[""]	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	{"a":""}	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	1e300	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	9.5e18	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	-9.3e18	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"9223372036854775807"	integer|5000
+rule:empty_to_null:default(50):clamp(1,5000)	"9223372036854775808"	integer|5000
+rule:empty_to_null:default(50):clamp(1,5000)	"1e3"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"1."	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	".5"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"."	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"0x1A"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"5"	integer|5
+rule:empty_to_null:default(50):clamp(1,5000)	"-5"	integer|1
+rule:empty_to_null:default(50):clamp(1,5000)	"10"	integer|10
+rule:empty_to_null:default(50):clamp(1,5000)	"9999"	integer|5000
+rule:empty_to_null:default(50):clamp(1,5000)	"01"	integer|1
+rule:empty_to_null:default(50):clamp(1,5000)	"1 "	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	" 1"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	1.0	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"1.0"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"1"	integer|1
+rule:empty_to_null:default(50):clamp(1,5000)	"abcd"	ERR:not_int
+rule:empty_to_null:default(50):clamp(1,5000)	"日本語x"	ERR:not_int
+rule:php_empty_to_null:default("Open")	""	string|"Open"
+rule:php_empty_to_null:default("Open")	"0"	string|"Open"
+rule:php_empty_to_null:default("Open")	"0.0"	string|"0.0"
+rule:php_empty_to_null:default("Open")	"  "	string|"  "
+rule:php_empty_to_null:default("Open")	" a "	string|" a "
+rule:php_empty_to_null:default("Open")	"\u0000a\u000b\t"	string|"\u0000a\u000b\t"
+rule:php_empty_to_null:default("Open")	null	string|"Open"
+rule:php_empty_to_null:default("Open")	ABSENT	string|"Open"
+rule:php_empty_to_null:default("Open")	0	string|"Open"
+rule:php_empty_to_null:default("Open")	0.0	string|"Open"
+rule:php_empty_to_null:default("Open")	-0.0	string|"Open"
+rule:php_empty_to_null:default("Open")	1	integer|1
+rule:php_empty_to_null:default("Open")	2.7	double|2.7
+rule:php_empty_to_null:default("Open")	-2.7	double|-2.7
+rule:php_empty_to_null:default("Open")	2.5	double|2.5
+rule:php_empty_to_null:default("Open")	-2.5	double|-2.5
+rule:php_empty_to_null:default("Open")	"2.7"	string|"2.7"
+rule:php_empty_to_null:default("Open")	" 2.7 "	string|" 2.7 "
+rule:php_empty_to_null:default("Open")	"2.7abc"	string|"2.7abc"
+rule:php_empty_to_null:default("Open")	"abc"	string|"abc"
+rule:php_empty_to_null:default("Open")	true	boolean|true
+rule:php_empty_to_null:default("Open")	false	string|"Open"
+rule:php_empty_to_null:default("Open")	[]	string|"Open"
+rule:php_empty_to_null:default("Open")	[""]	array|[""]
+rule:php_empty_to_null:default("Open")	{"a":""}	array|{"a":""}
+rule:php_empty_to_null:default("Open")	1e300	double|1.0e+300
+rule:php_empty_to_null:default("Open")	9.5e18	double|9.5e+18
+rule:php_empty_to_null:default("Open")	-9.3e18	double|-9.3e+18
+rule:php_empty_to_null:default("Open")	"9223372036854775807"	string|"9223372036854775807"
+rule:php_empty_to_null:default("Open")	"9223372036854775808"	string|"9223372036854775808"
+rule:php_empty_to_null:default("Open")	"1e3"	string|"1e3"
+rule:php_empty_to_null:default("Open")	"1."	string|"1."
+rule:php_empty_to_null:default("Open")	".5"	string|".5"
+rule:php_empty_to_null:default("Open")	"."	string|"."
+rule:php_empty_to_null:default("Open")	"0x1A"	string|"0x1A"
+rule:php_empty_to_null:default("Open")	"5"	string|"5"
+rule:php_empty_to_null:default("Open")	"-5"	string|"-5"
+rule:php_empty_to_null:default("Open")	"10"	string|"10"
+rule:php_empty_to_null:default("Open")	"9999"	string|"9999"
+rule:php_empty_to_null:default("Open")	"01"	string|"01"
+rule:php_empty_to_null:default("Open")	"1 "	string|"1 "
+rule:php_empty_to_null:default("Open")	" 1"	string|" 1"
+rule:php_empty_to_null:default("Open")	1.0	double|1
+rule:php_empty_to_null:default("Open")	"1.0"	string|"1.0"
+rule:php_empty_to_null:default("Open")	"1"	string|"1"
+rule:php_empty_to_null:default("Open")	"abcd"	string|"abcd"
+rule:php_empty_to_null:default("Open")	"日本語x"	string|"\u65e5\u672c\u8a9ex"
+numeric	""	NOT
+numeric	"0"	integer|0
+numeric	"0.0"	double|0
+numeric	"  "	NOT
+numeric	" a "	NOT
+numeric	"\u0000a\u000b\t"	NOT
+numeric	"2.7"	double|2.7
+numeric	" 2.7 "	double|2.7
+numeric	"2.7abc"	NOT
+numeric	"abc"	NOT
+numeric	"9223372036854775807"	integer|9223372036854775807
+numeric	"9223372036854775808"	double|9.223372036854776e+18
+numeric	"1e3"	double|1000
+numeric	"1."	double|1
+numeric	".5"	double|0.5
+numeric	"."	NOT
+numeric	"0x1A"	NOT
+numeric	"5"	integer|5
+numeric	"-5"	integer|-5
+numeric	"10"	integer|10
+numeric	"9999"	integer|9999
+numeric	"01"	integer|1
+numeric	"1 "	integer|1
+numeric	" 1"	integer|1
+numeric	"1.0"	double|1
+numeric	"1"	integer|1
+numeric	"abcd"	NOT
+numeric	"日本語x"	NOT
+json	7b7d	array|[]
+json	5b5d	array|[]
+json	5b312c325d	array|[1,2]
+json	7b2261223a312c2261223a327d	array|{"a":2}
+json	7b2231223a2278222c2262223a327d	array|{"1":"x","b":2}
+json	7b2272223a2278227d	array|{"r":"x"}
+json	20207b226122203a205b312c20322e352c202d302c202d302e302c203165322c2031452d325d7d2020	array|{"a":[1,2.5,0,-0,100,0.01]}
+json	5b312c5d	ERR
+json	7b2261223a312c7d	ERR
+json	3031	ERR
+json	2d	ERR
+json	312e	ERR
+json	2e35	ERR
+json	225c75643833645c756465303022	string|"\ud83d\ude00"
+json	225c756438303022	ERR
+json	225c756463303022	ERR
+json	225c75643830307822	ERR
+json	2261096222	ERR
+json	747275	ERR
+json	6e756c	ERR
+json	6e756c6c	NULL|null
+json	74727565	boolean|true
+json	3165343030	double|ENC_FAIL
+json	39323233333732303336383534373735383037	integer|9223372036854775807
+json	39323233333732303336383534373735383038	double|9.223372036854776e+18
+json	2d39323233333732303336383534373735383038	integer|-9223372036854775808
+json	2d39323233333732303336383534373735383039	double|-9.223372036854776e+18
+json	225c2f5c625c6622	string|"\/\b\f"
+json	5b315d2078	ERR
+json	225c753030653922	string|"\u00e9"
+json	7b22223a317d	array|{"":1}
+json	225c7822	ERR
+json	ff	ERR
+json	22c3a922	string|"\u00e9"
+json	22eda08022	ERR
+json	22c0af22	ERR
+json	efbbbf7b7d	ERR
+json	5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d	ERR
+json	5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d	ERR
+json	5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d	array|[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+json	7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a317d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d	array|{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+json	7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a317d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d	ERR
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N30"	OK|array|{"r":"issues","d":"n","created_at":"2026-12-07 10:00:00.000000","id":7}
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N30="	OK|array|{"r":"issues","d":"n","created_at":"2026-12-07 10:00:00.000000","id":7}
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N30=="	ERR|Cursor is not valid base64url.
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N30==="	ERR|Cursor is not valid base64url.
+cdec:issues:-:i.created,i.id	" eyJyIjoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N30"	OK|array|{"r":"issues","d":"n","created_at":"2026-12-07 10:00:00.000000","id":7}
+cdec:issues:-:i.created,i.id	"eyJyI\njoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N30"	OK|array|{"r":"issues","d":"n","created_at":"2026-12-07 10:00:00.000000","id":7}
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N30!"	ERR|Cursor is not valid base64url.
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N3"	ERR|Cursor payload is not a valid JSON object.
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N30="	OK|array|{"r":"issues","d":"n","created_at":"2026-12-07 10:00:00.000000","id":7}
+cdec:issues:-:i.created,i.id	""	ERR|Cursor payload is not a valid JSON object.
+cdec:issues:-:i.created,i.id	"a"	ERR|Cursor is not valid base64url.
+cdec:issues:-:i.created,i.id	"ab"	ERR|Cursor payload is not a valid JSON object.
+cdec:issues:-:i.created,i.id	"abc"	ERR|Cursor payload is not a valid JSON object.
+cdec:issues:-:i.created,i.id	"abcd="	ERR|Cursor is not valid base64url.
+cdec:issues:-:i.created,i.id	"ab=c"	ERR|Cursor is not valid base64url.
+cdec:issues:-:i.created,i.id	"===="	ERR|Cursor is not valid base64url.
+cdec:issues:-:i.created,i.id	"WzEsMl0"	ERR|Cursor does not identify the resource it was issued for.
+cdec:issues:-:i.created,i.id	"Ingi"	ERR|Cursor payload is not a valid JSON object.
+cdec:issues:-:i.created,i.id	"eyJyIjoiIn0"	ERR|Cursor does not identify the resource it was issued for.
+cdec:issues:-:i.created,i.id	"eyJyIjoxfQ"	ERR|Cursor does not identify the resource it was issued for.
+cdec:issues:-:i.created,i.id	"eyJyIjoicHJvamVjdHMiLCJpZCI6MSwiY3JlYXRlZF9hdCI6bnVsbH0"	ERR|Cursor was issued for "projects" and cannot be used to page "issues".
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiaWQiOjF9"	ERR|Cursor is missing required field "created_at".
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiY3JlYXRlZF9hdCI6bnVsbCwiaWQiOm51bGx9"	ERR|Cursor field "id" must not be null.
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiY3JlYXRlZF9hdCI6bnVsbCwiaWQiOjB9"	OK|array|{"r":"issues","created_at":null,"id":0,"d":"n"}
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6IngiLCJjcmVhdGVkX2F0IjoxLCJpZCI6MX0"	ERR|Cursor carries an unknown direction.
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6bnVsbCwiY3JlYXRlZF9hdCI6MSwiaWQiOjF9"	OK|array|{"r":"issues","d":"n","created_at":1,"id":1}
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6MSwiY3JlYXRlZF9hdCI6MSwiaWQiOjF9"	ERR|Cursor carries an unknown direction.
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiZCI6InAiLCJjcmVhdGVkX2F0Ijoibm9wZSIsImlkIjoiOSJ9"	OK|array|{"r":"issues","d":"p","created_at":"nope","id":"9"}
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiY3JlYXRlZCI6IngiLCJpZCI6MX0"	ERR|Cursor is missing required field "created_at".
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiY3JlYXRlZF9hdCI6MSwiaWQiOjEsImV4dHJhIjpbMV19"	OK|array|{"r":"issues","created_at":1,"id":1,"extra":[1],"d":"n"}
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiY3JlYXRlZF9hdCI6MSwiaWQiOjEsInIiOiJwcm9qZWN0cyJ9"	ERR|Cursor was issued for "projects" and cannot be used to page "issues".
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiY3JlYXRlZF9hdCI6MSwiaWQiOjEuNX0"	OK|array|{"r":"issues","created_at":1,"id":1.5,"d":"n"}
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiY3JlYXRlZF9hdCI6MSwiaWQiOjFlNDAwfQ"	OK|array|ENC_FAIL
+cdec:issues:-:i.created,i.id	"_w"	ERR|Cursor payload is not a valid JSON object.
+cdec:issues:-:i.created,i.id	"eyJyIjoiaXNzdWVzIiwiY3JlYXRlZF9hdCI6IsOp8J-YgCIsImlkIjoxfQ"	OK|array|{"r":"issues","created_at":"\u00e9\ud83d\ude00","id":1,"d":"n"}
+cdec:attachments:p1:created,id	"eyJyIjoiYXR0YWNobWVudHMiLCJzIjoicDEiLCJjcmVhdGVkX2F0IjoxLCJpZCI6MX0"	OK|array|{"r":"attachments","s":"p1","created_at":1,"id":1,"d":"n"}
+cdec:attachments:p1:created,id	"eyJyIjoiYXR0YWNobWVudHMiLCJjcmVhdGVkX2F0IjoxLCJpZCI6MX0"	ERR|Cursor does not identify the listing it was issued by, so it cannot be used to page "p1".
+cdec:attachments:p1:created,id	"eyJyIjoiYXR0YWNobWVudHMiLCJzIjoiIiwiY3JlYXRlZF9hdCI6MSwiaWQiOjF9"	ERR|Cursor does not identify the listing it was issued by, so it cannot be used to page "p1".
+cdec:attachments:p1:created,id	"eyJyIjoiYXR0YWNobWVudHMiLCJzIjoicDIiLCJjcmVhdGVkX2F0IjoxLCJpZCI6MX0"	ERR|Cursor was issued by "p2" and cannot be used to page "p1".
+cdec:attachments:p1:created,id	"eyJyIjoiYXR0YWNobWVudHMiLCJzIjo3LCJjcmVhdGVkX2F0IjoxLCJpZCI6MX0"	ERR|Cursor does not identify the listing it was issued by, so it cannot be used to page "p1".
+cenc:issues:n:-	[["i.created", {"dt": 1796637600000000}], ["i.id", 7]]	eyJyIjoiaXNzdWVzIiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wNyAxMDowMDowMC4wMDAwMDAiLCJpZCI6N30
+cenc:issues:p:-	[["created", null], ["id", 123456789]]	eyJyIjoiaXNzdWVzIiwiZCI6InAiLCJjcmVhdGVkX2F0IjpudWxsLCJpZCI6MTIzNDU2Nzg5fQ
+cenc:attachments:n:project/1	[["created", {"dt": -1}], ["id", 1]]	eyJyIjoiYXR0YWNobWVudHMiLCJkIjoibiIsInMiOiJwcm9qZWN0XC8xIiwiY3JlYXRlZF9hdCI6IjE5NjktMTItMzEgMjM6NTk6NTkuOTk5OTk5IiwiaWQiOjF9
+cenc:equipment:n:-	[["equipment.created", {"dt": 253402300799999999}], ["equipment.id", 9223372036854775807]]	eyJyIjoiZXF1aXBtZW50IiwiZCI6Im4iLCJjcmVhdGVkX2F0IjoiOTk5OS0xMi0zMSAyMzo1OTo1OS45OTk5OTkiLCJpZCI6OTIyMzM3MjAzNjg1NDc3NTgwN30
+cenc:x é😀 "/:n:s\t	[["name", "a/\u00e9\ud83d\ude00\u2028\u0001\"\\"], ["id", 1]]	eyJyIjoieCDDqfCfmIBcdTIwMjhcIlwvIiwiZCI6Im4iLCJzIjoic1xcdCIsIm5hbWUiOiJhXC_DqfCfmIBcdTIwMjhcdTAwMDFcIlxcIiwiaWQiOjF9

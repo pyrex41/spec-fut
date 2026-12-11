@@ -1,0 +1,14 @@
+VT17-F2 (G2-DAG G2-30a must-fail; VT-17): F2_iso_zulu emits +00:00 instead of Z.
+Required catcher: the php leg of checks/check-codec.sh (Carbon toIso8601ZuluString fixtures).
+
+--- a/compiler/codec-ref.rkt
++++ b/compiler/codec-ref.rkt
+@@ -394,7 +394,7 @@
+ (define (format-datetime u fmt)
+   (define-values (ymd hms us) (dt-parts u))
+   (case fmt
+-    [(F2) (string-append ymd "T" hms "Z")]
++    [(F2) (string-append ymd "T" hms "+00:00")]
+     [(F4) (string-append ymd "T" hms "+00:00")]
+     [(F5) (string-append ymd " " hms)]
+     [(F6) (string-append ymd "T" hms "." us "Z")]

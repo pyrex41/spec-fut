@@ -185,6 +185,14 @@
 # data (`out`). g2s-decl.rkt (L4.2 under the M1a column provision) and g2s-kx.rkt (--module,
 # suite doc) stay support; nothing here is counted in TCB-K or TCB-Q.
 #
+# G2-30a (G2-DAG row G2-30a; Critic C9, C13): compiler/codec-ref.rkt, the codec reference part 1
+# (text attributes, wire serializers, request rules, cursor codec, decode policies; the key
+# function is a stub until G2-30b), is `checked`: its differential is checks/check-codec.sh (the
+# `codec` flake check: the PHP 8.2 fixture leg and the codec-attrs leg against MySQL 8.0.46 under
+# S0) and its mutant checks/mutants/QM-46.patch (byte counted as char), killed there with QM-47
+# and VT17-F2. Not counted in TCB-K or TCB-Q. checks/codec-diff.rkt, the harness that compares
+# the codec with PHP's and MySQL's outputs, is untrusted.
+#
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
 #                              rendering. Until G2-05 it also held both Q-IR
@@ -273,6 +281,7 @@ trusted compiler/abi.rkt
 trusted compiler/kir-compile.rkt
 checked compiler/lower-erl.rkt checks/check-ledger.sh checks/mutants/M8.patch
 checked lang/g2s-constructs.rktd compiler/lang/g2s-coverage.rkt checks/mutants/CV-1.patch
+checked compiler/codec-ref.rkt checks/check-codec.sh checks/mutants/QM-46.patch
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
@@ -431,6 +440,7 @@ untrusted checks/check-q-single-semantics.sh
 untrusted checks/purity-reserved-vocab.txt
 out checks/purity-fixture-state.json
 untrusted checks/mutant-build.rkt
+untrusted checks/codec-diff.rkt
 untrusted nix/shen-jit.nix
 untrusted nix/thorn-run.sh
 untrusted checks/check-g2s-toolchain.sh

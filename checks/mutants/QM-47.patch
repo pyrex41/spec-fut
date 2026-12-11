@@ -1,0 +1,14 @@
+QM-47 (G2-DAG G2-30a; Critic C9): codec-ref's trail_sp is off by one (one trailing space fewer).
+Required catcher: the codec-attrs leg of checks/check-codec.sh (the trailing-space probe).
+
+--- a/compiler/codec-ref.rkt
++++ b/compiler/codec-ref.rkt
+@@ -321,7 +321,7 @@
+     (codec-fail 'unsupported_charset "text-attrs: charset ~a is not in codec part 1" charset))
+   (define byte-len (for/sum ([c (in-string s)]) (utf8-len c)))
+   (define char-len (string-length s))
+-  (define trail-sp (count-trailing-spaces s))
++  (define trail-sp (let ([k (count-trailing-spaces s)]) (if (> k 0) (sub1 k) 0)))
+   (define max-cp (for/fold ([m 0]) ([c (in-string s)]) (max m (char->integer c))))
+   (when (and (eq? charset 'utf8mb3) (> max-cp #xFFFF))
+     (codec-fail 'bad_string "utf8mb3 text with code point U+~a above U+FFFF" (number->string max-cp 16)))
