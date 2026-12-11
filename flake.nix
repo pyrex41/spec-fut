@@ -91,7 +91,10 @@
       # G2S-03: the Shen kernel, the KX corpus and its runner. g2s-kx.rkt applies the mutant patches
       # below to a scratch copy (lang/, compiler/, checks/), so each must be in this fileset.
       g2sKxMutants = g2sKxMutants03c ++ g2sKxMutants03b ++ map (m: ./checks/mutants + "/${m}.patch")
-        [ "KX-1" "KX-2" "EM-LP1" "SG-1" "DF-1" "SM-0" "TXT-1" "PR-1" "KS-1" "KS-2" ];
+        [ "KX-1" "KX-2" "EM-LP1" "SG-1" "DF-1" "SM-0" "TXT-1" "PR-1" "KS-1" "KS-2"
+          # G2S-04a: G-READ mutants (RD-1/3/7 on dsl-read.rkt, RD-2 on sir.shen; suite gread) and the
+          # shen-bridge mapping mutants (SB-1..3; suite bridge)
+          "RD-1" "RD-2" "RD-3" "RD-7" "SB-1" "SB-2" "SB-3" ];
       # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
       g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3" ];
       # G2S-11: the synthetic C7 module specs/c7-shaped.g2s.shen (spec-source), typed and linted by
@@ -256,6 +259,10 @@
         # their raco entries. The Shen legs run in checks.g2s.
         # G2-06b: checks/check-q-single-semantics.sh (G2-05's QM-18 gate) is classified
         # `untrusted` in tcb-report.sh; it is here only for that existence test (query runs it).
+        # G2S-04a: compiler/lang/dsl-read.rkt (checked) and compiler/lang/shen-bridge.rkt (untrusted)
+        # are in the .rkt fileFilter and the raco list; lang/shen/kernel/sir.shen (checked) and
+        # lang/shen/kx/gread/edge.g2s.shen (out) are in the .shen fileFilter; RD-1/2/3/7 and SB-1/2/3
+        # are in g2sKxMutants. G-READ and the live SB runs are checks.g2s's (suites gread, bridge).
         kir = check "kir-check" (core ++ posix ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -279,7 +286,7 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
             racket compiler/lang/g2s-coverage.rkt
@@ -430,6 +437,10 @@
         # lang/shen/kx/doc/controls.rktd (NL-1, Doc-1..4, SW-2, G5-AMB, G5-COL) to be REJECTed by its
         # named definition (the Shen error tail of each is printed).
         # G2S-03b stage b-kir: suite kir (twins vs kir-sig verdicts, both directions; KIR-1..3 killed).
+        # G2S-04a: suite gread (G-READ: dsl-read.rkt vs lang/shen/kernel/sir.shen, byte-equal S-IR over
+        # every synthetic module, two runs, source sha256 and form counts printed, reader-pair size vs
+        # the 2.5k trigger), suite bridge (SB-1..3 live through shen-bridge.rkt), and the mutants
+        # RD-1/2/3/7 (gread) and SB-1/2/3 (bridge). Every Shen leg goes through shen-bridge.rkt (G2S-R1).
         g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch ] [] ''
           racket compiler/lang/g2s-kx.rkt
         '';

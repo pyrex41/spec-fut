@@ -1,0 +1,11 @@
+--- a/compiler/lang/dsl-read.rkt
++++ b/compiler/lang/dsl-read.rkt
+@@ -155,7 +155,7 @@
+      (define args (drop-right ts 1))
+      (define cs (clauses (length args) (cdr rest) f))
+      (when (null? cs) (fail "defn without clauses ~a" n))
+-     (list* 'fn n (list 'sig (cons 'args args) (last ts)) cs)]
++     (list* 'fn n (list 'sig (cons 'args args) (last ts)) (if (>= (length cs) 2) (list* (cadr cs) (car cs) (cddr cs)) cs))]
+     [_ (fail "malformed defn ~a" (short f))]))
+ ;; T1 --> T2 --> ... --> R  =>  (T1 T2 ... R)
+ (define (arrows sig f)

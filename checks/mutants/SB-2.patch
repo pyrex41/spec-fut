@@ -1,0 +1,11 @@
+--- a/compiler/lang/shen-bridge.rkt
++++ b/compiler/lang/shen-bridge.rkt
+@@ -52,7 +52,7 @@
+ (define (verdict-of code out sentinel)
+   (define te (regexp-match #rx"type error in rule [0-9]+ of ([^ \n\r]+)" out))
+   (cond
+-    [(or (eq? code 'timeout) (regexp-match? #rx"maximum inferences|g2s[.]unknown-guard" out)) (values 'unknown #f)]
++    [(or (eq? code 'timeout) (regexp-match? #rx"g2s[.]unknown-guard" out)) (values 'unknown #f)]
+     [(and (eqv? code 0) (string-contains? out sentinel) (not (regexp-match? #rx"type error" out))) (values 'pass #f)]
+     [te (values 'reject (string->symbol (cadr te)))]
+     [else (values 'error #f)]))

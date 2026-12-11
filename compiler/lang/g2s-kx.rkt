@@ -31,18 +31,22 @@
 ;;             site (rule and reason) and by Shen in its named definition, a pass twin is accepted
 ;;             by kir-sig, every fail twin has a pass neighbour; the dispositions equal the rejection
 ;;             sites extracted from compiler/kir-sig.rkt; recorded divergences (known) hold exactly
+;;   gread     (G2S-04a) G-READ: every synthetic module (gread-modules below) is read by dsl-read.rkt
+;;             and by the Shen reader lang/shen/kernel/sir.shen (with printer.shen and the inactive
+;;             forms.shen), each twice; the printed S-IR must be byte-identical between the readers
+;;             and between the runs. A mismatch is red; a Shen crash, timeout or exhausted budget is
+;;             UNKNOWN (also red here: UNKNOWN is never PASS). Prints each module's source sha256
+;;             (G2S-R4) and form count, and the reader-pair size against the G2S-DESIGN §8.1 R3
+;;             trigger (2.5k lines)
+;;   bridge    (G2S-04a) shen-bridge.rkt's verdict mapping on live runs of the pinned shen-jit: SB-1 a
+;;             trapped type error (exit 0, sentinel printed) is reject, never pass; SB-2 an exhausted
+;;             maxinferences is unknown; SB-3 an exit-0 run without this run's sentinel is error
 ;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red
 ;;
-;; Verdict mapping (G2S-R1): PASS iff exit 0, this run's sentinel nonce printed, and no
-;; "type error" / "maximum inferences" text; "maximum inferences", a g2s.unknown-guard or a
-;; timeout (the process is killed) is UNKNOWN; REJECT iff the output carries Shen's typing
-;; rejection "type error in rule N of F" (F, the rejecting definition, is reported); anything else
-;; (a crash, an undefined function, a malformed case, no sentinel) is ERROR. A KX `pass` label
-;; needs PASS, a `fail` label needs REJECT by the definition recorded with the label; UNKNOWN and
-;; ERROR match no KX label, so they are KX red.
-;; Handoff (G2S-04a): G2S-R1 puts every Shen leg through shen-bridge.rkt; until that lands this
-;; file carries its own copy of the mapping. When it lands, g2s-kx.rkt must switch to it and the
-;; verdict-of unit tests below (SB-1..3 shapes, timeout) move there.
+;; Verdict mapping (G2S-R1): every Shen leg runs through compiler/lang/shen-bridge.rkt (G2S-04a),
+;; which owns the mapping, the sentinel and the bounds (see its header; its unit tests carry the
+;; SB-1..3 shapes and the timeout). A KX `pass` label needs PASS, a `fail` label needs REJECT by the
+;; definition recorded with the label; UNKNOWN and ERROR match no KX label, so they are KX red.
 ;; The shen binary: $SHEN_BIN, else shen-jit on PATH (the flake's g2s check puts the pinned one
 ;; there). The stale local 43.4 build is never evidence (G2S-R3): (version) must be 43.7.
 ;;
@@ -50,11 +54,12 @@
 ;;   racket compiler/lang/g2s-kx.rkt --module FILE [--import FILE]...   (the typecheck command, G2S-11:
 ;;             types one module and prints `g2s-typecheck: FILE verdict=V [rejector=F] inferences=N`;
 ;;             exit 0 iff PASS. Imports are prepended in order; their sha256 pins are not checked here)
-(require racket/list racket/string racket/file racket/port racket/system racket/runtime-path racket/match
+(require racket/list racket/string racket/file racket/port racket/system racket/runtime-path racket/match file/sha1
          "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt" "g2s-lint.rkt"
+         "shen-bridge.rkt" "dsl-read.rkt"
          (only-in "../kir-sig.rkt" parse-signature)
          (only-in "../diagnostics.rkt" exn:diagnostic? exn:diagnostic-payload))
-(provide verdict-of run-bounded int64-cases text-cases racket-print kir-verdict kir-spec kir-sig-sites)
+(provide int64-cases text-cases kir-verdict kir-spec kir-sig-sites)
 
 (define-runtime-path here-dir ".")
 (define root (make-parameter (simplify-path (build-path here-dir 'up 'up))))
@@ -62,40 +67,8 @@
 (define kernel-files '("int64.shen" "text.shen" "values.shen" "terms.shen" "printer.shen" "forms.shen"))
 (define (kernel-path f) (R "lang" "shen" "kernel" f))
 
-(define (shen-bin)
-  (or (getenv "SHEN_BIN")
-      (let ([p (find-executable-path "shen-jit")]) (and p (path->string p)))
-      (error 'g2s-kx "no shen-jit: set SHEN_BIN or run inside the g2s check (UNKNOWN, never PASS)")))
-
-;; run a program with a wall-clock bound; -> (values exit-code-or-'timeout output). stdout (with
-;; stderr merged) is drained on a thread so a process that never exits is still killed at `secs`.
-(define (run-bounded exe args secs)
-  (define-values (sp out in err) (apply subprocess #f #f 'stdout exe args))
-  (close-output-port in)
-  (define o-box (box ""))
-  (define reader (thread (lambda () (set-box! o-box (port->string out)))))
-  (define done (sync/timeout secs sp))
-  (unless done (subprocess-kill sp #t))
-  (subprocess-wait sp)
-  ;; a descendant still holding the pipe must not hang the check either
-  (unless (sync/timeout 10 reader) (kill-thread reader))
-  (close-input-port out)
-  (values (if done (subprocess-status sp) 'timeout) (unbox o-box)))
-;; run shen-jit eval with arguments. Bounds (generous for a loaded builder): a KX module types in
-;; seconds, the closed C7 excerpt and the int64 differential in well under a minute here.
-(define (run-shen args #:timeout [secs 600]) (run-bounded (shen-bin) (cons "eval" args) secs))
-
-(define (nonce) (format "g2s-sentinel-~a-~a" (current-milliseconds) (random 1000000000)))
-
-;; -> (values verdict rejector): verdict pass | reject | error | unknown; rejector is the
-;; definition named by the type error (a symbol) for reject, else #f
-(define (verdict-of code out sentinel)
-  (define te (regexp-match #rx"type error in rule [0-9]+ of ([^ \n\r]+)" out))
-  (cond
-    [(or (eq? code 'timeout) (regexp-match? #rx"maximum inferences|g2s[.]unknown-guard" out)) (values 'unknown #f)]
-    [(and (eqv? code 0) (string-contains? out sentinel) (not (regexp-match? #rx"type error" out))) (values 'pass #f)]
-    [te (values 'reject (string->symbol (cadr te)))]
-    [else (values 'error #f)]))
+;; a Shen leg through the bridge: (values verdict rejector output)
+(define (run-shen args #:timeout [secs 600]) (shen-run args #:timeout secs))
 
 (define (inferences out)
   (define ms (regexp-match* #rx"typechecked in ([0-9]+) inferences" out #:match-select cadr))
@@ -109,15 +82,13 @@
 
 (define (type-module module-path gen)
   (define-values (pp dp) (write-decls (read-table) module-path gen))
-  (define s (nonce))
   (define args
     (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) kernel-files)
             (list "-l" (path->string pp) "-e" "(tc +)" "-e" "(maxinferences 3000000)"
                   "-l" (path->string (build-path gen "g2s-kernel-schemata.shen")) "-l" (path->string dp)
                   "-e" "(tc -)" "-e" "(set g2s.active true)" "-e" "(tc +)"
-                  "-l" (path->string module-path) "-e" (format "(print ~a)" s))))
-  (define-values (code out) (run-shen args))
-  (define-values (v who) (verdict-of code out s))
+                  "-l" (path->string module-path))))
+  (define-values (v who out) (run-shen args))
   (values v who (inferences out) out))
 
 ;; --module with --import: the imported modules' bytes are prepended, in order, to a copy of the
@@ -469,10 +440,9 @@
     (lambda (o)
       (for ([c cases] [m marks])
         (fprintf o "(do (pr ~s (stoutput)) (pr ~a (stoutput)) (pr ~s (stoutput)) (nl))\n" (string-append "S" m) (car c) (string-append "E" m)))))
-  (define s (nonce))
-  (define-values (code out)
+  (define-values (v who out)
     (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) files)
-                      (list "-l" (path->string tmp) "-e" (format "(print ~a)" s)))))
+                      (list "-l" (path->string tmp)))))
   (define problems
     (for/list ([c cases] [m marks]
                #:unless (let ([r (regexp-match (pregexp (string-append (regexp-quote (string-append "S" m)) "(.*?)" (regexp-quote (string-append "E" m)))) out)])
@@ -480,15 +450,11 @@
       (define r (regexp-match (pregexp (string-append (regexp-quote (string-append "S" m)) "(.*?)" (regexp-quote (string-append "E" m)))) out))
       (format "~a: ~a => Shen ~s, Racket ~s" name (car c) (and r (cadr r)) (cadr c))))
   (printf "~a cases=~a mismatches=~a\n" name (length cases) (length problems))
-  (if (and (eqv? code 0) (string-contains? out s)) problems
-      (cons (format "~a: shen run failed (exit ~a)\n~a" name code (tail-lines out 10)) problems)))
+  (if (eq? v 'pass) problems
+      (cons (format "~a: shen run ~a\n~a" name v (tail-lines out 10)) problems)))
 
 ;; ---------------------------------------------------------------- printer differential
-(define (racket-print x)
-  (cond [(null? x) "()"]
-        [(pair? x) (string-append "(" (string-join (map racket-print x) " ") ")")]
-        [(string? x) (racket-print (cons 'text (map char->integer (string->list x))))]
-        [else (format "~a" x)]))
+;; the Racket printer is dsl-read.rkt's sir->string (G2S-04a), over sir-canonical
 (define (unbracket x) (cond [(bracket? x) (map unbracket (bracket-items x))] [(pair? x) (map unbracket x)] [else x]))
 (define (no-braces? x) (cond [(pair? x) (andmap no-braces? x)] [(bracket? x) (andmap no-braces? (bracket-items x))]
                              [else (not (memq x '(|{| |}|)))]))
@@ -505,17 +471,16 @@
   (call-with-output-file tmp #:exists 'truncate
     (lambda (o) (for ([p srcs]) (for ([f (read-shen-forms (file->bytes p))] #:when (no-braces? f))
                                   (fprintf o "(g2s-print ~a)\n" (shen-text f))))))
-  (define s (nonce))
-  (define-values (code out)
+  (define-values (v who out)
     (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) kernel-files)
-                      (list "-l" (path->string tmp) "-e" (format "(print ~a)" s)))))
+                      (list "-l" (path->string tmp)))))
   (define shen-lines (for/list ([l (string-split out "\n")] #:when (regexp-match? #rx"^SIR " l)) (substring l 4)))
-  (define racket-lines (for/list ([f forms]) (racket-print (sir-canonical t (unbracket f)))))
+  (define racket-lines (for/list ([f forms]) (sir->string (sir-canonical t (unbracket f)))))
   (define mism (for/list ([a shen-lines] [b racket-lines] [i (in-naturals)] #:unless (equal? a b)) (format "printer form ~a:\n  shen   ~a\n  racket ~a" i a b)))
   (printf "printer forms=~a shen-lines=~a mismatches=~a\n" (length racket-lines) (length shen-lines) (length mism))
   (append (if (= (length shen-lines) (length racket-lines)) '() (list (format "printer: ~a Shen lines for ~a forms" (length shen-lines) (length racket-lines))))
           (take mism (min 5 (length mism)))
-          (if (and (eqv? code 0) (string-contains? out s)) '() (list (format "printer: shen run failed\n~a" (tail-lines out 10))))))
+          (if (eq? v 'pass) '() (list (format "printer: shen run ~a\n~a" v (tail-lines out 10))))))
 ;; re-emit a read form as Shen source text (brackets kept as brackets)
 (define (shen-text x)
   (cond [(bracket? x) (string-append "[" (string-join (map shen-text (bracket-items x)) " ") "]")]
@@ -542,8 +507,118 @@
       (list (format "kernel-sound red: wf=~a fail=~a skip=~a vacuous=~a ks1-survivors=~a generated-wf=~a" wf fails skips vac (length live) (length gwf)))))
 
 (define (suite-version)
-  (define-values (code out) (run-shen (list "-e" "(version)") #:timeout 120))
+  (define-values (v who out) (run-shen (list "-e" "(version)") #:timeout 120))
   (if (regexp-match? #rx"43[.]7" out) '() (list (format "shen (version) is not 43.7: ~a (G2S-R3: never evidence)" (string-trim out)))))
+
+;; ---------------------------------------------------------------- G-READ (G2S-04a)
+;; every synthetic module: the M1a examples, the closed KX fixtures, the reader-edge module, the KX
+;; prelude, and the prelude with each KX case (and the known case) appended, as suite kx composes them
+(define (gread-modules gen)
+  (append
+   (for/list ([f '("specs/c7-shaped.g2s.shen" "lang/shen/kx/doc/c5-list.g2s.shen" "lang/shen/kx/gread/edge.g2s.shen"
+                   "lang/shen/kx/c7-k12.kx.shen" "lang/shen/kx/c5-list.kx.shen" "lang/shen/kx/c5-probe.kx.shen"
+                   "lang/shen/kx/prelude.kx.shen")])
+     (cons f (apply R (string-split f "/"))))
+   (for/list ([c (cdr (assq 'known (read-labels)))])
+     (cons (format "kx/known/~a" (car c)) (case-module (symbol->string (car c)) gen "known")))
+   (for/list ([f (sort (map path->string (directory-list (R "lang" "shen" "kx" "cases"))) string<?)]
+              #:when (regexp-match? #rx"[.]kx[.]shen$" f))
+     (define n (regexp-replace #rx"[.]kx[.]shen$" f ""))
+     (cons (format "kx/cases/~a" n) (case-module n gen)))))
+
+;; the Shen reader over one module: (values 'ok lines) | (values 'unknown reason)
+(define (shen-sir path props)
+  (define-values (v who out)
+    (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) '("printer.shen" "forms.shen" "sir.shen"))
+                      (list "-l" (path->string props) "-e" "(g2s.sir-begin)" "-l" (path->string path) "-e" "(g2s.sir-end)"))
+              #:timeout 300))
+  (define lines (for/list ([l (string-split out "\n")] #:when (regexp-match? #rx"^SIR " l)) (substring l 4)))
+  (define end (regexp-match #rx"(?m:^SIR-END ([0-9]+)$)" out))
+  (cond [(not (eq? v 'pass)) (values 'unknown (format "Shen leg ~a\n~a" v (tail-lines out 6)))]
+        [(not (and end (= (string->number (cadr end)) (length lines))))
+         (values 'unknown (format "Shen leg framing: ~a SIR lines, end ~a" (length lines) (and end (cadr end))))]
+        [else (values 'ok lines)]))
+;; the Racket reader over one module: (values 'ok lines sha) | (values 'error message sha)
+(define (racket-sir path)
+  (define sha (bytes->hex-string (sha256-bytes (file->bytes path))))
+  (with-handlers ([exn:fail:dsl-read? (lambda (e) (values 'error (exn-message e) sha))])
+    (define m (dsl-read-file path))
+    (values 'ok (sir-module-lines m) (sir-module-sha256 m))))
+
+(define (gread-once mods props)
+  (for/list ([m mods])
+    (define-values (rk rl sha) (racket-sir (cdr m)))
+    (define-values (sk sl) (shen-sir (cdr m) props))
+    (list (car m) sha rk rl sk sl)))
+(define (gread-verdict r)
+  (match r
+    [(list _ _ 'ok rl 'ok sl) (if (equal? rl sl) 'green 'red)]
+    [(list _ _ 'error _ 'ok _) 'red]                           ; one reader rejects what the other reads
+    [_ 'unknown]))
+(define (first-diff a b)
+  (for/first ([x (in-sequences a (in-cycle (list #f)))] [y (in-sequences b (in-cycle (list #f)))] [i (in-naturals)]
+              #:unless (equal? x y))
+    (define (cut z) (if (and z (> (string-length z) 300)) (string-append (substring z 0 300) " ...") z))
+    (format "form ~a:\n  dsl-read ~a\n  sir.shen ~a" i (cut x) (cut y))))
+
+(define (suite-gread gen)
+  (define props (build-path gen "g2s-sir-props.shen"))
+  (call-with-output-file props #:exists 'truncate (lambda (o) (display (sir-props-text (read-table)) o)))
+  (define mods (gread-modules gen))
+  (define run1 (gread-once mods props))
+  (define run2 (gread-once mods props))
+  (define problems '())
+  (define (bad! fmt . xs) (set! problems (cons (apply format fmt xs) problems)))
+  (define counts (make-hasheq))
+  (for ([r1 run1] [r2 run2])
+    (define v (cond [(not (equal? r1 r2)) 'red] [else (gread-verdict r1)]))
+    (hash-update! counts v add1 0)
+    (match-define (list label sha rk rl sk sl) r1)
+    (printf "GREAD ~a sha256=~a forms=~a verdict=~a~a\n" label sha (if (eq? rk 'ok) (length rl) "-") v
+            (if (equal? r1 r2) "" " (the two runs differ)"))
+    (unless (eq? v 'green)
+      (bad! "G-READ ~a ~a: ~a" label v
+            (cond [(not (equal? r1 r2)) "the two runs differ (nondeterministic)"]
+                  [(and (eq? rk 'ok) (eq? sk 'ok)) (first-diff rl sl)]
+                  [(eq? rk 'error) (format "~a; Shen ~a" rl (if (eq? sk 'ok) "reads it" sl))]
+                  [else sl]))))
+  (define (lines f) (length (file->lines (apply R (string-split f "/")))))
+  (define sizes (for/list ([f '("compiler/lang/dsl-read.rkt" "lang/shen/kernel/sir.shen" "lang/shen/kernel/printer.shen")]) (cons f (lines f))))
+  (define pair (apply + (map cdr sizes)))
+  (printf "GREAD modules=~a green=~a red=~a unknown=~a runs=2\n" (length mods)
+          (hash-ref counts 'green 0) (hash-ref counts 'red 0) (hash-ref counts 'unknown 0))
+  (printf "GREAD size ~a pair=~a trigger=2500 (G2S-DESIGN §8.1 R3): ~a\n"
+          (string-join (for/list ([s sizes]) (format "~a=~a" (car s) (cdr s))) " ") pair
+          (if (> pair 2500) "ABOVE (Reuben decides on degrading to one reader)" "below"))
+  (reverse problems))
+
+;; ---------------------------------------------------------------- bridge (G2S-04a, SB-1..3)
+;; live runs judged by shen-bridge.rkt's verdict-of; each control states the run's premise (the exit
+;; code it must show) and the verdict it must get
+(define (suite-bridge gen)
+  (define te (build-path gen "sb1-type-error.shen"))
+  (define mi (build-path gen "sb2-max-inferences.shen"))
+  (with-output-to-file te #:exists 'truncate (lambda () (display "(define f {number --> string} X -> X)\n")))
+  (with-output-to-file mi #:exists 'truncate
+    (lambda () (display "(datatype t1\n  X : number;\n  ____\n  X : t1;)\n(define h {number --> t1} X -> X)\n")))
+  (define (live id args want-code want-v)
+    (define s (nonce))
+    (define-values (code out) (run-bounded (shen-bin) (cons "eval" (args s)) 120))
+    (define-values (v who) (verdict-of code out s))
+    (printf "BRIDGE ~a exit=~a verdict=~a (want exit=~a verdict=~a)\n" id code v (or want-code "any") want-v)
+    (cond [(and want-code (not (eqv? code want-code))) (list (format "~a: premise not met: exit ~a\n~a" id code (tail-lines out 6)))]
+          [(not (eq? v want-v)) (list (format "~a: verdict ~a, want ~a\n~a" id v want-v (tail-lines out 6)))]
+          [else '()]))
+  (append
+   ;; SB-1: a type error trapped at load: exit 0 and this run's sentinel printed, yet never pass
+   (live "SB-1" (lambda (s) (list "-e" "(tc +)" "-e" (format "(trap-error (load ~s) (/. E (pr (error-to-string E))))" (path->string te))
+                                  "-e" (format "(print ~a)" s)))
+         0 'reject)
+   ;; SB-2: an exhausted inference budget is UNKNOWN
+   (live "SB-2" (lambda (s) (list "-e" "(tc +)" "-e" "(maxinferences 100)" "-l" (path->string mi) "-e" (format "(print ~a)" s)))
+         #f 'unknown)
+   ;; SB-3: exit 0 without this run's sentinel (a stale one is printed instead) is never pass
+   (live "SB-3" (lambda (s) (list "-e" "(print g2s-sentinel-0-0)")) 0 'error)))
 
 ;; ---------------------------------------------------------------- mutants
 ;; each patch must turn the named suite red on a scratch copy of the tree
@@ -563,7 +638,11 @@
     ;; G2S-03b stage b-kir: KIR-1 (Shen side, permissive: g2s-decl drops the int width check),
     ;; KIR-2 (Shen side, strict: g2s-decl refuses enum storage int), KIR-3 (Racket side: kir-sig
     ;; drops the width check), each red on suite kir's twins
-    ("KIR-1" kir) ("KIR-2" kir) ("KIR-3" kir)))
+    ("KIR-1" kir) ("KIR-2" kir) ("KIR-3" kir)
+    ;; G2S-04a: G-READ (dsl-read drops an and conjunct; the Shen reader reverses enum cases; dsl-read
+    ;; swaps a defn's first two clauses; dsl-read's printer nests a 3-conjunct and) and the bridge
+    ;; (the type-error text, the inference-budget mapping, the sentinel requirement dropped)
+    ("RD-1" gread) ("RD-2" gread) ("RD-3" gread) ("RD-7" gread) ("SB-1" bridge) ("SB-2" bridge) ("SB-3" bridge)))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
@@ -571,7 +650,7 @@
   (for/list ([m mutants]
              #:unless
              (let* ([dir (make-temporary-directory "g2s-mut-~a")]
-                    [_ (for ([d '("lang" "compiler" "checks")] #:when (directory-exists? (R d)))
+                    [_ (for ([d '("lang" "compiler" "checks" "specs")] #:when (directory-exists? (R d)))
                          (copy-directory/files (R d) (build-path dir d)))]
                     ;; the check's source is a read-only store path: make the copy writable
                     [_ (for ([f (in-directory dir)]) (file-or-directory-permissions f (if (directory-exists? f) #o755 #o644)))]
@@ -610,7 +689,7 @@
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir c7 doc int64 text printer sound mutants))
+  (define all '(version kx kir c7 doc int64 text printer sound gread bridge mutants))
   (define problems
     (append*
      (for/list ([s (if suite (list suite) all)])
@@ -624,6 +703,8 @@
          [(text) (value-diff "text" (text-cases) '("int64.shen" "text.shen"))]
          [(printer) (suite-printer gen)]
          [(sound) (suite-sound gen)]
+         [(gread) (suite-gread gen)]
+         [(bridge) (suite-bridge gen)]
          [(mutants) (suite-mutants)]
          [else (list (format "unknown suite ~a" s))]))))
   (delete-directory/files gen)
@@ -634,31 +715,12 @@
 
 (module+ test
   (require rackunit)
-  ;; G2S-R1 verdict mapping (no Shen needed)
-  (define (v* . a) (call-with-values (lambda () (apply verdict-of a)) list))
-  (check-equal? (v* 0 "ok\nS1\n" "S1") '(pass #f))
-  (check-equal? (v* 0 "type error in rule 1 of f\nS1" "S1") '(reject f))                 ; SB-1 shape
-  (check-equal? (v* 1 "shen-jit: uncaught error: type error in rule 2 of g2s.op.o\n" "S1") '(reject g2s.op.o))
-  (check-equal? (v* 0 "ok\n" "S1") '(error #f))                                          ; SB-3: no sentinel
-  (check-equal? (v* 1 "maximum inferences exceeded" "S1") '(unknown #f))                ; SB-2
-  (check-equal? (v* 1 "g2s.unknown-guard: t255" "S1") '(unknown #f))
-  (check-equal? (v* 'timeout "type error in rule 1 of f" "S1") '(unknown #f))            ; killed: never a rejection
-  (check-equal? (v* 1 "S1" "S1") '(error #f))
-  (check-equal? (v* 1 "uncaught error: undefined function zork\n" "S1") '(error #f))      ; a crash is not a rejection
-  ;; the bound kills a process that never exits (and is not fooled by its open stdout)
-  ;; (/bin/sh exists in the nix build sandbox; the loop is a shell builtin, no coreutils needed)
-  (let ([sh (or (find-executable-path "sh") (string->path "/bin/sh"))])
-    (define t0 (current-inexact-milliseconds))
-    (define-values (code out) (run-bounded sh (list "-c" "echo started; while :; do :; done") 1))
-    (check-eq? code 'timeout)
-    (check-true (< (- (current-inexact-milliseconds) t0) 15000))
-    (define-values (code2 out2) (run-bounded sh (list "-c" "echo hi") 10))
-    (check-equal? (list code2 out2) '(0 "hi\n")))
+  ;; the G2S-R1 verdict mapping and the bound moved to shen-bridge.rkt's tests (G2S-04a)
   ;; the differential case generators include the boundaries
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) (number->string (- (expt 2 63))))))
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) "RANGE")))
   (check-true (for/or ([c (text-cases)]) (string-contains? (car c) "\U1F600")))
-  (check-equal? (racket-print '(and a "\u00e9" 7)) "(and a (text 233) 7)")
+  (check-equal? (sir->string '(and a "\u00e9" 7)) "(and a (text 233) 7)")
   ;; G2S-03b b-kir, the Shen-free half: kir-sig verdicts on the twin skeleton, the site extraction,
   ;; and suite kir's structure check over lang/shen/kx/kir/twins.rktd (dispositions = kir-sig's sites,
   ;; every twin's kir-sig verdict matching its role and site, neighbours, known divergences)

@@ -8,6 +8,9 @@
 ;; Also exported for the lint (G2S-02) and the readers (G2S-04a):
 ;;   draft-gate-violations  CV-2: a PROPOSED construct used in a module not marked (draft)
 ;;   sir-canonical          the canonical S-IR normal form of the table's canonical-sir section
+;; G2S-04a: dsl-read.rkt (class checked, the start of the meaning) canonicalizes every S-IR form with
+;; sir-canonical, so this function is on the meaning path; G-READ covers it (the Shen reader
+;; canonicalizes with printer.shen, independently), as do the printer differential and PR-1.
 (require racket/list racket/string racket/runtime-path)
 (provide (struct-out row) (struct-out table)
          default-table-path read-table read-table-datum table-problems

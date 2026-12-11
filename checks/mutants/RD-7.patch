@@ -1,0 +1,10 @@
+--- a/compiler/lang/dsl-read.rkt
++++ b/compiler/lang/dsl-read.rkt
+@@ -185,6 +185,7 @@
+ ;; ---------------------------------------------------------------- the Racket canonical printer
+ (define (sir->string x)
+   (cond [(null? x) "()"]
++        [(and (pair? x) (eq? (car x) 'and) (> (length x) 3)) (sir->string (list 'and (cadr x) (cons 'and (cddr x))))]
+         [(pair? x) (string-append "(" (string-join (map sir->string x) " ") ")")]
+         [(string? x) (sir->string (cons 'text (map char->integer (string->list x))))]
+         [else (format "~a" x)]))

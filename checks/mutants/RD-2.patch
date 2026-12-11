@@ -1,0 +1,11 @@
+--- a/lang/shen/kernel/sir.shen
++++ b/lang/shen/kernel/sir.shen
+@@ -91,7 +91,7 @@
+   [type N [enum | Cs]] -> [type N (g2s.sir-enum Cs)]
+   F -> F)
+ (define g2s.sir-enum
+-  [[storage S] | Cs] -> [enum [storage S] [cases | Cs]]
++  [[storage S] | Cs] -> [enum [storage S] [cases | (reverse Cs)]]
+   Cs -> [enum [cases | Cs]])
+ 
+ \\ ---- R4: defn capture

@@ -200,6 +200,14 @@
 # under the column collation over checks/codec/key-corpus.tsv) and its mutant
 # checks/mutants/QM-46.patch (byte counted as char), killed there with QM-47, VT17-F2 and QM-22. Not counted in TCB-K or TCB-Q. checks/codec-diff.rkt, the harness that compares
 # the codec with PHP's and MySQL's outputs, is untrusted.
+# G2S-04a (G2S-DAG row G2S-04a; G2S-DESIGN §1.1, §2.3, §2.6): the Racket reader
+# compiler/lang/dsl-read.rkt (bytes -> S-IR, the start of the meaning, G2S-DESIGN §2.1) is
+# `checked`, as R-TCB (ratified 2026-12-08) admits for meaning-bearing code: its differential is
+# G-READ (g2s-kx.rkt --suite gread, run by `g2s`) and its mutant RD-1 (RD-3, RD-7 also). The Shen
+# reader lang/shen/kernel/sir.shen is `checked` with the same differential and mutant RD-2. The
+# Shen bridge compiler/lang/shen-bridge.rkt is `untrusted` (every Shen leg is re-judged by its
+# G2S-R1 mapping; SB-1..3 run live in suite bridge). The reader-edge module
+# lang/shen/kx/gread/edge.g2s.shen is test input (`out`). None is counted in TCB-K or TCB-Q.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, tenant NI and SQL
@@ -302,6 +310,8 @@ trusted compiler/kir-compile.rkt
 checked compiler/lower-erl.rkt checks/check-ledger.sh checks/mutants/M8.patch
 checked lang/g2s-constructs.rktd compiler/lang/g2s-coverage.rkt checks/mutants/CV-1.patch
 checked compiler/codec-ref.rkt checks/check-codec.sh checks/mutants/QM-46.patch
+checked compiler/lang/dsl-read.rkt compiler/lang/g2s-kx.rkt checks/mutants/RD-1.patch
+checked lang/shen/kernel/sir.shen compiler/lang/g2s-kx.rkt checks/mutants/RD-2.patch
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
@@ -324,6 +334,7 @@ out lang/shen/kx/prelude.kx.shen
 spec-source specs/c7-shaped.g2s.shen
 out lang/shen/kx/doc/c5-list.g2s.shen
 out lang/shen/kx/doc/controls.rktd
+out lang/shen/kx/gread/edge.g2s.shen
 out lang/shen/kx/c7-k12.kx.shen
 out lang/shen/kx/c5-list.kx.shen
 out lang/shen/kx/c5-probe.kx.shen
@@ -455,6 +466,7 @@ untrusted compiler/spec-compat.rkt
 untrusted compiler/compiler.rkt
 untrusted compiler/obligations-report.rkt
 untrusted compiler/harness-gen.rkt
+untrusted compiler/lang/shen-bridge.rkt
 untrusted checks/check-kir-lint.rkt
 untrusted checks/check-emitter-purity.rkt
 untrusted checks/check-q-single-semantics.sh

@@ -3,6 +3,9 @@
 ;; tcb-report class: support. It runs on the bytes of a `*.g2s.shen` module, before Shen reads
 ;; it, so no Shen reader hazard can bypass it. It is feedback for authors, never evidence:
 ;; dsl-read (G2S-04a/b) and the Racket judgments decide. It never calls Racket `read`.
+;; G2S-04a: dsl-read.rkt reads module bytes with tokenize+parse below (any tokenizer finding is a
+;; read error there), so the tokenizer is on the meaning path; that use is covered by G-READ
+;; (g2s-kx.rkt --suite gread: the Shen reader must read the same tree). The findings stay feedback.
 ;;
 ;;   racket compiler/lang/g2s-lint.rkt [--import FILE]... FILE...
 ;;     prints one line per finding; exit 1 when any file has a finding.
@@ -48,7 +51,9 @@
 ;; inside a \* comment is lexical (Shen nests comments there).
 (require racket/list racket/string racket/file "g2s-table.rkt")
 (provide (struct-out diag) lint-text lint-file module-callables shen-denylist
-         clause-forms binder-heads)
+         clause-forms binder-heads
+         ;; G2S-04a: dsl-read.rkt reads with this tokenizer, so both use Shen's token boundaries
+         tokenize+parse)
 
 (struct diag (code line msg) #:transparent)
 
