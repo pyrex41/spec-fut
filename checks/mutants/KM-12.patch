@@ -6,7 +6,7 @@ must fail with rule wf. Applied by g1-mutants.
 diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
 --- a/compiler/kir-rules.rkt
 +++ b/compiler/kir-rules.rkt
-@@ -324,7 +324,7 @@
+@@ -346,7 +346,7 @@
       (ex want #f (cons 1 (as-lay (lay-sub want) (el a (lay-sub want)))))]
      [(list "none")
       (unless (and want (eq? (lay-kind want) 'option)) (efail "form" "none needs an option context"))
