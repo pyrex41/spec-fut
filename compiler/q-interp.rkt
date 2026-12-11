@@ -250,12 +250,12 @@
     [(list (app op-sym 'or) a b) (conn a b k3-or)]
     [(list (app op-sym (and o (or 'is-null 'not-null))) a)
      (define-values (va _) (ev a))
-     (values (k3 (if (eq? o 'is-null) (sql-null? va) (! (sql-null? va)))) 'bool)]
+     (values (k3 (if (eq? o 'is-null) (sql-null? (k3->v va)) (! (sql-null? (k3->v va))))) 'bool)]
     [(list (app op-sym 'in) a (? list? ms))
      (define-values (va ta) (ev a))
      (values (for/fold ([acc (k3 #f)]) ([m ms])
                (define-values (vm _) (ev m))
-               (k3-or acc (cmp key= va vm ta)))
+               (k3-or acc (cmp key= (k3->v va) vm ta)))
              'bool)]
     [(list (app op-sym '=) a b) (binop a b key=)]
     [(list (app op-sym '!=) a b) (binop a b (lambda (x y t) (! (key= x y t))))]

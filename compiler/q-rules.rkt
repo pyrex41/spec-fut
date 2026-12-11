@@ -70,6 +70,9 @@
 
 (define-rule (no-is-null-on-not-null G recur) (list 'no-is-null-on-not-null ast schema params) ()
   => (let walk ([node ast] [sch schema])
+       (define (column-ref! ref)
+         (unless (or (string? ref) (and (pair? ref) (eq? (op-sym (car ref)) 'col)))
+           (reject "no-is-null-on-not-null" ast (format "is-null / not-null operand must be a column: ~s" ref))))
        (define (bad ref c)
          (when (q-col-not-null? c)
            (reject "no-is-null-on-not-null" ast
@@ -78,6 +81,7 @@
          [(list (app op-sym 'filter) pred rel)
           (define cols (infer-q-schema rel sch params))
           (for ([r (null-test-refs pred)])
+            (column-ref! r)
             (define-values (_i c) (resolve-single-col r cols))
             (bad r c))
           (walk rel sch)]
@@ -85,6 +89,7 @@
           (define lcols (infer-q-schema l sch params))
           (define rcols (infer-q-schema r sch params))
           (for ([x (null-test-refs on)])
+            (column-ref! x)
             (define-values (_s _i c) (resolve-join-col x lcols rcols))
             (bad x c))
           (walk l sch)
@@ -289,6 +294,8 @@
     (check-equal? (rule-of "admin" '(filter (is-null "id") (scan "items"))) "no-is-null-on-not-null")
     (check-equal? (rule-of "admin" '(filter (not-null "tenant_id") (scan "tags"))) "no-is-null-on-not-null")
     (check-equal? (rule-of "tenant" `(project ("id") ,(lj `(and ,on-ok (is-null (col "r" "id")))))) "no-is-null-on-not-null"))
+  (test-case "is-null on a non-column operand is a named rejection"
+    (check-equal? (rule-of "admin" '(filter (is-null (= "owner" 1)) (scan "items"))) "no-is-null-on-not-null"))
   (test-case "QM-28 is-null on a nullable base column is accepted"
     (check-equal? (rule-of "admin" '(filter (is-null "owner") (scan "items"))) 'pass)
     (check-equal? (rule-of "admin" '(filter (or (not-null "label") (is-null "score")) (scan "items"))) 'pass))

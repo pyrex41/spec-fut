@@ -158,6 +158,9 @@
   (check-equal? (ids '(in "owner" ((param "o" "int")))) '(2))
   (check-equal? (ids '(is-null "label")) '(3))                  ; '' is not NULL
   (check-equal? (ids '(not-null "score")) '(1 3))
+  (check-equal? (ids '(is-null (= "score" 5))) '(2))             ; (NULL = 5) IS NULL is T
+  (check-equal? (ids '(not-null (= "score" 5))) '(1 3))
+  (check-equal? (ids '(in (= "score" 5) (#t))) '(1))
   (check-equal? (run-q-conc '(distinct (project ("owner") (scan "items")))
                             (hash "items" '((1 10 null 0 "a") (2 10 null 0 "b") (3 10 4 0 "c"))) ns (hash))
                 '((null) (4)))
