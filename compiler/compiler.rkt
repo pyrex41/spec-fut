@@ -1,6 +1,6 @@
 #lang rosette
 (require json racket/match racket/string racket/file rosette/solver/smt/z3
-         "core.rkt" "sequent.rkt" "ledger-rules.rkt"
+         "core.rkt" "sequent.rkt" "ledger-rules.rkt" "specialize.rkt"
          "diagnostics.rkt" "protocol-rules.rkt" "vc-scope.rkt")
 
 (current-bitwidth #f)
@@ -10,7 +10,7 @@
 
 ;; Unified N-account ledger verifier and compiler (1 <= accounts <= 64).
 ;; A single-account ledger is simply {"accounts": 1, ...}.
-(define (checked-ledger spec [extra '()])
+(define (checked-ledger spec [extra '()] #:specialize? [specialize? #f])
   (define n (hash-ref spec 'accounts))
   (unless (and (exact-positive-integer? n) (<= n 64))
     (error 'core "invalid account capacity"))
@@ -67,10 +67,36 @@
            ;; Supply is inductive from zero even though this local proof domain
            ;; also includes independently valid account balances outside reachability.
            (discharge (&& path (<= old hi)) (<= 0 total hi) b "inductive-supply")
-           (list id g nb nf)))))))
+           (define (residual ast)
+             (define candidate (if specialize? (fresh-vc (drive-array ast env path)) ast))
+             (if (equal? candidate ast) ast (validate-array ast candidate env path)))
+           (list id g (residual nb) (residual nf))))))))
+
+;; Evaluate all RHSs against the original inputs before mutating the
+;; by-value C argument. Apply writes in order, including repeated indices.
+(define (emit-success b f id render)
+  (define (writes e tail)
+    (match e
+      ["balances" tail]
+      [(list "set" prior i v) (writes prior (cons (list i v) tail))]
+      [_ #f]))
+  (define edits (writes b '()))
+  (define (c e) (render e 'c))
+  (if (and edits (pair? edits) (pair? (cdr edits)) (equal? f "frozen"))
+      (string-append
+       "{\n"
+       (apply string-append
+              (for/list ([edit edits] [k (in-naturals)])
+                (format "    const int64_t i~a = ~a, v~a = ~a;\n"
+                        k (c (first edit)) k (c (second edit)))))
+       (apply string-append
+              (for/list ([edit edits] [k (in-naturals)])
+                (format "    balances.cells[i~a] = v~a;\n" k k)))
+       (format "    return (LedgerState){balances, frozen, ~a};\n  }\n" id))
+      (format "return (LedgerState){~a, ~a, ~a};\n" (c b) (c f) id)))
 
 (define (compile-ledger spec out [extra '()])
-  (define clauses (checked-ledger spec extra))
+  (define clauses (checked-ledger spec extra #:specialize? #t))
   (define n (hash-ref spec 'accounts))
   (define module-name (hash-ref spec 'module "ledger_ref"))
   (unless (regexp-match? #px"^[a-z][a-z0-9_]*$" module-name)
@@ -86,8 +112,8 @@
          (apply string-append
                 (for/list ([clause clauses])
                   (match-define (list id g b f) clause)
-                  (format "  if (event == ~a && ~a) return (LedgerState){~a, ~a, ~a};\n"
-                          id (render g 'c) (render b 'c) (render f 'c) id)))
+                  (format "  if (event == ~a && ~a) ~a"
+                          id (render g 'c) (emit-success b f id render))))
          "  return (LedgerState){balances, frozen, -1};\n}\n"))
   (emit (string-append module-name ".erl")
         (string-append
@@ -118,6 +144,22 @@
   (require rackunit)
   (define (one-row row) (hasheq 'accounts 1 'transitions (list row)))
   (define ok-effects default-effects)
+
+  (define composed
+    (hasheq 'accounts 2 'transitions
+            (list (list "transfer"
+                        '("and" ("=" "from" 0) ("=" "to" 1)
+                          (">" "amount" 0) ("<=" "amount" ("get" "balances" 0))
+                          ("<=" "amount" ("-" 9223372036854775807 ("get" "balances" 1))))
+                        '("adjust" ("adjust" "balances" "from" "-" "amount") "to" "+" "amount")
+                        "frozen" "preserve" ok-effects))))
+  (define original (first (checked-ledger composed)))
+  (define fused (first (checked-ledger composed #:specialize? #t)))
+  (check-not-equal? original fused)
+  (check-equal? fused
+                (list-set original 2
+                          '("set" ("set" "balances" "from" ("-" ("get" "balances" "from") "amount"))
+                            "to" ("+" ("get" "balances" "to") "amount"))))
 
   ;; 1. Single-account ledger (accounts: 1) works natively through the unified N-account kernel
   (check-equal?

@@ -322,31 +322,17 @@
         ]
       ],
       [
-        "set",
+        "adjust",
         [
-          "set",
+          "adjust",
           "balances",
           "from",
-          [
-            "-",
-            [
-              "get",
-              "balances",
-              "from"
-            ],
-            "amount"
-          ]
+          "-",
+          "amount"
         ],
         "to",
-        [
-          "+",
-          [
-            "get",
-            "balances",
-            "to"
-          ],
-          "amount"
-        ]
+        "+",
+        "amount"
       ],
       "frozen",
       "preserve",

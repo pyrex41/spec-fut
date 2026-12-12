@@ -108,3 +108,19 @@ The POSIX worker (`worker/platform_posix.c`) and Erlang controller (`runtime/led
 | Response (worker → controller) | `b0 .. b(N-1) f0 .. f(N-1) tag` (`2*N + 1` signed 64-bit ints; `tag = -1` on reject) |
 
 Because `N` is parameterized cleanly from `1` to `64`, single-account and multi-account ledgers share one ABI, one wire codec, one worker loop, and one set of verification proofs. For optional Lean 4 translation validation directly on the compiled BEAM bytecode of `ledger_ref.erl` and `ledger_ref_v2.erl`, see [Lean 4 BEAM Proofs (Lynx)](lynx.md).
+
+## Driving sequential array updates
+
+The v2 transfer in `specs/ledger-v2.json` composes two pure adjustments within one guarded transaction.
+
+```json
+["adjust", ["adjust", "balances", "from", "-", "amount"], "to", "+", "amount"]
+```
+
+An adjustment expands to a write whose arithmetic reads the same array and index. The credit therefore initially reads the debited array. Under the transfer guard, Rosette proves the indices distinct, so the credit can read the original array instead. If the indices provably coincide, the read returns the written value. Otherwise the read stays intact. Expansion rejects intermediate bases above 512 flattened leaves.
+
+`compiler/specialize.rkt` drives reads through finite write chains. The original expression must first pass the usual checks. For changed expressions the core rechecks bounds and arithmetic and proves every output cell equal under the original enabled path. The pass leaves guards, rejection behavior, tags and the transaction protocol alone. V1 retains its independent original-state formula for the missing-distinctness mutation test. Sequential adjustments alone would conserve supply even for a self-transfer.
+
+C emission evaluates all indices and values before updating the by-value balances argument in order. Erlang uses the same residual expression. The oracle calls `checked-ledger` without specialization. Run `raco test compiler/specialize.rkt compiler/compiler.rkt` for the alias and mutation tests and `sh checks/check-ledger.sh` for differential replay.
+
+The proof covers core expressions. Code generation is tested empirically. This first driving pass has no recursive folding or generalization and makes no runtime speed claim.

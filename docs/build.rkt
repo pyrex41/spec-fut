@@ -93,7 +93,7 @@
   (map string-trim (string-split trimmed "|")))
 
 (define (table-sep? line)
-  (and (regexp-match? #px"^\\|?[ \\t:-]+\\|" line)
+  (and (regexp-match? #px"^\\|?[ \t:-]+\\|" line)
        (regexp-match? #px"---" line)))
 
 (define (heading-line? line) (regexp-match #px"^(#{1,3}) +(.+)$" line))

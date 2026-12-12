@@ -35,6 +35,17 @@
   ([left <- G a 'int] [right <- G b 'int])
   => (term 'bool (list op (term-value left) (term-value right))))
 
+;; One pure debit or credit of an intermediate array, with no journal effect.
+(define-rule (adjust G derive) (list "adjust" a i (and op (or "+" "-")) v)
+  ([arr <- G a 'array] [idx <- G i 'int] [val <- G v 'int])
+  => (let ([base (term-value arr)] [at (term-value idx)])
+       ;; Expansion duplicates base. Bound the source tree before the
+       ;; independent checker traverses it as a tree rather than a DAG.
+       (when (> (length (flatten base)) 512)
+         (error 'adjust "intermediate array exceeds expansion budget"))
+       (term 'array (list "set" base at
+                          (list op (list "get" base at) (term-value val))))))
+
 (define ledger-rules
   (list truth integer array-var variable array-get array-set array-sum
-        conjunction arithmetic comparison))
+        adjust conjunction arithmetic comparison))

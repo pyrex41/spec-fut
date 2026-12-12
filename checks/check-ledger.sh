@@ -24,9 +24,19 @@ erlc -Werror -pa "$out" -o "$out" runtime/ledger_store_journal.erl runtime/ledge
 racket checks/oracle.rkt specs/ledger.json "$out"
 "$out/worker-san" < "$out/oracle-input" > "$out/oracle-results"
 cmp "$out/oracle-expected" "$out/oracle-results"
+racket checks/oracle.rkt specs/ledger-v2.json "$out/v2"
+"$out/worker-v2" < "$out/v2/oracle-input" > "$out/v2/oracle-results"
+cmp "$out/v2/oracle-expected" "$out/v2/oracle-results"
 
 OUT="$out" erl -noshell -pa "$out" -eval '
 D=os:getenv("OUT"),
+{ok,V2Cases}=file:consult(filename:join([D,"v2","oracle.terms"])),
+10000=length(V2Cases),
+true=lists:any(fun({_,_,2,_,_,_,{_,_,2}})->true;(_)->false end,V2Cases),
+lists:foreach(fun({B,F,E,From,To,A,Expected})->
+ Expected=ledger_ref_v2:step(B,F,E,From,To,A)
+end,V2Cases),
+io:format("PASS v2 composed oracle vs fused worker and Erlang (10000)~n"),
 {ok,Sup}=ledger_sup:start_link(filename:join(D,"worker0"),filename:join(D,"ledger.log"),4),
 [{ledger,P,worker,_}]=supervisor:which_children(Sup),
 Runtime=fun(Pid)->{P0,S,Policy,B,F}=element(1,sys:get_state(Pid)),{P0,S,element(3,Policy),B,F} end,

@@ -10,7 +10,7 @@
         fileset = nixpkgs.lib.fileset.unions files;
       };
       core = [
-        ./compiler/compiler.rkt ./compiler/core.rkt ./compiler/sequent.rkt
+        ./compiler/compiler.rkt ./compiler/specialize.rkt ./compiler/core.rkt ./compiler/sequent.rkt
         ./compiler/protocol-rules.rkt ./compiler/vc-scope.rkt ./compiler/ledger-rules.rkt
         ./compiler/diagnostics.rkt ./specs/ledger-policy.rkt ./specs/ledger.json ./specs/ledger-v2.json
       ];
@@ -101,7 +101,7 @@
         '';
       in {
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
-          [ p.maude ] [] "raco test compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
+          [ p.maude ] [] "raco test compiler/specialize.rkt compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
           [ p.maude ] [] "sh checks/check-rollout.sh";
         layout = check "layout-check" (layout ++ [ ./checks/check-layout.sh ./checks/check-layout.rkt ]) [] [] "sh checks/check-layout.sh";
