@@ -30,6 +30,19 @@
      (elaborate-datalog rules goal schema proj)]
     [_ (error 'q-compiler "unknown query kind: ~s" kind)]))
 
+;; Selection composition preserves the multiplicity of each surviving row.
+;; Keep join, grouping and recursive boundaries opaque.
+(define (fuse-selections q)
+  (match q
+    [(list (and op (or "project" 'project)) cols input)
+     (list op cols (fuse-selections input))]
+    [(list (and op (or "filter" 'filter)) outer input)
+     (match (fuse-selections input)
+       [(list (or "filter" 'filter) inner base)
+        (list op (list "and" inner outer) base)]
+       [base (list op outer base)])]
+    [_ q]))
+
 (define (compile-query-entry entry schema)
   (unless (hash? entry) (error 'q-compiler "query entry must be a JSON object"))
   (define name (hash-ref entry 'name (lambda () (error 'q-compiler "query entry missing name"))))
@@ -44,13 +57,17 @@
     (void (check-query-policy scope spec-ast schema norm-params))
     ;; 2. If an optimized rewrite `opt` is provided, verify policies + Cosette bag equivalence!
     (define opt-ast (hash-ref entry 'opt #f))
-    (define chosen-ast
+    (define checked-ast
       (if opt-ast
           (begin
             (void (check-query-policy scope opt-ast schema norm-params))
             (verify-q-equiv spec-ast opt-ast schema norm-params)
             opt-ast)
           spec-ast))
+    (define chosen-ast (fuse-selections checked-ast))
+    (unless (equal? chosen-ast checked-ast)
+      (void (check-query-policy scope chosen-ast schema norm-params))
+      (verify-q-equiv spec-ast chosen-ast schema norm-params))
     (define pg-sql (render-sql-query chosen-ast schema norm-params 'pg))
     (define sqlite-sql (render-sql-query chosen-ast schema norm-params 'sqlite))
     (hasheq 'name name
@@ -116,6 +133,8 @@
 
 (module+ test
   (require rackunit)
+  (check-equal? (fuse-selections '(project ("id") (filter a (filter b (scan "t")))))
+                '(project ("id") (filter ("and" b a) (scan "t"))))
   (define tmp (make-temporary-file "q-compile~a" 'directory))
   (dynamic-wind
     void
