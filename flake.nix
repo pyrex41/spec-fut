@@ -35,7 +35,15 @@
         ./docs/rollout.md ./docs/workers.md ./docs/cegis.md
         ./docs/lynx.md ./docs/boundaries.md
       ];
-      env = p: { PLTCOLLECTS = "${rosette}:"; nativeBuildInputs = [ p.racket p.z3 ]; };
+      rosetteCache = p: p.runCommand "rosette-compiled" {
+        PLTCOLLECTS = "${rosette}:";
+        nativeBuildInputs = [ p.racket p.z3 ];
+      } ''
+        mkdir -p "$out"
+        export PLTCOMPILEDROOTS="$out:"
+        raco make ${rosette}/rosette/main.rkt ${rosette}/rosette/solver/smt/z3.rkt
+      '';
+      env = p: { PLTCOLLECTS = "${rosette}:"; PLTCOMPILEDROOTS = "${rosetteCache p}:"; nativeBuildInputs = [ p.racket p.z3 ]; };
       sqliteDeps = p: [ p.sqlite ]
         ++ nixpkgs.lib.optional (p.sqlite ? dev) p.sqlite.dev
         ++ nixpkgs.lib.optional (p.sqlite ? bin) p.sqlite.bin;
@@ -100,8 +108,15 @@
           touch $out
         '';
       in {
-        compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
-          [ p.maude ] [] "raco test compiler/specialize.rkt compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
+        compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [
+          ./compiler/cegis.rkt ./compiler/process-ir.rkt ./compiler/supercompile.rkt
+          ./compiler/process-test.rkt ./compiler/process-emit.rkt ./checks/check-process.sh
+          ./checks/process-bench.c ./checks/process-generic.c
+        ]) [ p.maude p.beam27Packages.erlang ] [] ''
+          export PLTCOMPILEDROOTS="${rosetteCache p}:"
+          raco test compiler/specialize.rkt compiler/core.rkt compiler/sequent.rkt compiler/compiler.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt
+          sh checks/check-process.sh
+        '';
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
           [ p.maude ] [] "sh checks/check-rollout.sh";
         layout = check "layout-check" (layout ++ [ ./checks/check-layout.sh ./checks/check-layout.rkt ]) [] [] "sh checks/check-layout.sh";
@@ -115,13 +130,13 @@
         ]) [ p.beam27Packages.erlang ] [] "sh checks/check-ledger.sh";
         query = check "query-check" (qcore ++ core ++ layout ++ rollout ++ [
           ./compiler/cegis.rkt ./checks/q-oracle.rkt ./checks/q_sqlite_runner.c ./checks/check-query.sh
-        ]) ([ p.maude p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-query.sh";
+        ]) ([ p.maude p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "PLTCOMPILEDROOTS=${rosetteCache p}: sh checks/check-query.sh";
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
           ./checks/q_sqlite_runner.c ./checks/ledger_pg_check.erl
         ]) ([ p.beam27Packages.erlang p.pkg-config ] ++ pgDeps p ++ sqliteDeps p)
-           (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
+           (pgDeps p ++ sqliteDeps p) "PLTCOMPILEDROOTS=${rosetteCache p}: sh checks/check-postgres.sh";
         docs = check "docs-check" (docsSrc ++ [ ./checks/check-docs.sh ])
           [] [] "sh checks/check-docs.sh";
       });

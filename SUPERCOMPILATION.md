@@ -47,3 +47,20 @@ The instruction difference survives optimization on this workload. Binary sizes 
 ## SQL
 
 The SQL compiler fuses adjacent selections under projection without crossing joins or aggregates. Per row, applying two filters multiplies its multiplicity by both truth indicators, equivalent to conjunction on these non-null predicates. Recheck scope and bag equality against the original specification. Rosette query checks use the existing bounded database and recursion models. Real database differential tests are empirical.
+
+## Qualification ledger — 2026-12-11, starting at 436f744
+
+- dbd9fae repaired normalization and column resolution. An intermediate run passed SQL comparison but returned failed on the first PostgreSQL controller deposit. It was superseded by the full run below. Root cause of that transient failure is unknown. No timeout or assertion was relaxed.
+- e7acb27 added recursive specialization and independent model checks. 4bca816 added selection fusion. The focused query compiler, Datalog and rule suites passed 34 tests in normal per-module processes. A separate exploratory raco test --direct invocation shared Rosette state across modules and failed. Use the isolated test runner as in check.sh.
+- Final offline Nix check on aarch64-darwin passed all nine checks. Compiler (94 plus 19 process tests), query (55 tests and SQLite differential), and real PostgreSQL ran fresh. PostgreSQL passed constraints, exact three-way bag differential, durable migration, SIGKILL recovery and epoch fencing. Layout, rollout with mutations, docs, ledger, DST and Solo5 ABI were unchanged cache hits. The ledger suite includes 10,000 events per version and mutation counterexamples. The default worker, checkout, queries and docs packages built offline. Pinned Rosette bytecode is a shared Nix build dependency for the changed checks and packages.
+- Native Linux checks used Racket-generated sources and oracle frames from Darwin with Ubuntu GCC 13.3 in x86_64 and aarch64 guests. Each passed 10,000 v1 and 10,000 v2 sanitizer differential frames, the freestanding mock Solo5 guest, the reproducible seed-19 disabled-sync mutation and 2,000 DST schedules. ASan and UBSan enabled, leak detection disabled. Neither guest provided Nix or Racket. The isolated offline linux/amd64 Nix image lacked the locked nixpkgs source. Full Linux Nix, BEAM and SQL qualification remain unverified. Hardware Solo5 was not exercised.
+
+Additional one-run paired measurements. Generic then fused. All checksums matched 389570842. Linux hosts were virtualized and instruction counters unavailable. These are workload observations, not deployment budgets.
+
+| Environment | Bytes including harness | Mean us/batch | Items/s | Instructions/batch |
+|---|---|---|---|---|
+| Darwin Nix | 33880 / 33880 | 13.000 / 6.154 | 315076922 / 665637436 | 118999 / 75399 |
+| Linux x86_64 | 16320 / 16360 | 10.578 / 6.802 | 387204517 / 602219302 | unavailable |
+| Linux aarch64 | 70824 / 70864 | 8.540 / 3.395 | 479628157 / 1206330348 | unavailable |
+
+The Linux binaries grew by 40 bytes each. Nix and local Darwin timing differ substantially. No statistically stable latency or cross-host ranking is claimed.
