@@ -6,7 +6,7 @@ Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must t
    Env [select R | Fs] -> [g2s.q.select-shape (g2s.expr Env R)] where (g2s.bad-select? Fs)
    Env [select R | Fs] -> [select (g2s.expr Env R) | (map (/. F [(head F) (g2s.expr Env (head (tail F)))]) Fs)]
    Env [left-join R1 [from T A] P] -> [left-join (g2s.expr Env R1) [from T (g2s.sym Env A)]
--                                       (g2s.expr [[A | (g2s.var (g2s.on-alias A))] | Env] P)] where (symbol? A)
+-                                       (g2s.expr [[A | (g2s.on-alias A)] | Env] P)] where (symbol? A)
 +                                       (g2s.expr Env P)] where (symbol? A)
    Env [aggs | Fs] -> [aggs | (map (/. F [(head F) (g2s.expr Env (head (tail F)))]) Fs)]
    Env [forall-row R T S P] -> [forall-row R T S (g2s.expr Env P)]

@@ -15,6 +15,7 @@
 ;;   schema has a twin pair (a fail case and its passing neighbour); the others say why Shen has no schema.
 ;; Extra cases required by the row: n-ary call (call-*), option<->nl (optnl-*), legacy-in-tx (op-create-pass,
 ;;   em-lp1-fail, em-lp1-pass), KX-1 (kx1-*), KX-2 (kx2-antijoin-pass), G-1 (g1-fail), SG-1 (call-nary-pass, call-result-fail).
+;; G2S-03b b-q: onalias-* (the ON-only variable of a left-join's right alias is not reachable by name after the join).
 ;; G2S-03c (DECIDE ruling 2026-12-10), one twin per new rule family:
 ;;   DML: upd-* (update-present/update-dirty, assign/touch as column writes, pre-row columns, the phase, the on-arm,
 ;;   affected/last-id, the G5 swallow shape, a column shadowing an op input), sdel-* (soft-delete), del-* (delete).
@@ -78,6 +79,8 @@
   (kx1-fail fail g2s.q.qx)
   (kx1-pass pass)
   (kx2-antijoin-pass pass)
+  (onalias-fail fail g2s.q.qx)
+  (onalias-pass pass)
   (lock-in-pass pass)
   (lock-out-fail fail g2s.op.o)
   (lock-tx-pass pass)
@@ -184,6 +187,7 @@
   (g1-fail g1-pass)
   (kx1-fail kx1-pass)
   (lock-out-fail lock-in-pass)
+  (onalias-fail onalias-pass)
   (optnl-cmp-fail optnl-cmp-pass)
   (optnl-insert-fail optnl-insert-pass)
   (qm00-fail qm00-pass)

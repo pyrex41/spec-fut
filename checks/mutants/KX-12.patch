@@ -2,7 +2,7 @@ G2S-03c mutant KX-12: the (on (sql-err S) ARM) binder is not collected as a body
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
 --- a/lang/shen/kernel/forms.shen
 +++ b/lang/shen/kernel/forms.shen
-@@ -252,7 +252,6 @@
+@@ -255,7 +255,6 @@
    [S | Ss] -> (g2s.binders-syntax S Ss) where (= (g2s.kind S) syntax)
    [H X | Rest] -> [X | (g2s.binders-l Rest)] where (and (symbol? X) (element? H [let-port read-one read-page decode-vocab lock insert update-present update-dirty soft-delete delete collect-errors]))
    [default V _] -> [V] where (symbol? V)
