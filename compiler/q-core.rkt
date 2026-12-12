@@ -51,7 +51,7 @@
   (define parsed
     (for/list ([p params])
       (match p
-        [(list name type)
+        [(or (list name type) (cons name (? symbol? type)))
          (define n (if (symbol? name) (symbol->string name) name))
          (unless (valid-ident? n)
            (error 'q-core "invalid parameter name: ~s" name))
@@ -78,9 +78,9 @@
 ;; ---------------------------------------------------------------------------
 
 (define (col-index-and-spec cols name)
-  (or (for/first ([c cols] [i (in-naturals)] #:when (equal? (q-col-name c) name))
-        (values i c))
-      (error 'q-core "unknown column: ~a" name)))
+  (define idx (index-of (map q-col-name cols) name))
+  (unless idx (error 'q-core "unknown column: ~a" name))
+  (values idx (list-ref cols idx)))
 
 (define (fresh-right-name base used)
   (if (not (set-member? used base))
