@@ -124,3 +124,7 @@ sh checks/check-lynx.sh   # stages BEAM targets, runs LYNX_EXPORT=1 mix test, ch
 
 * **Proved unconditionally in Lean 4:** unbounded `K > 0` rollout invariants on compiled `ledger_rollout.beam` (totality, no early promotion, exact evidence, monotonic `v2` & persisted worker, abort safety), translation validation of compiled `ledger_ref.beam` and `ledger_ref_v2.beam` (totality, invariants, transfer conservation, deposit/withdraw deltas, `v2` transfer cap `> 100`), pure `ledger_wire:migrate_v1_to_v2/2` and `valid_event/2`, and exhaustive OTP process interleavings of `ledger_ctl` + `ledger_store_sim` + `ledger_transport_proc` (split-brain epoch fencing, idempotent retry/conflict, shadow crash/mismatch isolation, and live promotion `reaches:`).
 * **Outside Lynx (covered by existing offline checks):** OS ports (`ledger_transport_port`), C99 workers, `disk_log`, `libpq`/PostgreSQL, Solo5 unikernels, and string/binary codec BIFs (`binary_to_integer` / `io_lib:format` in `ledger_wire:encode/decode`).
+
+## Verified list specialization
+
+Run `racket compiler/process-emit.rkt specs/discount.rktd /tmp/discount` to generate a residual program, driving trace, verification summary, freestanding C99 and Erlang. Run `sh checks/check-process.sh` for mutation tests, BEAM execution and paired native measurements. See [SUPERCOMPILATION.md](SUPERCOMPILATION.md) for syntax, assumptions, inductive argument, limitations and evidence.

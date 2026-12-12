@@ -4,6 +4,7 @@ raco test compiler/specialize.rkt compiler/core.rkt compiler/sequent.rkt compile
   compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt \
   compiler/cegis.rkt compiler/q-schema.rkt compiler/q-core.rkt \
   compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt
+sh checks/check-process.sh
 sh checks/check-rollout.sh
 sh checks/check-dst.sh
 sh checks/check-layout.sh
