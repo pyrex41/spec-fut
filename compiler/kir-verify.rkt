@@ -5,7 +5,7 @@
 ;;
 ;; For each transition row, in row order, inside current-transition and
 ;; with-diagnostics "core" "transition":
-;;   1. check-protocol on the row's effects;
+;;   1. check-protocol on the row's effects, emits judged against the ports (G2-29);
 ;;   2. sequent elaboration of the guard (under the domain), then of every state
 ;;      column in signature order (under domain /\ guard), each followed by the
 ;;      concrete-tree check;
@@ -28,8 +28,12 @@
 ;;      guard, within its word's min/max (rule "output-value"), and output.wf
 ;;      over the row's O/E words (rule "wf"). The reject values are obliged
 ;;      output.wf once, before the rows.
+;;   8. (G2-29) the effect obligations of the row's request slots (dry-run
+;;      suppression, project scope): the plugin effect-sig.rkt (support class)
+;;      builds them and this module's `oblige` discharges and records them.
 ;; Before the rows: parse-signature (kir-sig.rkt), then the signature's contract
-;; rules (kir-contracts.rkt check-contracts!, G2-37), then the compat aliases.
+;; rules (kir-contracts.rkt check-contracts!, G2-37), the effect ports
+;; (effect-sig.rkt check-ports!, G2-29), then the compat aliases.
 ;; After every row is verified, tier-1 reachability (the guard is satisfiable in
 ;; the domain) gives the live ids.
 ;;
@@ -38,7 +42,7 @@
 ;; environment) and `rule-sig` (the signature).
 (require racket/match
          "sequent.rkt" "diagnostics.rkt" "vc-scope.rkt" "protocol-rules.rkt"
-         "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt" "kir-contracts.rkt"
+         "kir-sig.rkt" "kir-interp.rkt" "kir-dom.rkt" "kir-contracts.rkt" "effect-sig.rkt"
          (only-in "spec-compat.rkt" check-spec-compat!))
 (provide kir-verify rule-vars rule-sig concrete-tree?)
 
@@ -67,6 +71,7 @@
     (error 'core "kir-verify requires (current-bitwidth #f), got ~s" (current-bitwidth)))
   (define s (parse-signature spec))
   (check-contracts! s (hash-ref spec 'transitions))
+  (check-ports! s)
   ;; Deprecated top-level aliases (G2-07): reject-only, untrusted.
   (check-spec-compat! spec s)
   (define fields (sig-fields s))
@@ -128,7 +133,7 @@
     (define clauses
       (for/list ([row (hash-ref spec 'transitions)] [id (in-naturals)])
         (parameterize ([current-transition (sig-row-name s row)])
-          (check-protocol (sig-row-effects s row))
+          (check-protocol (sig-row-effects s row) (sig-ports s))
           (with-diagnostics "core" "transition" (~s row)
             (define-values (g enabled?) (checked (sig-row-guard s row) 'bool domain))
             (define path (&& domain enabled?))
@@ -147,6 +152,7 @@
                 (oblige path (<= (sig-port-min p) v (sig-port-max p)) o "output-value")
                 (cons ast v)))
             (out-wf (map cdr outs) path row)
+            (effect-obligations s env (map cdr outs) path row oblige)
             (list* id g (append (map second next-asts) (map car outs)))))))
     (define live
       (for/list ([clause clauses] #:when (reachable? (second clause))) (first clause)))

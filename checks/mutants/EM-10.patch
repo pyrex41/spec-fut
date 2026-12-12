@@ -1,0 +1,16 @@
+EM-10 (G2-DAG G2-29, checks/check-em-mutants.sh): dry_run execute with a post_commit-only phase set is accepted (EM-10).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-10.
+
+diff --git a/compiler/effect-sig.rkt b/compiler/effect-sig.rkt
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -175,7 +175,7 @@
+   (when (equal? dry "simulate") (fail "port-dry-run" "~a: dry_run simulate is not admitted until defined (A4)" where))
+   (field 'dry_run (one-of '("suppress" "execute")))
+   ;; EM-10: execute with a post_commit-only phase set is contradictory (dry-run drops it).
+-  (when (and (equal? dry "execute") (equal? phase '("post_commit")))
++  (when #f
+     (fail "port-dry-run" "~a: dry_run execute with a post_commit-only phase (EM-10)" where))
+   (field 'scope_key (lambda (x) (or (and (member x scopes) #t) (set-of? x (one-of scopes)))))
+   (define (memo? x) (or (equal? x "per_request") (and (keys-ok? x '(ttl_s) '()) (pos-int? (hash-ref x 'ttl_s)))))

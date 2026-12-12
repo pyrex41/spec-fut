@@ -1,0 +1,16 @@
+EM-08 (G2-DAG G2-29, checks/check-em-mutants.sh): a request-kind port without `delivery` is accepted (EM-08).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-08.
+
+diff --git a/compiler/effect-sig.rkt b/compiler/effect-sig.rkt
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -130,7 +130,7 @@
+   (field 'kind (one-of kinds))
+   (field 'sync (one-of '("sync" "async")))
+   ;; EM-08: delivery on every request kind.
+-  (when (and (member kind request-kinds) (not (hash-has-key? h 'delivery)))
++  (when #f
+     (fail "port-delivery" "~a: kind ~a needs delivery (EM-08)" where kind))
+   (field 'delivery (one-of deliveries))
+   (field 'crash_points (lambda (x) (set-of? x ident?)))

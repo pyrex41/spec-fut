@@ -1,0 +1,16 @@
+EM-05 (G2-DAG G2-29, checks/check-em-mutants.sh): the dry-run suppression obligation is dropped: a suppress port's request under dry = 1 is accepted (EM-05).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-05.
+
+diff --git a/compiler/effect-sig.rkt b/compiler/effect-sig.rkt
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -234,7 +234,7 @@
+     (for ([t (slot-tags s (hash-ref h 'name))])
+       (define tag (hash-ref w (second t)))
+       ;; EM-05: dry = 1 => none.
+-      (when (equal? (hash-ref h 'dry_run) "suppress")
++      (when #f
+         (oblige path (=> (= (hash-ref env "dry") 1) (= tag 0)) source "dry-run"))
+       ;; EM-04: a request's project word is the context project.
+       (when (scoped? h)

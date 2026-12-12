@@ -361,8 +361,9 @@
              'output (hasheq 'tag (hasheq 'reject -1)
                              'fields (list (hasheq 'name "got" 'type (hasheq 'option "Qty")) (hasheq 'name "cnt" 'type "Qty"))
                              'reject_values (hasheq 'cnt 3))
-             'effects (hasheq 'ports (list (hasheq 'name "jobs" 'kind "enqueue"
-                                                   'ops (list (hasheq 'op "put" 'in "Inner" 'out "Qty" 'max_per_step 2)))))
+             'effects (hasheq 'ports (list (hasheq 'name "jobs" 'kind "enqueue" 'sync "async"
+                                                   'ops (list (hasheq 'op "put" 'in "Inner" 'out "Qty" 'max_per_step 2))
+                                                   'phase '("in_tx") 'failure (hasheq 'policy "swallow") 'dry_run "execute" 'scope_key "tenant" 'delivery "at_least_once" 'model "delayed_fifo" 'verify "forall_valuations")))
              'contracts (hasheq 'keep 0))
      'transitions
      (list (list "put" `("and" ("=" ,mode ("enum" "Mode" "idle")) ("=" ("patch_tag" "qty") 2))

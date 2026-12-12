@@ -1,0 +1,16 @@
+EM-03 (G2-DAG G2-29, checks/check-em-mutants.sh): an append/enqueue/http_out op read as an input word with a result is accepted (EM-03).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-03.
+
+diff --git a/compiler/effect-sig.rkt b/compiler/effect-sig.rkt
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -149,7 +149,7 @@
+     (for ([o ops] #:unless (hash-has-key? o 'max_per_step))
+       (fail "port-kind" "~a: consume_decide op ~a used as an input word; it is a Port Req/Resp (EM-09)" where (hash-ref o 'op))))
+   ;; EM-03: an append/enqueue/http_out result never feeds a guard.
+-  (when (member kind '("append" "enqueue" "http_out"))
++  (when #f
+     (for ([o ops] #:unless (or (hash-has-key? o 'max_per_step) (equal? (hash-ref o 'out) "unit")))
+       (fail "port-kind" "~a: ~a op ~a read as an input word with a result (EM-03)" where kind (hash-ref o 'op))))
+   ;; phases

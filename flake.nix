@@ -25,6 +25,8 @@
         # G2-15: the trusted erasure check, and the codec (checked) whose text
         # attributes and literal decoding the type elaborator in kir-rules.rkt uses.
         ./compiler/kir-erase-check.rkt ./compiler/codec-ref.rkt
+        # G2-29: the effect-port judgment (support), which kir-verify calls.
+        ./compiler/effect-sig.rkt
         # codec-ref.rkt requires q-coll.rkt and its tables since G2-30b (538decd).
         ./compiler/q-coll.rkt ./compiler/collation
       ];
@@ -127,6 +129,11 @@
           # conjunct. SM-0 is reused against l0; M1 (kir-interp) is in g2sKxSrc below.
           "SM-1" "SM-0F" "EL-1" ];
       # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
+      # G2-29: the EM must-fail suite (effect-sig.rkt, protocol-rules.rkt), run by kir through
+      # checks/check-em-mutants.sh; emnoop is its no-op canary. EM-LP1-rkt is the Racket side of
+      # EM-LP1 (checks/mutants/EM-LP1.patch is the Shen side, in g2sKxMutants).
+      emMutants = map (m: ./checks/mutants + "/${m}.patch")
+        [ "EM-01" "EM-02" "EM-03" "EM-04" "EM-05" "EM-06" "EM-07" "EM-08" "EM-09" "EM-10" "EM-LP1-rkt" "emnoop" ];
       g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3"
         # G2S-03b stage b-q: suite q's mutants (forms.shen ON scope, select names, duplicate params;
         # QM-28, the q-rules oracle side, is also check-q-mutants.sh's)
@@ -322,6 +329,10 @@
         # G2S-04b: dsl-read.rkt's S-IR -> typed core (raco list unchanged: dsl-read, g2s-kx);
         # lang/shen/kx/gread/ledger-core.g2s.shen (out) is in the .shen fileFilter; RD-4/RD-5/DV-1
         # are in g2sKxMutants; suite core (and those mutants) run in checks.g2s.
+        # G2-29: compiler/effect-sig.rkt (support; in `core`, kir-verify calls it) and its unit tests,
+        # compiler/test-fixtures/effect-sig-test.rkt (its kir-verify and dsl-read leg) with the sample
+        # compiler/test-fixtures/ports-sample.json (the .g2s.shen twin is in the .shen fileFilter);
+        # checks/check-em-mutants.sh runs the EM suite (emMutants) after the raco tests.
         # G2-15: compiler/kir-erase-check.rkt (trusted; in `core`, which every K-IR check
         # loads, with codec-ref.rkt, which the elaborator requires) and the type
         # elaborator's tests in compiler/kir-rules.rkt (support) join the raco list.
@@ -338,7 +349,8 @@
           ./checks/check-kir-lint.rkt
           ./checks/mutants/CV-1.patch
           ./checks/check-codec.sh ./checks/codec-diff.rkt ./checks/mutants/QM-46.patch
-        ] ++ g2sKxMutants ++ [
+        ] ++ g2sKxMutants ++ emMutants ++ [
+          ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
           ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256
           ./compiler/test-fixtures/tv-test.rkt ./checks/tv-time.rkt
@@ -351,13 +363,14 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/lang/l0-kstep.rkt compiler/q-import.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/lang/l0-kstep.rkt compiler/q-import.rkt compiler/effect-sig.rkt compiler/test-fixtures/effect-sig-test.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
             racket compiler/lang/g2s-coverage.rkt
             racket compiler/lang/g2s-gen.rkt "$TMPDIR/g2s-gen-1"
             racket compiler/lang/g2s-gen.rkt "$TMPDIR/g2s-gen-2"
             diff -r "$TMPDIR/g2s-gen-1" "$TMPDIR/g2s-gen-2"
+            sh checks/check-em-mutants.sh
           '';
         # G1-13 must-fail suite (G1-DESIGN 11.3/11.4, Critic S1/S5): every mutant
         # in checks/mutants/ is killed by every listed catcher, the noop patch is

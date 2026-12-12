@@ -1,0 +1,16 @@
+EM-02 (G2-DAG G2-29, checks/check-em-mutants.sh): a fail_open/default failure value of the wrong type is accepted (EM-02).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-02.
+
+diff --git a/compiler/effect-sig.rkt b/compiler/effect-sig.rkt
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -109,7 +109,7 @@
+      (shape '(value))
+      ;; EM-02: the value the op sees on failure type-checks against every op's out.
+      (for ([t outs])
+-       (unless (value-ok? types t (hash-ref f 'value))
++       (unless #t
+          (fail "port-failure" "~a.failure: ~a value ~s does not have type ~s (EM-02)" where pol (hash-ref f 'value) t)))]
+     [("degrade_to") (shape '(src)) (unless (ident? (hash-ref f 'src)) (fail "port-field" "~a.failure: degrade_to needs a source" where))]
+     [("swallow") (shape '())]

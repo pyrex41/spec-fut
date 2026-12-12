@@ -1,0 +1,16 @@
+EM-09 (G2-DAG G2-29, checks/check-em-mutants.sh): a consume_decide op used as an input word (no max_per_step) is accepted (EM-09).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-09.
+
+diff --git a/compiler/effect-sig.rkt b/compiler/effect-sig.rkt
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -145,7 +145,7 @@
+     (unless (and (pos-int? (hash-ref o 'max_per_step)) (<= (hash-ref o 'max_per_step) 64))
+       (fail "port-field" "~a: max_per_step must be in 1..64" where)))
+   ;; EM-09: consume_decide only as an ordered Port Req/Resp.
+-  (when (equal? kind "consume_decide")
++  (when #f
+     (for ([o ops] #:unless (hash-has-key? o 'max_per_step))
+       (fail "port-kind" "~a: consume_decide op ~a used as an input word; it is a Port Req/Resp (EM-09)" where (hash-ref o 'op))))
+   ;; EM-03: an append/enqueue/http_out result never feeds a guard.

@@ -1,0 +1,16 @@
+EM-LP1-rkt (G2-DAG G2-29, checks/check-em-mutants.sh): the Racket side of EM-LP1: an in-tx emit no longer needs legacy_phase in_tx on its port. (checks/mutants/EM-LP1.patch is the Shen side, G2S-03.)
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-LP1.
+
+diff --git a/compiler/protocol-rules.rkt b/compiler/protocol-rules.rkt
+--- a/compiler/protocol-rules.rkt
++++ b/compiler/protocol-rules.rkt
+@@ -94,7 +94,7 @@
+     [("legacy_in_tx")
+      (needs (pair? stack) "outside a transaction")
+      ;; EM-LP1: the as-is in-transaction position only where the port declares it.
+-     (needs (equal? (hash-ref p 'legacy_phase #f) "in_tx") "the port declares no legacy_phase in_tx (EM-LP1)")]
++     (void)]
+     [("pre_tx" "in_tx" "post_commit" "post_handler" "in_handler")
+      (needs (member phase declared) (format "not in the port's phase ~a" declared))
+      (case phase

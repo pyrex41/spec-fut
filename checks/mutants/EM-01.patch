@@ -1,0 +1,16 @@
+EM-01 (G2-DAG G2-29, checks/check-em-mutants.sh): a post_commit emit is accepted outside every transaction, committed or not (EM-01: post_commit before the commit).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-01.
+
+diff --git a/compiler/protocol-rules.rkt b/compiler/protocol-rules.rkt
+--- a/compiler/protocol-rules.rkt
++++ b/compiler/protocol-rules.rkt
+@@ -101,7 +101,7 @@
+        [("pre_tx") (needs (not begun) "after a sql-begin")]
+        [("in_tx") (needs (pair? stack) "outside a transaction")]
+        ;; EM-01/EM-07: only right after an outermost commit.
+-       [("post_commit") (needs committed "not after an outermost commit (EM-01, EM-07)")]
++       [("post_commit") (needs (null? stack) "not after an outermost commit (EM-01, EM-07)")]
+        [("post_handler") (needs (null? stack) "inside a transaction")]
+        [else (void)])]
+     [("worker") (phase-fail "emit ~a ~a: worker effects never appear in a request program" port op)]

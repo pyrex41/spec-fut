@@ -1,0 +1,36 @@
+{"comment": "G2-29 sample ports (G2-DAG row G2-29; G2-DESIGN §5.1 lane rule: FG-shaped, synthetic). The same records are authored in ports-sample.g2s.shen; effect-sig validates both. The lock records the legacy application's Issue::modify() as an external participant on the fg:issue-seq lock, handed to G2E (Critic C2).",
+ "ports": [
+  {"name": "flags", "kind": "control_read", "sync": "sync",
+   "ops": [{"op": "enabled", "in": "flag_key", "out": "bool"}],
+   "phase": ["pre_tx", "in_tx"], "failure": {"policy": "default", "value": false}, "memo": "per_request",
+   "dry_run": "execute", "scope_key": "tenant", "domain": {"flag_key": ["multi_equipment_issues", "sdlcd_2889"]},
+   "model": "flag_valuation", "verify": "forall_valuations"},
+  {"name": "clock", "kind": "control_read", "sync": "sync",
+   "ops": [{"op": "now", "in": "unit", "out": "instant"}],
+   "phase": ["pre_tx"], "failure": {"policy": "propagate", "status": 500}, "memo": "per_request",
+   "dry_run": "execute", "scope_key": "tenant", "model": "kv_with_ttl", "verify": "forall_valuations"},
+  {"name": "rate_limit", "kind": "consume_decide", "sync": "sync",
+   "ops": [{"op": "take", "in": "bucket_key", "out": "bool", "max_per_step": 1}],
+   "phase": ["pre_tx"], "failure": {"policy": "fail_open", "value": true}, "idempotency": "none",
+   "dry_run": "execute", "scope_key": ["oauth_client", "tenant"], "delivery": "at_most_once",
+   "model": "token_bucket", "verify": {"bounded": 3}},
+  {"name": "audit", "kind": "append", "sync": "async",
+   "ops": [{"op": "api_write", "in": "audit_doc", "out": "unit", "max_per_step": 1}],
+   "phase": ["post_handler", "in_handler"], "failure": {"policy": "swallow"}, "idempotency": "none",
+   "dry_run": "suppress", "scope_key": "tenant", "delivery": "best_effort",
+   "crash_points": ["response_before_append"], "model": "append_log", "verify": "forall_valuations"},
+  {"name": "issue_events", "kind": "enqueue", "sync": "async",
+   "ops": [{"op": "created", "in": {"record": [["issue_id", "issue_id", "always"], ["project", "project_id", "always"]]},
+            "out": "unit", "max_per_step": 1}],
+   "phase": ["post_commit"], "legacy_phase": "in_tx", "failure": {"policy": "swallow"}, "requires_sweeper": true,
+   "idempotency": {"key": "issue_id", "window_s": 600}, "dry_run": "suppress", "scope_key": ["tenant", "project"],
+   "delivery": "at_least_once", "crash_points": ["enqueue_before_commit", "commit_after_enqueue"],
+   "model": "scripted_fanout", "verify": "forall_valuations"}
+ ],
+ "locks": [
+  {"name": "issue_seq", "template": "fg:issue-seq:%d", "template_args": ["project_id"], "timeout_s": 30,
+   "scope": "server", "lifetime": "outermost_tx", "reentrant": "counted",
+   "participants": [{"role": "external", "system": "legacy_app", "site": "Issue::modify()", "handed_to": "g2e"}],
+   "sqlite": "unsupported"}
+ ]
+}

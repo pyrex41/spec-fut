@@ -1,0 +1,16 @@
+EM-07 (G2-DAG G2-29, checks/check-em-mutants.sh): every commit counts as the outermost one, so a post_commit emit right after an inner commit is accepted (EM-07).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-07.
+
+diff --git a/compiler/protocol-rules.rkt b/compiler/protocol-rules.rkt
+--- a/compiler/protocol-rules.rkt
++++ b/compiler/protocol-rules.rkt
+@@ -55,7 +55,7 @@
+     (error 'protocol "~a ~a: not the innermost open transaction (open: ~a)" outcome t stack))
+   (define rest (cdr stack))
+   (put g (sql rest (filter (lambda (p) (<= (cdr p) (length rest))) sps) begun
+-              (and (eq? outcome 'sql-commit) (outermost? rest)))))
++              (eq? outcome 'sql-commit))))
+ (define-rule (sql-begin-tx G recur) (list 'sql-begin t) ()
+   => (match (sql-of G)
+        [(sql stack sps _ _)

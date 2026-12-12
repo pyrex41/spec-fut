@@ -340,9 +340,11 @@
   (define otypes (hasheq 'Qty (hasheq 'int (hasheq 'bits 32 'signed #t) 'min 0 'max 1000)
                          'MaybeQty (hasheq 'option "Qty")
                          'Job (hasheq 'record '(("n" "Qty" "always") ("m" "MaybeQty" "nullable")))))
+  ;; G2-29: complete port records (effect-sig); peek, no request slot, has no result (EM-03).
   (define q-port (hasheq 'name "jobs" 'kind "enqueue" 'sync "async"
                          'ops (list (hasheq 'op "put" 'in "Job" 'out "Qty" 'max_per_step 2)
-                                    (hasheq 'op "peek" 'in "Qty" 'out "Qty"))))
+                                    (hasheq 'op "peek" 'in "Qty" 'out "unit"))
+                         'phase '("in_tx") 'failure (hasheq 'policy "swallow") 'dry_run "execute" 'scope_key "tenant" 'delivery "at_least_once" 'model "delayed_fifo" 'verify "forall_valuations"))
   (define (ospec rows #:fields [fields (list (hasheq 'name "n" 'type "Qty") (hasheq 'name "got" 'type "MaybeQty"))]
                  #:rv [rv (hasheq 'n 7)] #:ports [ports (list q-port)] #:types [types otypes])
     (define sg (hasheq 'state (list (hasheq 'name "xs" 'len 2 'min 0 'max 1000 'diag "x"))
@@ -402,7 +404,8 @@
   (check-true (string-contains? oe-h "#define ABI_EFF_jobs__put__s1__val__m__val_OFF 13\n"))
   (check-true (string-contains? (compiled-erl oe-c) "-module(g2_16_oe)."))
   ;; An untyped spec whose ports declare max_per_step is elaborated too (inline in type).
-  (define untyped-port (hasheq 'name "log" 'kind "append" 'ops (list (hasheq 'op "add" 'in (hasheq 'int (hasheq 'bits 8 'signed #f)) 'max_per_step 1))))
+  (define untyped-port (hasheq 'name "log" 'kind "append" 'sync "async" 'ops (list (hasheq 'op "add" 'in (hasheq 'int (hasheq 'bits 8 'signed #f)) 'out "unit" 'max_per_step 1))
+                               'phase '("in_tx") 'failure (hasheq 'policy "swallow") 'dry_run "execute" 'scope_key "tenant" 'delivery "at_least_once" 'model "delayed_fifo" 'verify "forall_valuations"))
   (define oe-u (elaborate-spec (ospec (list (list "send" oe-ok "xs" "keep" fx '(("some" "src"))))
                                    #:fields '() #:rv (hasheq) #:ports (list untyped-port) #:types #f)))
   (check-equal? (length (hash-ref (hash-ref (hash-ref oe-u 'signature) 'effects) 'slots)) 2)
@@ -437,8 +440,9 @@
     (define sg (hash-ref (mspec rows) 'signature))
     (hash-set (mspec rows) 'signature
               (hash-set* sg 'output (hasheq 'tag (hasheq 'reject -1) 'fields (list (hasheq 'name "got" 'type ot)))
-                         'effects (hasheq 'ports (list (hasheq 'name "log" 'kind "append"
-                                                               'ops (list (hasheq 'op "add" 'in it 'max_per_step 1))))))))
+                         'effects (hasheq 'ports (list (hasheq 'name "log" 'kind "append" 'sync "async"
+                                                               'ops (list (hasheq 'op "add" 'in it 'out "unit" 'max_per_step 1))
+                                                               'phase '("in_tx") 'failure (hasheq 'policy "swallow") 'dry_run "execute" 'scope_key "tenant" 'delivery "at_least_once" 'model "delayed_fifo" 'verify "forall_valuations"))))))
   (define moe-rows
     (list (list "put" room '("map_insert" "m" "k" "v") "keep" fx '("map_lookup" "m" "k") '(("some" "v")))
           (list "read" #t "m" "keep" fx '("map_lookup" "m" "k") '())))

@@ -193,6 +193,11 @@
 # table and reports findings; it carries no meaning (dsl-read and the Racket judgments decide),
 # so it counts in neither TCB-K nor TCB-Q. Its fixtures live in its test submodule.
 #
+# G2-29 (G2-DAG row G2-29): compiler/effect-sig.rkt is `support` (the effect-port judgment and
+# its request-slot obligation plugin, called by kir-verify; protocol-rules.rkt, support, gains the
+# SQL/savepoint/emit tokens). The EM must-fail runner checks/check-em-mutants.sh is `untrusted`;
+# its test module compiler/test-fixtures/effect-sig-test.rkt and the sample ports
+# compiler/test-fixtures/ports-sample.{json,g2s.shen} are test input (`out`).
 # G2S-11 (G2S-DAG row G2S-11): specs/c7-shaped.g2s.shen is the first `spec-source` row (the
 # synthetic C7 module; evidence input, never counted). The language examples' controls,
 # lang/shen/kx/doc/controls.rktd, and the C5 example lang/shen/kx/doc/c5-list.g2s.shen are test
@@ -362,6 +367,7 @@ support compiler/protocol-rules.rkt 41
 support compiler/diagnostics.rkt 36
 support compiler/vc-scope.rkt 6
 support compiler/kir-contracts.rkt 0
+support compiler/effect-sig.rkt 0
 support compiler/lang/g2s-table.rkt 0
 support compiler/lang/g2s-coverage.rkt 0
 support compiler/lang/g2s-gen.rkt 0
@@ -564,6 +570,10 @@ out compiler/test-fixtures/tv-test.rkt
 out compiler/test-fixtures/erl-lower-test.rkt
 out compiler/test-fixtures/pe-c-test.rkt
 out compiler/test-fixtures/residual-reader.rkt
+out compiler/test-fixtures/effect-sig-test.rkt
+out compiler/test-fixtures/ports-sample.g2s.shen
+out compiler/test-fixtures/ports-sample.json
+untrusted checks/check-em-mutants.sh
 '
 
 rows=$(printf '%s\n' "$table" | awk 'NF')

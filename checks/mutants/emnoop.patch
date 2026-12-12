@@ -1,0 +1,14 @@
+emnoop (G2-DAG G2-29, checks/check-em-mutants.sh): the EM suite's no-op canary: a comment-only change. checks/check-em-mutants.sh runs it and fails unless it is NOT KILLED.
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming nothing (noop).
+
+diff --git a/compiler/effect-sig.rkt b/compiler/effect-sig.rkt
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -1,5 +1,5 @@
+ #lang rosette
+-;; effect-sig (G2-29; G2-DESIGN §5.1-5.3, Critic C10/C11, rev2 A3/A4, G2S-DAG G2-29 row).
++;; effect-sig, the port judgment (G2-29; G2-DESIGN §5.1-5.3, Critic C10/C11, rev2 A3/A4, G2S-DAG G2-29 row).
+ ;; Support class: it type-checks the signature's effect ports; it interprets nothing
+ ;; (G2E interprets and lowers effects). Four parts:
+ ;;  - check-port-records: every port record of signature.effects.ports (kir-sig fixes

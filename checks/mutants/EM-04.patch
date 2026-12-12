@@ -1,0 +1,16 @@
+EM-04 (G2-DAG G2-29, checks/check-em-mutants.sh): the project-scope obligation is dropped: a project-scoped request carrying another project's word is accepted (EM-04).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-04.
+
+diff --git a/compiler/effect-sig.rkt b/compiler/effect-sig.rkt
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -237,7 +237,7 @@
+       (when (equal? (hash-ref h 'dry_run) "suppress")
+         (oblige path (=> (= (hash-ref env "dry") 1) (= tag 0)) source "dry-run"))
+       ;; EM-04: a request's project word is the context project.
+-      (when (scoped? h)
++      (when #f
+         (oblige path (=> (! (= tag 0)) (= (hash-ref w (string-append (first t) "__val__project")) (hash-ref env "project")))
+                 source "scope")))))
+ 

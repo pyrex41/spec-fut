@@ -1,0 +1,16 @@
+EM-06 (G2-DAG G2-29, checks/check-em-mutants.sh): a port without `sync` is accepted (EM-06).
+Applied with patch -p1 -F0 -N to a scratch copy; raco test of effect-sig, protocol-rules and
+test-fixtures/effect-sig-test.rkt must then fail with a test message naming EM-06.
+
+diff --git a/compiler/effect-sig.rkt b/compiler/effect-sig.rkt
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -54,7 +54,7 @@
+ (define request-kinds '("append" "enqueue" "http_out" "consume_decide"))
+ (define guard-kinds '("control_read" "memo_read" "consume_decide"))
+ (define phases '("pre_tx" "in_tx" "post_commit" "post_handler" "in_handler" "worker"))
+-(define required '(name kind ops sync phase failure dry_run scope_key model verify))
++(define required '(name kind ops phase failure dry_run scope_key model verify))
+ (define scopes '("tenant" "project" "oauth_client" "company_day"))
+ (define models '("flag_valuation" "token_bucket" "counter_map" "append_log" "delayed_fifo"
+                  "scripted_http" "kv_with_ttl" "scripted_fanout"))
