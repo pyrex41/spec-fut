@@ -2,7 +2,7 @@ G2S-03c mutant KX-7: body binders are not collected, so a let of a column name i
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
 --- a/lang/shen/kernel/forms.shen
 +++ b/lang/shen/kernel/forms.shen
-@@ -261,7 +261,7 @@
+@@ -264,7 +264,7 @@
  (define g2s.binders-l [X | Y] -> (append (g2s.binders X) (g2s.binders-l Y))
    _ -> [])
  (define g2s.binders-syntax S Ss -> (let T (get S g2s.syntax) (g2s.binders (g2s.subst (g2s.zip (head T) Ss) (head (tail T))))))

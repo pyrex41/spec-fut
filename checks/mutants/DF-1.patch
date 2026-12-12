@@ -2,7 +2,7 @@ G2S-03 mutant DF-1: the defn macro drops the k.fits? guard expansion.
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
 --- a/lang/shen/kernel/forms.shen
 +++ b/lang/shen/kernel/forms.shen
-@@ -296,12 +296,10 @@
+@@ -299,12 +299,10 @@
  (define g2s.defn Name [{ | Rest] -> [define Name { | (g2s.defn-body Rest)])
  (define g2s.defn-body
    [] -> []

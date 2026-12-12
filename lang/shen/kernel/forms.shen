@@ -93,7 +93,7 @@
 \\ Inside a left-join's ON predicate the right alias reads its own table's columns (row T), as q-rules
 \\ types ON before the NULL extension: the ON sees it through a second variable (g2s.on-alias, typed
 \\ (row T) by g2s.aliases); after the join it is (row-nl T) (mutant QX-1). That variable has no name:
-\\ its key [on A] is no symbol, so no alias or name lookup finds it outside ON (probe: RECORD.md).
+\\ its key [on A] is no symbol, and a name spelt like it REJECTs (g2s.sym), so only ON reaches it.
 (define g2s.dups? [] -> false
   [X | Xs] -> (or (element? X Xs) (g2s.dups? Xs)))
 (define g2s.bad-select? Fs -> (or (empty? Fs) (g2s.dups? (map (/. F (head F)) Fs))))
@@ -108,11 +108,14 @@
   R [[R | _] | Al] -> (g2s.drop R Al)
   R [B | Al] -> [B | (g2s.drop R Al)])
 
+\\ an unbound name spelt as a Shen variable (upper-case initial) would capture a generated variable
+\\ (V<N>_, or the ON-only W<A>_ typed (row T)): it is a marker with no typing rule, so REJECT (KX onalias-*)
 (define g2s.sym Env S ->
   (let V (g2s.assoc S Env)
        D (g2s.split-dot S)
     (if (not (= V [])) V
-      (if (cons? D) [dot (g2s.sym Env (head D)) (head (tail D))] S))))
+      (if (cons? D) [dot (g2s.sym Env (head D)) (head (tail D))]
+        (if (variable? S) [g2s.unbound-name] S)))))
 
 \\ ---- syntax templates (pure substitution, identical in both readers)
 (define g2s.subst _ X -> X where (not (cons? X))
