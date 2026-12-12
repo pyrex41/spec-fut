@@ -122,7 +122,10 @@
           # shen-bridge mapping mutants (SB-1..3; suite bridge)
           "RD-1" "RD-2" "RD-3" "RD-7" "SB-1" "SB-2" "SB-3"
           # G2S-04b: dsl-read's typed core (RD-4 coverage, RD-5 call cycle, DV-1 K-IR availability; suite core)
-          "RD-4" "RD-5" "DV-1" ];
+          "RD-4" "RD-5" "DV-1"
+          # G2S-05: L0 (suite l0): sir-eval's le as k.lt, number-parsed frames, the typed core's dropped
+          # conjunct. SM-0 is reused against l0; M1 (kir-interp) is in g2sKxSrc below.
+          "SM-1" "SM-0F" "EL-1" ];
       # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
       g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3"
         # G2S-03b stage b-q: suite q's mutants (forms.shen ON scope, select names, duplicate params;
@@ -147,7 +150,13 @@
         # q-core/q-interp/q-schema, so q-rules.rkt and its local requires are in the fileset.
         ./compiler/q-rules.rkt ./compiler/q-core.rkt ./compiler/q-interp.rkt ./compiler/q-dom.rkt
         ./compiler/q-schema.rkt ./compiler/store-schema.rkt ./compiler/sequent.rkt ./compiler/vc-scope.rkt
-      ] ++ g2sKxMutants;
+        # G2S-05: suite l0 runs checks/oracle.rkt (the K-IR oracle: `core`) on both JSON specs, checks
+        # its corpora against the two golden pin files, runs compiler/lang/l0-kstep.rkt (in the .rkt
+        # fileFilter above) and sir-eval (./lang) over specs/ledger.g2s.shen; the reverse-M1 control
+        # applies checks/mutants/M1.patch to kir-interp.rkt.
+        ./specs/ledger.g2s.shen ./checks/oracle.rkt
+        ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256 ./checks/mutants/M1.patch
+      ] ++ core ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         # G2S-00: nix build .#shen -> bin/{shen-jit,shen-jit-stlib,thorn-run}, share/shen/kernel.
@@ -316,6 +325,9 @@
         # G2-15: compiler/kir-erase-check.rkt (trusted; in `core`, which every K-IR check
         # loads, with codec-ref.rkt, which the elaborator requires) and the type
         # elaborator's tests in compiler/kir-rules.rkt (support) join the raco list.
+        # G2S-05: lang/shen/sir-eval/machine.shen (checked) and specs/ledger.g2s.shen (spec-source) are in the
+        # .shen fileFilter; compiler/lang/l0-kstep.rkt (untrusted) is in the .rkt fileFilter and the raco
+        # list; SM-1 (machine.shen's row mutant), SM-0F and EL-1 are in g2sKxMutants. L0 runs in checks.g2s.
         kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ qnull ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -339,7 +351,7 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/q-import.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/lang/l0-kstep.rkt compiler/q-import.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
             racket compiler/lang/g2s-coverage.rkt
@@ -525,6 +537,10 @@
         # G2S-04b: suite core (dsl-read's typed core: the ledger fixture vs kir-sig's parse of
         # specs/ledger.json, every corpus defn covered or rejected, controls RD-4/RD-5/DV-1) and its
         # mutants RD-4/RD-5/DV-1.
+        # G2S-05: suite l0 (L0: the golden-pinned ledger v1/v2 corpora; k-step over dsl-read's typed core
+        # of specs/ledger.g2s.shen and sir-eval over its Shen-read S-IR, each byte-equal to
+        # oracle-expected, the Shen leg twice) and its mutants SM-0, SM-0F, SM-1, EL-1 and the reverse M1,
+        # each red on the leg it targets.
         g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch ] [] ''
           racket compiler/lang/g2s-kx.rkt
         '';

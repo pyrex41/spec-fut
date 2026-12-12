@@ -54,7 +54,12 @@
 ;;             exactly; every defn of the G-READ corpus is covered or rejected as core-expected says,
 ;;             covered words using only + - = != <= > and if; controls RD-4, RD-5, DV-1 rejected with
 ;;             their reason, their pass neighbours accepted (Racket only, no Shen)
-;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red
+;;   l0        (G2S-05) L0: specs/ledger.g2s.shen's machines ledger and ledger-v2 on the seed-42
+;;             corpora, three legs per machine (see suite-l0): the JSON oracle's corpus equals the
+;;             golden pins, k-step over dsl-read's typed core equals oracle-expected, and sir-eval
+;;             (lang/shen/sir-eval/machine.shen) over the Shen reader's S-IR equals it, twice
+;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red (and,
+;;             where the entry lists them, print the named lines: the leg it must be caught on)
 ;;
 ;; Verdict mapping (G2S-R1): every Shen leg runs through compiler/lang/shen-bridge.rkt (G2S-04a),
 ;; which owns the mapping, the sentinel and the bounds (see its header; its unit tests carry the
@@ -686,7 +691,7 @@
 (define (gread-modules gen)
   (append
    (for/list ([f '("specs/c7-shaped.g2s.shen" "lang/shen/kx/doc/c5-list.g2s.shen" "lang/shen/kx/gread/edge.g2s.shen"
-                   "lang/shen/kx/gread/ledger-core.g2s.shen" "lang/shen/kx/c7-k12.kx.shen" "lang/shen/kx/c5-list.kx.shen" "lang/shen/kx/c5-probe.kx.shen"
+                   "lang/shen/kx/gread/ledger-core.g2s.shen" "specs/ledger.g2s.shen" "lang/shen/kx/c7-k12.kx.shen" "lang/shen/kx/c5-list.kx.shen" "lang/shen/kx/c5-probe.kx.shen"
                    "lang/shen/kx/prelude.kx.shen")])
      (cons f (apply R (string-split f "/"))))
    (for/list ([c (cdr (assq 'known (read-labels)))])
@@ -873,6 +878,89 @@
     (unless ok (bad! "control ~a: want ~a, got ~a ~a" id want (cadr v) (or core-msg ""))))
   (reverse problems))
 
+;; ---------------------------------------------------------------- L0 (G2S-05)
+;; specs/ledger.g2s.shen, machines ledger (v1) and ledger-v2, on the seed-42 corpora. Per machine:
+;;   (a) golden   checks/oracle.rkt over the JSON spec writes oracle-input/-expected; their sha256
+;;                must be the pins of checks/golden/ledger-v{1,2}.sha256 (the comparison target is
+;;                the golden evidence, not a fresh oracle run)
+;;   (b) dsl      k-step D-conc over dsl-read's typed core of the DSL machine (compiler/lang/
+;;                l0-kstep.rkt) on oracle-input, byte-equal to oracle-expected (EL-1)
+;;   (c) shen     sir-eval (lang/shen/sir-eval/machine.shen) over the Shen reader's S-IR of the same
+;;                file, frames as decimal-string tokens, byte-equal to oracle-expected; run twice,
+;;                the two output files identical (SM-0, SM-0F, SM-1, reverse M1)
+;; One line per leg: "L0 <machine> <leg> equal|DIFFERENT|ERROR ...". A Shen leg that is not PASS
+;; under G2S-R1 is UNKNOWN, which is red here.
+(define l0-machines '((ledger "specs/ledger.json" "ledger-v1.sha256") (ledger-v2 "specs/ledger-v2.json" "ledger-v2.sha256")))
+(define l0-source "specs/ledger.g2s.shen")
+(define (file-sha p) (bytes->hex-string (sha256-bytes (file->bytes p))))
+(define (golden-pins f)
+  (for*/list ([l (file->lines (R "checks" "golden" f))] [m (in-value (regexp-match #px"^([0-9a-f]{64})  (\\S+)$" l))] #:when m)
+    (cons (caddr m) (cadr m))))
+;; "equal" or "DIFFERENT first-frame=N" (0-based line index)
+(define (frames-cmp want got)
+  (cond [(not (file-exists? got)) "ERROR no output"]
+        [(equal? (file->bytes want) (file->bytes got)) "equal"]
+        [else (define a (file->lines want)) (define b (file->lines got))
+              (format "DIFFERENT first-frame=~a"
+                      (or (for/first ([x a] [y b] [i (in-naturals)] #:unless (equal? x y)) i) (min (length a) (length b))))]))
+(define (racket-run . args)
+  (define o (open-output-string))
+  (define ok (parameterize ([current-output-port o] [current-error-port o] [current-directory (root)])
+               (apply system* (racket-exe) (map (lambda (a) (if (path? a) (path->string a) a)) args))))
+  (values ok (get-output-string o)))
+(define (suite-l0 gen)
+  (define problems '())
+  (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
+  (define src (R l0-source))
+  (printf "L0 source ~a sha256=~a\n" l0-source (file-sha src))
+  (for ([d (lint-file src)]) (bad! "~a lint: ~a" l0-source d))
+  (define dirs
+    (for/list ([m l0-machines])
+      (match-define (list name json pins) m)
+      (define dir (build-path gen (format "l0-~a" name)))
+      (make-directory* dir)
+      ;; (a)
+      (define-values (ok out) (racket-run (R "checks" "oracle.rkt") (R json) dir))
+      (define golden
+        (if (not ok) (format "ERROR oracle.rkt: ~a" (tail-lines out 4))
+            (let ([bad (for/list ([f '("oracle-input" "oracle-expected")]
+                                  #:unless (equal? (assoc f (golden-pins pins)) (cons f (file-sha (build-path dir f)))))
+                         f)])
+              (if (null? bad) "equal" (format "DIFFERENT ~a" (string-join bad " "))))))
+      (printf "L0 ~a golden ~a (~a vs checks/golden/~a)\n" name golden json pins)
+      (unless (equal? golden "equal") (bad! "L0 ~a golden ~a" name golden))
+      ;; (b)
+      (define kout (build-path dir "dsl-kstep-out"))
+      (define-values (kok kmsg) (if ok (racket-run (R "compiler" "lang" "l0-kstep.rkt") src (symbol->string name) (build-path dir "oracle-input") kout)
+                                    (values #f "no corpus")))
+      (define kv (if kok (frames-cmp (build-path dir "oracle-expected") kout) (format "ERROR ~a" (tail-lines kmsg 4))))
+      (printf "L0 ~a dsl-kstep-vs-oracle ~a\n" name kv)
+      (unless (equal? kv "equal") (bad! "L0 ~a dsl-kstep-vs-oracle ~a" name kv))
+      (cons name dir)))
+  ;; (c) both machines in one Shen run, twice
+  (define props (build-path gen "g2s-sir-props.shen"))
+  (call-with-output-file props #:exists 'truncate (lambda (o) (display (sir-props-text (read-table)) o)))
+  (define (shen-leg k)
+    (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) '("int64.shen" "printer.shen" "forms.shen" "sir.shen"))
+                      (list "-l" (path->string (R "lang" "shen" "sir-eval" "machine.shen"))
+                            "-l" (path->string props) "-e" "(g2s.sir-begin)" "-l" (path->string src))
+                      (append* (for/list ([d dirs]) (list "-e" (format "(sir.l0-run ~a ~s ~s)" (car d) (path->string (build-path (cdr d) "oracle-input"))
+                                                   (path->string (build-path (cdr d) (format "shen-out-~a" k))))))))
+              #:timeout 1200))
+  (define legs (for/list ([k '(1 2)]) (call-with-values (lambda () (shen-leg k)) list)))
+  (for ([d dirs])
+    (define name (car d))
+    (define-values (v1 v2) (values (car (car legs)) (car (cadr legs))))
+    (define (out k) (build-path (cdr d) (format "shen-out-~a" k)))
+    (define sv
+      (cond [(not (and (eq? v1 'pass) (eq? v2 'pass)))
+             (format "~a shen legs ~a/~a (G2S-R1)\n~a" (if (memq 'unknown (list v1 v2)) "UNKNOWN" "ERROR") v1 v2 (tail-lines (caddr (if (eq? v1 'pass) (cadr legs) (car legs))) 6))]
+            [(not (equal? (file->bytes (out 1)) (file->bytes (out 2)))) "ERROR the two runs differ"]
+            [else (frames-cmp (build-path (cdr d) "oracle-expected") (out 1))]))
+    (printf "L0 ~a shen-vs-oracle ~a\n" name sv)
+    (unless (equal? sv "equal") (bad! "L0 ~a shen-vs-oracle ~a" name sv)))
+  (reverse problems))
+
 ;; ---------------------------------------------------------------- mutants
 ;; each patch must turn the named suite red on a scratch copy of the tree
 (define mutants
@@ -903,7 +991,16 @@
     ("RD-1" gread) ("RD-2" gread) ("RD-3" gread) ("RD-7" gread) ("SB-1" bridge) ("SB-2" bridge) ("SB-3" bridge)
     ;; G2S-04b: dsl-read's typed core (coverage dropped; the call-cycle check dropped; the K-IR
     ;; availability check dropped), each red on suite core's controls
-    ("RD-4" core) ("RD-5" core) ("DV-1" core)))
+    ("RD-4" core) ("RD-5" core) ("DV-1" core)
+    ;; G2S-05: L0. Each must be red on the leg it targets (the listed lines must all appear):
+    ;; SM-0 (raw + in k.add) and SM-0F (number-parsed frames) at frame 0 or 1; SM-1 (le as k.lt in
+    ;; sir-eval) on the Shen leg only; EL-1 (the typed core drops a conjunct) on the dsl-read leg only;
+    ;; reverse M1 (kir-interp's <= as <): the Shen oracle reports the mismatch with the K-IR oracle.
+    ("SM-0" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT first-frame=[01]$)")
+    ("SM-0F" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT first-frame=[01]$)")
+    ("SM-1" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT)" "(?m:^L0 ledger dsl-kstep-vs-oracle equal$)")
+    ("EL-1" l0 "(?m:^L0 ledger-v2 dsl-kstep-vs-oracle DIFFERENT)" "(?m:^L0 ledger-v2 shen-vs-oracle equal$)")
+    ("M1" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT)" "(?m:^L0 ledger golden DIFFERENT)")))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
@@ -924,7 +1021,8 @@
                                       (with-output-to-string
                                         (lambda () (system* (racket-exe) (path->string (build-path dir "compiler" "lang" "g2s-kx.rkt"))
                                                             "--suite" (symbol->string (cadr m)))))))]
-                    [red (and child-out (regexp-match? #rx"(?m:^g2s-kx: RED)" child-out))])
+                    [red (and child-out (regexp-match? #rx"(?m:^g2s-kx: RED)" child-out)
+                              (for/and ([rx (cddr m)]) (regexp-match? (pregexp rx) child-out)))])
                (printf "MUTANT ~a (~a): ~a\n" (car m) (cadr m) (cond [(not patched) "PATCH-FAILED"] [red "killed"] [else "SURVIVED"]))
                (delete-directory/files dir)
                red))
@@ -950,7 +1048,7 @@
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir q c7 doc int64 text printer sound gread bridge core mutants))
+  (define all '(version kx kir q c7 doc int64 text printer sound gread bridge core l0 mutants))
   (define problems
     (append*
      (for/list ([s (if suite (list suite) all)])
@@ -968,6 +1066,7 @@
          [(gread) (suite-gread gen)]
          [(bridge) (suite-bridge gen)]
          [(core) (suite-core gen)]
+         [(l0) (suite-l0 gen)]
          [(mutants) (suite-mutants)]
          [else (list (format "unknown suite ~a" s))]))))
   (delete-directory/files gen)

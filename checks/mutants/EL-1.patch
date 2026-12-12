@@ -1,0 +1,17 @@
+G2S-05 mutant EL-1 (INTEGRATION 6.5): dsl-read's typed core drops the last conjunct of an n-ary
+and (here of the longest guard, ten conjuncts: ledger-v2 transfer's amount <= 100; a drop that
+removes a range guard is caught earlier, by kir-verify's obligations, so it would not reach L0).
+The S-IR is unchanged (G-READ stays green; RD-1 is the S-IR-level drop). Applied by
+compiler/lang/g2s-kx.rkt --suite mutants; suite l0 must report the dsl-read k-step leg of ledger-v2
+DIFFERENT (its output is not the golden oracle-expected) while the Shen leg stays equal.
+--- a/compiler/lang/dsl-read.rkt	2026-12-11 16:41:10
++++ b/compiler/lang/dsl-read.rkt	2026-12-11 16:41:10
+@@ -317,7 +317,7 @@
+            [(list 'eq a b) (cmp "=" a b)] [(list 'ne a b) (cmp "!=" a b)]
+            [(list 'le a b) (cmp "<=" a b)] [(list 'gt a b) (cmp ">" a b)]
+            [(list 'lt a b) (cmp ">" b a)] [(list 'ge a b) (cmp "<=" b a)]
+-           [(list* 'and (? pair? xs)) (list 'bool (cons "and" (for/list ([x xs]) (bool1 cx env x))))]
++           [(list* 'and (? pair? xs)) (list 'bool (cons "and" (for/list ([x (if (>= (length xs) 10) (drop-right xs 1) xs)]) (bool1 cx env x))))]
+            [(list* 'or (? pair? xs)) (list 'bool (let loop ([xs xs]) (if (null? (cdr xs)) (bool1 cx env (car xs))
+                                                                          (list "if" (bool1 cx env (car xs)) #t (loop (cdr xs))))))]
+            [(list 'not a) (list 'bool (list "if" (bool1 cx env a) #f #t))]
