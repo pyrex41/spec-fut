@@ -5,7 +5,7 @@ status, reported_on, …) are counted, e.g. LR-12's count rises from 2. Applied 
 
 --- a/compiler/legacy.rkt
 +++ b/compiler/legacy.rkt
-@@ -363,7 +363,7 @@
+@@ -365,7 +365,7 @@
    (define (fold op xs) (for/fold ([acc (car xs)]) ([x (cdr xs)]) (list op acc x)))
    (define (cp p)
      (case (car p)

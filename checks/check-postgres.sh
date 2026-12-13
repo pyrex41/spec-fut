@@ -238,8 +238,10 @@ fi
 #   (b) the PG expectations of the labels agree with legacy.rkt's disposition and constraint set.
 # Then the schema-enforced leg, in its own database under S0-pg: the typed DDL (q-compiler
 # --pg-typed) plus legacy.rkt's constraints load; every clean row loads; the catalog holds exactly
-# the rendered constraints; each labelled violator's INSERT gives its labelled SQLSTATE and
-# constraint (23514 CHECK, 23503 FK; 22008 / 22P02 where the PG type itself rejects the value).
+# the rendered constraints (besides the typed DDL's own, taken from the catalog before the legacy
+# load: its `__range`, `__bmp` and `__date` CHECKs and, since G2-22b′, its <table>_pkey primary
+# keys, the LR-07 FKs' targets, checked by the typed round trip); each
+# labelled violator's INSERT gives its labelled SQLSTATE and constraint (23514 CHECK, 23503 FK; 22008 / 22P02 where the PG type itself rejects the value).
 # QM-12, QM-12b (compiler/legacy.rkt) and LR-M (compiler/codec-ref.rkt) are applied in scratch
 # copies as QM-10p is, and each must turn the audit red on its named row.
 # ---------------------------------------------------------------------------

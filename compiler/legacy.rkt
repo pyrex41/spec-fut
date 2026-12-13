@@ -8,7 +8,9 @@
 ;;        (apply-decode-policy: refuse | quarantine | map | report), and
 ;;   (ii) a PostgreSQL constraint where the predicate is row-local and the PG column type does not
 ;;        already exclude the violation: a CHECK named <col>__<suffix> (23514), or, for LR-07, a
-;;        FOREIGN KEY named <col>__lr07 (23503) with a PRIMARY KEY <table>__pk on its target.
+;;        FOREIGN KEY named <col>__lr07 (23503) onto its target's primary key, which the typed DDL
+;;        renders (q-render <table>_pkey, G2-22b′; the target key column must not be text, whose key
+;;        is on <col>__k).
 ;;
 ;; tcb-report class: checked.
 ;;   differential  checks/check-postgres.sh (the `postgres` flake check), Part L: over the seeded
@@ -558,9 +560,9 @@
 
 (define (suffix l) (or (lr-pg-suffix l) (string-downcase (string-replace (lr-id l) "-" ""))))
 
-;; Returns (values sql rows): rows are (lr table constraint kind), kind "pk" | "fk" | "check".
+;; Returns (values sql rows): rows are (lr table constraint kind), kind "fk" | "check".
 (define (render-pg-legacy tis lrs)
-  (define pks '()) (define fks '()) (define checks '())
+  (define fks '()) (define checks '())
   (for ([l lrs])
     (case (lr-pg-disposition tis l)
       [(fk)
@@ -568,12 +570,10 @@
          (define-values (t c rt rc) (apply values f))
          (unless (equal? (tinfo-primary (hash-ref tis rt)) (list rc))
            (fail "~a: the target ~a.~a is not ~a's primary key" (lr-id l) rt rc rt))
-         (define pkn (string-append rt "__pk"))
-         (unless (assoc pkn (map (lambda (x) (cons (caddr x) x)) pks))
-           (set! pks (cons (list (lr-id l) rt pkn "pk"
-                                 (format "ALTER TABLE ~a ADD CONSTRAINT ~a PRIMARY KEY (~a);"
-                                         (pg-ident rt) (pg-ident pkn) (pg-ident rc)))
-                           pks)))
+         ;; G2-22b′: the typed DDL renders the primary key (a text key column is keyed on <col>__k)
+         (unless (for/or ([c (tinfo-cols (hash-ref tis rt))])
+                   (and (equal? (imp-col-name c) rc) (not (eq? (car (imp-col-type c)) 'text))))
+           (fail "~a: the target ~a.~a is a text key, keyed on ~a__k by the typed DDL" (lr-id l) rt rc rc))
          (define n (string-append c "__" (suffix l)))
          (set! fks (cons (list (lr-id l) t n "fk"
                                (format "ALTER TABLE ~a ADD CONSTRAINT ~a FOREIGN KEY (~a) REFERENCES ~a (~a);"
@@ -588,7 +588,7 @@
                                           (pg-ident (lr-inst-table i)) (pg-ident n) (pg-pred ti (lr-inst-pred i))))
                             checks)))]
       [else (void)]))
-  (define all (append (reverse pks) (reverse fks) (reverse checks)))
+  (define all (append (reverse fks) (reverse checks)))
   (define names (map (lambda (r) (cons (cadr r) (caddr r))) all))
   (unless (= (length names) (length (remove-duplicates names))) (fail "duplicate PG constraint name"))
   (values (string-append "-- compiler/legacy.rkt (G2-28′): legacy-row constraints, after the typed DDL\n"
@@ -648,13 +648,14 @@
                   ("LR-06" . none) ("LR-07" . fk) ("LR-08" . none) ("LR-09" . check) ("LR-10" . check)
                   ("LR-11" . check) ("LR-12" . check) ("LR-14" . type) ("LR-15" . check)))
   (define-values (sql crows) (render-pg-legacy tis lrs))
-  (check-equal? (length crows) 11)
+  (check-equal? (length crows) 9)
   (check-regexp-match
    (regexp-quote "ALTER TABLE \"issue\" ADD CONSTRAINT \"state__lr11\" CHECK (((\"state\" IN (1, 0, -1, -2, -3, -4, -6))) IS TRUE);")
    sql)
   (check-regexp-match #rx"\"project_id__lr07\" FOREIGN KEY \\(\"project_id\"\\) REFERENCES \"project\" \\(\"id\"\\)" sql)
-  (check-true (< (car (car (regexp-match-positions #rx"PRIMARY KEY" sql)))
-                 (car (car (regexp-match-positions #rx"FOREIGN KEY" sql)))))
+  ;; G2-22b′: the FK's target key is the typed DDL's (q-render <table>_pkey), not rendered here
+  (check-false (regexp-match? #rx"PRIMARY KEY" sql))
+  (check-equal? (tinfo-primary (hash-ref tis "project")) '("id"))
 
   ;; contract rejections: closed keys, explicit NULL handling, policy constraints, portable regex,
   ;; declared foreign keys

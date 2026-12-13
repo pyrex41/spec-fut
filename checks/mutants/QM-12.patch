@@ -6,7 +6,7 @@ Applied in a scratch copy by check-postgres.sh. tcb-report's mutant for compiler
 
 --- a/compiler/legacy.rkt
 +++ b/compiler/legacy.rkt
-@@ -403,7 +403,7 @@
+@@ -405,7 +405,7 @@
      [else 'U]))
  
  ;; the audit counts every verdict but T (`NOT (pred) OR (pred) IS NULL`, G2-DESIGN §4.2)
