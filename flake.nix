@@ -133,7 +133,9 @@
           "RD-4" "RD-5" "DV-1"
           # G2S-05: L0 (suite l0): sir-eval's le as k.lt, number-parsed frames, the typed core's dropped
           # conjunct. SM-0 is reused against l0; M1 (kir-interp) is in g2sKxSrc below.
-          "SM-1" "SM-0F" "EL-1" ];
+          "SM-1" "SM-0F" "EL-1"
+          # G2S-04c: the ledger in the DSL (suite ledger): a one-token guard edit in specs/ledger.g2s.shen
+          "LG-1" ];
       # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
       # G2-29: the EM must-fail suite (effect-sig.rkt, protocol-rules.rkt), run by kir through
       # checks/check-em-mutants.sh; emnoop is its no-op canary. EM-LP1-rkt is the Racket side of
@@ -172,7 +174,10 @@
         # G2S-10: suite l4 compiles both JSON specs (`core`), builds the posix C worker (`posix`) and
         # erlc's the lowered module, each compared with sir-eval; M8 (lower-erl) is its Erlang-only control.
         ./checks/mutants/M8.patch
-      ] ++ core ++ posix ++ g2sKxMutants;
+        # G2S-04c: suite ledger compares dsl-read's typed core of specs/ledger.g2s.shen with the K-IR v2
+        # specs (sig, rows, clauses, compiled artefacts with specs/ledger-policy.rkt, in `core`) and runs
+        # checks/oracle.rkt over the core against the golden pins.
+      ] ++ core ++ posix ++ ledgerK2 ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         # G2S-00: nix build .#shen -> bin/{shen-jit,shen-jit-stlib,thorn-run}, share/shen/kernel.
@@ -587,6 +592,9 @@
         # G2S-10: suite l4 (L4: sir-eval over specs/ledger.g2s.shen vs the lowered C worker and Erlang
         # module of ledger and ledger-v2 on the pinned input corpora, byte-equal) and its mutants M1 (both
         # worker legs red) and M8 (the Erlang leg red, the C leg equal). erlang is on PATH for it.
+        # G2S-04c: suite ledger (dsl-read's typed core of specs/ledger.g2s.shen vs ledger.k2.json and
+        # ledger-v2.k2.json: erased sig, rows, checked clauses, byte-identical kernel.c/kir_abi.h/.erl/.rir,
+        # the oracle over the core vs the golden pins) and its mutants M1 (through the DSL spec) and LG-1.
         g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch p.beam27Packages.erlang ] [] ''
           racket compiler/lang/g2s-kx.rkt
         '';

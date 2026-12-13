@@ -61,6 +61,11 @@
 ;;   l4        (G2S-10) L4 end to end: sir-eval over specs/ledger.g2s.shen against the lowered C worker
 ;;             and Erlang module of ledger and ledger-v2 on the golden-pinned input corpora, byte-equal
 ;;             (see suite-l4); the C7 step machine leg waits for G2S-07
+;;   ledger    (G2S-04c) the ledger in the DSL: per machine of specs/ledger.g2s.shen (ledger, ledger-v2)
+;;             dsl-read's typed core against specs/ledger.k2.json / ledger-v2.k2.json (G2-18): sig equal
+;;             (kir-sig, type slots erased as in suite core), transition rows and kir-verify's checked
+;;             clauses equal; the compiled kernel.c, kir_abi.h, .erl and .rir byte-identical; the K-IR
+;;             oracle over the core gives the golden-pinned corpora (Racket only, no Shen)
 ;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red (and,
 ;;             where the entry lists them, print the named lines: the leg it must be caught on)
 ;;
@@ -79,7 +84,7 @@
          "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt" "g2s-lint.rkt"
          "shen-bridge.rkt" "dsl-read.rkt"
          (only-in "../kir-sig.rkt" parse-signature sig sig-fields sig-selector sig-inputs sig-outputs sig-field sig-port)
-         (only-in json read-json)
+         (only-in json read-json write-json)
          (only-in "../diagnostics.rkt" exn:diagnostic? exn:diagnostic-payload))
 (provide int64-cases text-cases kir-verdict kir-spec kir-sig-sites)
 
@@ -1065,6 +1070,71 @@ ERL
       (unless (equal? res "equal") (bad! "L4 ~a ~a-vs-sir-eval ~a" name label res))))
   (reverse problems))
 
+;; ---------------------------------------------------------------- ledger (G2S-04c)
+;; specs/ledger.g2s.shen against the K-IR v2 ledger specs of G2-18. Per machine, from dsl-read's typed
+;; core (the source sha256 is printed, G2S-R4):
+;;   core      kir-sig's sig of the core equals that of the .k2.json with the type slots erased (sig-erased,
+;;             as suite core: a Shen type name cannot be spelt `Cell`, the DSL flag is int 64 0..1 where the
+;;             .k2 says int 8 unsigned 0..1, and dsl-read gives the selector no enum_open type; kir-sig
+;;             erases both sides to the same bounds), the transition rows are equal? and kir-verify's
+;;             checked clauses (compiler.rkt checked-ledger) are equal?
+;;   artefact  compile-ledger of both, with specs/ledger-policy.rkt's rules as check-ledger.sh does:
+;;             kernel.c, kir_abi.h, <mod>.erl and <mod>.rir byte-identical
+;;   golden    checks/oracle.rkt over the core (written as JSON) gives the corpus pinned in
+;;             checks/golden/ledger-v{1,2}.sha256 (the M1 kill through the DSL spec)
+;; compiler.rkt is #lang rosette territory (kir-verify): it is loaded on demand, as suite q does.
+(define ledger-machines
+  '((ledger "specs/ledger.k2.json" "ledger_ref" "ledger-v1.sha256")
+    (ledger-v2 "specs/ledger-v2.k2.json" "ledger_ref_v2" "ledger-v2.sha256")))
+(define (suite-ledger gen)
+  (define problems '())
+  (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
+  (define src (R l0-source))
+  (define compiler-fn (lambda (n) (dynamic-require (R "compiler" "compiler.rkt") n)))
+  (define checked-ledger (compiler-fn 'checked-ledger))
+  (define compile-ledger (compiler-fn 'compile-ledger))
+  (define policy (dynamic-require (R "specs" "ledger-policy.rkt") 'rules))
+  (define m (dsl-read-file src))
+  (printf "LEDGER source ~a sha256=~a\n" l0-source (sir-module-sha256 m))
+  (define mc (sir-core-machines (dsl-core m)))
+  (for ([lm ledger-machines])
+    (match-define (list name k2-path mod pins) lm)
+    (define core (cdr (or (assq name mc) (error 'ledger "no machine ~a in ~a" name l0-source))))
+    (define k2 (call-with-input-file (R k2-path) read-json))
+    (define (cmp a b) (if (equal? a b) "equal" "DIFFERENT"))
+    (define (try thunk) (with-handlers ([exn:fail? (lambda (e) (list 'error (exn-message e)))]) (thunk)))
+    (define sig= (cmp (try (lambda () (sig-erased (parse-signature core)))) (try (lambda () (sig-erased (parse-signature k2))))))
+    (define rows= (cmp (hash-ref core 'transitions #f) (hash-ref k2 'transitions)))
+    (define cl= (cmp (try (lambda () (checked-ledger core))) (try (lambda () (checked-ledger k2)))))
+    (printf "LEDGER ~a core vs ~a sig=~a transitions=~a clauses=~a\n" name k2-path sig= rows= cl=)
+    (unless (equal? (list sig= rows= cl=) '("equal" "equal" "equal"))
+      (bad! "LEDGER ~a: the typed core differs from ~a (sig ~a, transitions ~a, clauses ~a)" name k2-path sig= rows= cl=))
+    ;; artefact
+    (define dir (build-path gen (format "ledger-~a" name)))
+    (define-values (dd dk) (values (build-path dir "dsl") (build-path dir "k2")))
+    (define built (try (lambda () (compile-ledger core dd mod policy) (compile-ledger k2 dk mod policy) #t)))
+    (for ([f (list "kernel.c" "kir_abi.h" (string-append mod ".erl") (string-append mod ".rir"))])
+      (define v (if (eq? built #t)
+                    (cmp (file->bytes (build-path dd f)) (file->bytes (build-path dk f)))
+                    (format "ERROR ~a" (cadr built))))
+      (printf "LEDGER ~a artefact ~a ~a\n" name f v)
+      (unless (equal? v "equal") (bad! "LEDGER ~a artefact ~a ~a" name f v)))
+    ;; golden
+    (define spec-file (build-path dir "core.json"))
+    (call-with-output-file spec-file #:exists 'truncate (lambda (o) (write-json core o)))
+    (define odir (build-path dir "oracle"))
+    (make-directory* odir)
+    (define-values (ok out) (racket-run (R "checks" "oracle.rkt") spec-file odir))
+    (define golden
+      (if (not ok) (format "ERROR oracle.rkt: ~a" (tail-lines out 4))
+          (let ([bad (for/list ([f '("oracle-input" "oracle-expected")]
+                                #:unless (equal? (assoc f (golden-pins pins)) (cons f (file-sha (build-path odir f)))))
+                       f)])
+            (if (null? bad) "equal" (format "DIFFERENT ~a" (string-join bad " "))))))
+    (printf "LEDGER ~a golden ~a (oracle over the DSL core vs checks/golden/~a)\n" name golden pins)
+    (unless (equal? golden "equal") (bad! "LEDGER ~a golden ~a" name golden)))
+  (reverse problems))
+
 ;; ---------------------------------------------------------------- mutants
 ;; each patch must turn the named suite red on a scratch copy of the tree
 (define mutants
@@ -1109,7 +1179,12 @@ ERL
     ;; differ from sir-eval. M8 (lower-erl prints le as <) is Erlang only: the erl leg differs, the C
     ;; leg stays equal.
     ("M1" l4 "(?m:^L4 ledger c-worker-vs-sir-eval DIFFERENT)" "(?m:^L4 ledger erl-worker-vs-sir-eval DIFFERENT)")
-    ("M8" l4 "(?m:^L4 ledger erl-worker-vs-sir-eval DIFFERENT)" "(?m:^L4 ledger c-worker-vs-sir-eval equal$)")))
+    ("M8" l4 "(?m:^L4 ledger erl-worker-vs-sir-eval DIFFERENT)" "(?m:^L4 ledger c-worker-vs-sir-eval equal$)")
+    ;; G2S-04c: M1 through the DSL spec (the oracle over dsl-read's core misses the v1 and v2 golden
+    ;; pins); LG-1, a one-token guard edit in specs/ledger.g2s.shen (withdraw's le as lt), red on the
+    ;; core comparison
+    ("M1" ledger "(?m:^LEDGER ledger golden DIFFERENT)" "(?m:^LEDGER ledger-v2 golden DIFFERENT)")
+    ("LG-1" ledger "(?m:^LEDGER ledger core vs specs/ledger.k2.json sig=equal transitions=DIFFERENT clauses=DIFFERENT$)")))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
@@ -1157,7 +1232,7 @@ ERL
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir q c7 doc int64 text printer sound gread bridge core l0 l4 mutants))
+  (define all '(version kx kir q c7 doc int64 text printer sound gread bridge core l0 l4 ledger mutants))
   (define problems
     (append*
      (for/list ([s (if suite (list suite) all)])
@@ -1177,6 +1252,7 @@ ERL
          [(core) (suite-core gen)]
          [(l0) (suite-l0 gen)]
          [(l4) (suite-l4 gen)]
+         [(ledger) (suite-ledger gen)]
          [(mutants) (suite-mutants)]
          [else (list (format "unknown suite ~a" s))]))))
   (delete-directory/files gen)

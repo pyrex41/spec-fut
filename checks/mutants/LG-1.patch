@@ -1,0 +1,16 @@
+LG-1 (G2S-04c must-fail): a one-token edit to a guard in specs/ledger.g2s.shen. Machine
+ledger, transition withdraw: (le amount (get balances from)) becomes (lt amount ...). It reads,
+lints and verifies (a guard only narrows); g2s-kx.rkt --suite ledger must report the typed core
+different from specs/ledger.k2.json (transitions and checked clauses).
+
+--- a/specs/ledger.g2s.shen
++++ b/specs/ledger.g2s.shen
+@@ -31,7 +31,7 @@
+     (contract credit)
+     (effects begin journal-append journal-sync commit))
+   (transition withdraw
+-    (guard (and (le 0 from) (le from 3) (eq (get frozen from) 0) (gt amount 0) (le amount (get balances from))))
++    (guard (and (le 0 from) (le from 3) (eq (get frozen from) 0) (gt amount 0) (lt amount (get balances from))))
+     (update (balances (put balances from (sub (get balances from) amount))))
+     (contract debit)
+     (effects begin journal-append journal-sync commit))

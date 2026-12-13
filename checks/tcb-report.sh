@@ -241,6 +241,9 @@
 # mutant SM-1 (SM-0F also; the reverse M1 is caught by it). specs/ledger.g2s.shen is `spec-source`.
 # compiler/lang/l0-kstep.rkt (k-step D-conc over dsl-read's typed core, L0's second leg, EL-1) is
 # `untrusted`: its output is compared with the goldens. None is counted in TCB-K or TCB-Q.
+# G2S-04c (G2S-DAG row G2S-04c): no new file is classified. Suite ledger is added to g2s-kx.rkt
+# (support) and its must-fail checks/mutants/LG-1.patch edits specs/ledger.g2s.shen (spec-source,
+# unchanged); dsl-read.rkt's `checked` row gains suite ledger as a further differential.
 # G2-20 (G2-DAG row G2-20, Critic C14, C18): 3VL and nullable columns. Trusted-q growth is in
 # q-interp.rkt (the Kleene connectives, NULL lifting, `in`, is-null/not-null, left-join),
 # q-core.rkt (typing with derived nullability, nullable Q-sym cells, the renderer's IS NULL /
