@@ -598,6 +598,9 @@
 
 ;; -> (values 'ok db') | (values (cons 'err S) db), S a sorted list of classes
 (define (q-dml D schema db stmt)
+  ;; PG makes every primary-key column NOT NULL; a schema saying otherwise is refused, not read
+  (for* ([tb schema] [c (dtable-primary tb)] #:when (dcol-nullable? (dcol-of tb c)))
+    (refuse "~a: primary-key column ~a is declared nullable" (dtable-name tb) c))
   (define (finish tb rows written errs)
     (define post (hash-set db (dtable-name tb) rows))
     (define S (sort (remove-duplicates

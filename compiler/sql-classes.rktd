@@ -8,7 +8,7 @@
 ;;   either no suffix (#f) or a suffix the constraint name ends with; exactly one class may match.
 ;; tcb-report class: checked. differential checks/check-postgres.sh (the strict corpus
 ;; checks/qstrict: PG's class in classes(S), and equal post-state; the env rows are checked against
-;; PG's own condition names); mutant checks/mutants/SC-1.patch (dup-key given 23502).
+;; PG's own condition names); mutant checks/mutants/SC-1.patch (dup-key given 23P01).
 ;; q-render.rkt reads it: the SQLSTATEs of the stmt rows are the ones a statement's savepoint
 ;; catches (ROLLBACK TO); any other error rolls back the transaction.
 ((too-long          stmt (1406)      (("22001" #f)))

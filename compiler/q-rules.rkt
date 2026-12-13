@@ -7,7 +7,7 @@
          "vc-scope.rkt"
          "q-schema.rkt"
          (only-in "q-interp.rkt" op-sym resolve-single-col resolve-join-col
-                  dml-eval dml-where dtable-name dtable-cols dcol-name dcol-type)
+                  dml-eval dml-where dtable-name dtable-cols dcol-name dcol-type dcol-nullable? sql-null?)
          (only-in "q-dom.rkt" make-Q-sym)
          "q-core.rkt")
 
@@ -221,11 +221,16 @@
 
 ;; Rule:Unsigned-Arith-Proved (QM-33). MySQL raises 1690, an expression error and not a column
 ;; CHECK, when unsigned or BIGINT arithmetic leaves its range (PG gives 22003 or a __range CHECK
-;; instead). So each add/sub in an assign value whose target column, or a column operand, is
-;; unsigned or 64-bit must be proved inside the target column's range for every row the WHERE
-;; selects: Rosette/Z3 over one symbolic row, each int column ranging over its type (a NULL operand
-;; gives NULL, never an error, so only non-NULL cells are quantified). The evaluation is q-interp's
-;; dml-eval and dml-where under Q-sym (one Q-IR semantics, QM-18).
+;; instead). Each add/sub in an assign value whose target column, or any column under it, is
+;; unsigned or 64-bit carries two obligations for every row the WHERE selects, when its value is
+;; not NULL: it lies inside the target column's range, and inside its own MySQL arithmetic type
+;; (BIGINT UNSIGNED [0, 2^64-1] when an operand is unsigned, else BIGINT; so an unsigned operand
+;; going negative mid-expression is caught). Proved by Rosette/Z3 over one symbolic row: every
+;; int column ranges over its type, and every nullable int column the WHERE or the node reads is
+;; taken both NULL and non-NULL (each NULL pattern enumerated concretely). A WHERE that reads a
+;; non-integer column is rejected, not proved (its cells are not modelled symbolically), and so is
+;; a WHERE that selects no row of the domain (a proof under it would be vacuous). The evaluation
+;; is q-interp's dml-eval and dml-where under Q-sym (one Q-IR semantics, QM-18).
 (define (wide-int? t)
   (match t [(list 'int bits u?) (or u? (= bits 64))] [_ #f]))
 
@@ -234,28 +239,73 @@
     [(list 'int bits #t) (values 0 (sub1 (expt 2 bits)))]
     [(list 'int bits #f) (values (- (expt 2 (sub1 bits))) (sub1 (expt 2 (sub1 bits))))]))
 
+(define (dml-col tb c)
+  (and (string? c) (findf (lambda (x) (equal? (dcol-name x) c)) (dtable-cols tb))))
+
+;; column names read by a DML expression or WHERE (bare strings or (col "c"), outside (lit ...))
+(define (expr-cols tb e)
+  (match e
+    [(list (app op-sym 'lit) _) '()]
+    [(list (app op-sym 'col) (? string? s)) (list s)]
+    [(? string? s) (if (dml-col tb s) (list s) '())]
+    [(? list?) (remove-duplicates (append-map (lambda (y) (expr-cols tb y)) e))]
+    [_ '()]))
+
+;; MySQL integer arithmetic is BIGINT, BIGINT UNSIGNED when an operand is unsigned
+(define (arith-unsigned? tb e)
+  (match e
+    [(? string? c) (match (and (dml-col tb c) (dcol-type (dml-col tb c))) [(list 'int _ u?) u?] [_ #f])]
+    [(list (app op-sym (or 'add 'sub)) a b) (or (arith-unsigned? tb a) (arith-unsigned? tb b))]
+    [_ #f]))
+
+(define max-null-cols 8)
+
 (define (prove-in-range! stmt tb pred node target)
+  (define (fail! fmt . args) (reject-dml "unsigned-arith-proved" stmt (apply format fmt args)))
   (unless (and (pair? target) (eq? (car target) 'int))
-    (reject-dml "unsigned-arith-proved" stmt (format "arithmetic ~s into a non-integer column" node)))
+    (fail! "arithmetic ~s into a non-integer column" node))
   (define-values (lo hi) (int-range-of target))
-  (define-values (row dom)
-    (for/lists (r d) ([c (dtable-cols tb)])
-      (match (dcol-type c)
-        [(list 'int _ _)
-         (define-symbolic* v integer?)
-         (define-values (l h) (int-range-of (dcol-type c)))
-         (values v (&& (<= l v) (<= v h)))]
-        [_ (values 'null #t)])))
+  (define-values (alo ahi)
+    (if (arith-unsigned? tb node) (values 0 (sub1 (expt 2 64))) (values (- (expt 2 63)) (sub1 (expt 2 63)))))
+  (define wcols (expr-cols tb pred))
+  (for ([c wcols])
+    (unless (eq? (car (dcol-type (dml-col tb c))) 'int)
+      (fail! "the WHERE reads non-integer column ~a; ~s is proved only under int-column WHEREs (MySQL 1690)" c node)))
+  (define ncols
+    (filter (lambda (c) (and (dcol-nullable? (dml-col tb c)) (eq? (car (dcol-type (dml-col tb c))) 'int)))
+            (remove-duplicates (append wcols (expr-cols tb node)))))
+  (when (> (length ncols) max-null-cols)
+    (fail! "~s reads more than ~a nullable columns" node max-null-cols))
   (define D (make-Q-sym 0))
-  (define result
-    (fresh-vc
-     (verify (begin (assume (apply && dom))
-                    (assume (dml-where D tb pred row))
-                    (let ([v (dml-eval tb node row)])
-                      (assert (&& (<= lo v) (<= v hi))))))))
-  (unless (unsat? result)
-    (reject-dml "unsigned-arith-proved" stmt
-                (format "~s is not proved inside [~a, ~a] under the WHERE (MySQL 1690)" node lo hi))))
+  (define selects?
+    (for/fold ([any? #f]) ([nulls (in-combinations ncols)])
+      (define-values (row dom)
+        (for/lists (r d) ([c (dtable-cols tb)])
+          (match (dcol-type c)
+            [(list 'int _ _)
+             #:when (not (member (dcol-name c) nulls))
+             (define-symbolic* v integer?)
+             (define-values (l h) (int-range-of (dcol-type c)))
+             (values v (&& (<= l v) (<= v h)))]
+            [_ (values 'null #t)])))
+      (define sel
+        (fresh-vc (solve (begin (assume (apply && dom)) (assert (dml-where D tb pred row))))))
+      (cond
+        [(sat? sel)
+         (define result
+           (fresh-vc
+            (verify (begin (assume (apply && dom))
+                           (assume (dml-where D tb pred row))
+                           (let ([v (dml-eval tb node row)])
+                             (unless (sql-null? v)
+                               (assert (&& (<= lo v) (<= v hi) (<= alo v) (<= v ahi)))))))))
+         (unless (unsat? result)
+           (fail! "~s is not proved inside [~a, ~a] and its arithmetic type [~a, ~a] under the WHERE~a (MySQL 1690)"
+                  node lo hi alo ahi (if (null? nulls) "" (format " with ~a NULL" nulls))))
+         #t]
+        [else any?])))
+  (unless selects?
+    (fail! "the WHERE selects no row of the column domains, so a proof of ~s would be vacuous" node)))
 
 (define-rule (unsigned-arith-proved G recur) (list 'unsigned-arith-proved stmt schema) ()
   => (begin
@@ -263,16 +313,14 @@
          [(list (app op-sym 'update) t (list _ pred) (list* _ as))
           (define tb (findf (lambda (x) (equal? (dtable-name x) t)) schema))
           (unless tb (reject-dml "unsigned-arith-proved" stmt (format "unknown table ~s" t)))
-          (define (col-type c)
-            (let ([d (and (string? c) (findf (lambda (x) (equal? (dcol-name x) c)) (dtable-cols tb)))])
-              (and d (dcol-type d))))
+          (define (col-type c) (let ([d (dml-col tb c)]) (and d (dcol-type d))))
           (for ([a as])
             (match-define (list c e) a)
             (define target (col-type c))
             (walk-exprs (lambda (x)
                           (match x
-                            [(list (app op-sym (or 'add 'sub)) l r)
-                             (when (or (wide-int? target) (wide-int? (col-type l)) (wide-int? (col-type r)))
+                            [(list (app op-sym (or 'add 'sub)) _ _)
+                             (when (or (wide-int? target) (ormap (lambda (y) (wide-int? (col-type y))) (expr-cols tb x)))
                                (prove-in-range! stmt tb pred x target))]
                             [_ (void)]))
                         e))]
@@ -290,7 +338,7 @@
   (term-value (expect (derive-dml #t (list 'check-dml stmt schema) 8) 'dml-verified)))
 
 (module+ test
-  (require rackunit racket/runtime-path (only-in "q-interp.rkt" dtable dcol))
+  (require rackunit racket/runtime-path (only-in "q-interp.rkt" dtable dcol q-dml))
   (define-runtime-path schema-path "../specs/q-schema.json")
   (define s (load-q-schema schema-path))
   (define tparams '(("tenant_id" "int")))
@@ -466,7 +514,8 @@
   ;; 13. G2-23′ DML judgments over a dtable schema (q-interp.rkt): qty int unsigned, big bigint.
   (define dsch
     (list (dtable "item" (list (dcol "id" '(int 32 #f) #f #f) (dcol "qty" '(int 32 #t) #f #f)
-                               (dcol "level" '(int 8 #f) #t #f) (dcol "big" '(int 64 #f) #t #f))
+                               (dcol "level" '(int 8 #f) #t #f) (dcol "big" '(int 64 #f) #t #f)
+                               (dcol "name" '(text "varchar" 5) #t "utf8mb4"))
                   '("id") '() '())))
   (define (dml-rule-of stmt)
     (with-handlers ([exn:diagnostic? (lambda (e) (hash-ref (exn:diagnostic-payload e) 'rule))])
@@ -485,9 +534,27 @@
   (test-case "QM-33 unproved unsigned or BIGINT arithmetic rejected by unsigned-arith-proved"
     (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("qty" (sub "qty" 1))))) "unsigned-arith-proved")
     (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("big" (add "big" 1))))) "unsigned-arith-proved")
-    (check-equal? (dml-rule-of '(update "item" (where (< "qty" 10)) (assign ("level" (add "qty" 200))))) "unsigned-arith-proved"))
+    (check-equal? (dml-rule-of '(update "item" (where (< "qty" 10)) (assign ("level" (add "qty" 200))))) "unsigned-arith-proved")
+    ;; review of 795a4d4: a WHERE on NULL-ness or on a non-int column made the proof vacuous
+    (check-equal? (dml-rule-of '(update "item" (where (is-null "level")) (assign ("qty" (sub "qty" 1))))) "unsigned-arith-proved")
+    (check-equal? (dml-rule-of '(update "item" (where (is-null "big")) (assign ("qty" (sub "qty" 1))))) "unsigned-arith-proved")
+    (check-equal? (dml-rule-of '(update "item" (where (not (is-null "name"))) (assign ("qty" (sub "qty" 1))))) "unsigned-arith-proved")
+    (check-equal? (dml-rule-of '(update "item" (where (= "name" "name")) (assign ("qty" (sub "qty" 1))))) "unsigned-arith-proved")
+    ;; the unsigned intermediate qty - 5 goes negative for qty < 5 although level holds it
+    (check-equal? (dml-rule-of '(update "item" (where (< "qty" 10)) (assign ("level" (sub "qty" 5))))) "unsigned-arith-proved")
+    (check-equal? (dml-rule-of '(update "item" (where (and (>= "qty" 1) (< "qty" 10))) (assign ("level" (add (sub "qty" 5) 5))))) "unsigned-arith-proved")
+    ;; a WHERE no row satisfies proves nothing
+    (check-equal? (dml-rule-of '(update "item" (where (< "qty" 0)) (assign ("qty" (sub "qty" 1))))) "unsigned-arith-proved"))
   (test-case "QM-33 twin: arithmetic the WHERE bounds is accepted"
     (check-equal? (dml-rule-of '(update "item" (where (>= "qty" 1)) (assign ("qty" (sub "qty" 1))))) 'pass)
     (check-equal? (dml-rule-of '(update "item" (where (and (= "id" 1) (< "qty" 100))) (assign ("qty" (add "qty" 1))))) 'pass)
     (check-equal? (dml-rule-of '(update "item" (where (< "big" 0)) (assign ("big" (add "big" 1))))) 'pass)
-    (check-equal? (dml-rule-of '(update "item" (where (< "qty" 10)) (assign ("level" (add "qty" 100))))) 'pass)))
+    (check-equal? (dml-rule-of '(update "item" (where (< "qty" 10)) (assign ("level" (add "qty" 100))))) 'pass)
+    (check-equal? (dml-rule-of '(update "item" (where (and (>= "qty" 5) (< "qty" 10))) (assign ("level" (sub "qty" 5))))) 'pass)
+    (check-equal? (dml-rule-of '(update "item" (where (and (not (is-null "level")) (>= "qty" 1))) (assign ("qty" (sub "qty" 1))))) 'pass)
+    (check-equal? (dml-rule-of '(update "item" (where (and (is-null "big") (>= "qty" 1))) (assign ("qty" (sub "qty" 1))))) 'pass)
+    (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("name" (lit "a"))))) 'pass))
+  ;; q-dml refuses a schema whose primary-key column is nullable (PG would give 23502 on NULL)
+  (test-case "q-dml refuses a nullable primary-key column"
+    (define nsch (list (dtable "t" (list (dcol "k" '(int 32 #f) #t #f)) '("k") '() '())))
+    (check-exn exn:fail:user? (lambda () (q-dml (make-Q-sym 0) nsch (hash) '(insert "t" ("k") ((null))))))))

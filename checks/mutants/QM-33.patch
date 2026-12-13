@@ -5,9 +5,9 @@ Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-33).
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -227,7 +227,7 @@
- ;; gives NULL, never an error, so only non-NULL cells are quantified). The evaluation is q-interp's
- ;; dml-eval and dml-where under Q-sym (one Q-IR semantics, QM-18).
+@@ -232,7 +232,7 @@
+ ;; a WHERE that selects no row of the domain (a proof under it would be vacuous). The evaluation
+ ;; is q-interp's dml-eval and dml-where under Q-sym (one Q-IR semantics, QM-18).
  (define (wide-int? t)
 -  (match t [(list 'int bits u?) (or u? (= bits 64))] [_ #f]))
 +  (match t [(list 'int bits u?) (and #f (or u? (= bits 64)))] [_ #f]))
