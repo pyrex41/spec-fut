@@ -1,0 +1,16 @@
+QM-11p (QM-11′; G2-DAG-PG row G2-22b′, control 5; erratum E-12): the coll-explicit judgment no longer
+rejects two implicit collations in one comparison (compiler/q-rules.rkt). Caught by the q-rules unit
+"QM-11p two collations in one comparison without collate are rejected by coll-explicit". Run by
+checks/check-q-mutants.sh (catcher `rules`, signature QM-11p).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -194,7 +194,7 @@
+                                                (implicit-coll (cadr o)))))
+          (when (> (length explicit) 1)
+            (reject "coll-explicit" ast (format "two explicit collations ~a in one comparison" explicit)))
+-         (when (and (null? explicit) (> (length implicit) 1))
++         (when (and #f (null? explicit) (> (length implicit) 1))
+            (reject "coll-explicit" ast (format "collations ~a compared without an explicit collate" implicit))))
+        (term 'q-coll-explicit-ok #t)))
+ 

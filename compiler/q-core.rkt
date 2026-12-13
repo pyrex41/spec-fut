@@ -8,6 +8,7 @@
          "diagnostics.rkt"
          "q-schema.rkt"
          "q-interp.rkt"
+         (only-in "q-coll.rkt" coll-named)
          (only-in "q-dom.rkt" make-Q-sym))
 
 (current-bitwidth #f)
@@ -69,6 +70,17 @@
 ;; Schema Inference (column resolution is q-interp.rkt's)
 ;; ---------------------------------------------------------------------------
 
+(define (comparable-types? ta tb)
+  (or (eq? ta tb) (and (text-type? ta) (text-type? tb))))
+
+;; G2-22b′ domains of a merged (union-all, fixpoint) column: opaque_store if either side is,
+;; every other domain only if both sides carry it.
+(define (merge-domains da db)
+  (sort (remove-duplicates
+         (append (filter (lambda (d) (and (memq d db) (not (eq? d 'opaque_store)))) da)
+                 (filter (lambda (d) (eq? d 'opaque_store)) (append da db))))
+        symbol<?))
+
 (define (infer-expr-type expr norm-params resolve-col-type)
   (match expr
     [(? boolean?) 'bool]
@@ -94,9 +106,16 @@
     [(list (app op-sym (or '= '!=)) a b)
      (define ta (infer-expr-type a norm-params resolve-col-type))
      (define tb (infer-expr-type b norm-params resolve-col-type))
-     (unless (eq? ta tb)
+     (unless (comparable-types? ta tb)
        (error 'q-core "equality type mismatch (~a vs ~a) in ~s" ta tb expr))
      'bool]
+    ;; G2-22b′: (collate e c) types e (any text) under q-coll collation c; the explicit collate is the
+    ;; only way to compare two collations (q-rules coll-explicit), as DSL-KERNEL's (collate e c).
+    [(list (app op-sym 'collate) a (? string? c))
+     (define ta (infer-expr-type a norm-params resolve-col-type))
+     (unless (text-type? ta) (error 'q-core "collate expects a text operand: ~s" expr))
+     (coll-named c)
+     (collated-text-type c)]
     [(list (app op-sym (or '< '<= '> '>=)) a b)
      (define ta (infer-expr-type a norm-params resolve-col-type))
      (define tb (infer-expr-type b norm-params resolve-col-type))
@@ -108,7 +127,7 @@
     [(list (app op-sym (or 'is-null 'not-null)) a) (infer-expr-type a norm-params resolve-col-type) 'bool]
     [(list (app op-sym 'in) a (? list? ms))
      (define ta (infer-expr-type a norm-params resolve-col-type))
-     (unless (and (pair? ms) (andmap (lambda (m) (or (eq? m 'null) (and (or (boolean? m) (exact-integer? m) (and (pair? m) (eq? (op-sym (car m)) 'param))) (eq? (infer-expr-type m norm-params resolve-col-type) ta)))) ms))
+     (unless (and (pair? ms) (andmap (lambda (m) (or (eq? m 'null) (and (or (boolean? m) (exact-integer? m) (and (pair? m) (eq? (op-sym (car m)) 'param))) (comparable-types? (infer-expr-type m norm-params resolve-col-type) ta)))) ms))
        (error 'q-core "in expects a non-empty list of ~a literals, params or null: ~s" ta expr))
      'bool]
     [ref (resolve-col-type ref)]))
@@ -173,7 +192,7 @@
        (unless (and (eq? (q-col-type scol) 'int) (q-col-not-null? scol))
          (error 'q-core "group-sum sum column ~a must have type int and be NOT NULL" sum-col))
        (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
-       (append kcols (list (q-col alias 'int #t sum-tags #f #f)))]
+       (append kcols (list (q-col alias 'int #t sum-tags #f #f '())))]
       [(list (app op-sym 'union-all) lhs rhs)
        (define lcols (infer lhs sch))
        (define rcols (infer rhs sch))
@@ -185,6 +204,7 @@
          (struct-copy q-col lc
                       [not-null? (and (q-col-not-null? lc) (q-col-not-null? rc))]
                       [tags (remove-duplicates (append (q-col-tags lc) (q-col-tags rc)))]
+                      [domains (merge-domains (q-col-domains lc) (q-col-domains rc))]
                       [check #f]
                       [pk? #f]))]
       [(list (app op-sym 'fixpoint) name base step)
@@ -201,6 +221,7 @@
          (struct-copy q-col c1
                       [not-null? (and (q-col-not-null? c1) (q-col-not-null? c2))]
                       [tags (remove-duplicates (append (q-col-tags c1) (q-col-tags c2)))]
+                      [domains (merge-domains (q-col-domains c1) (q-col-domains c2))]
                       [check #f]
                       [pk? #f]))
        ;; Iterate to the type-level fixpoint: each round re-infers step over the
@@ -214,7 +235,8 @@
            (error 'q-core "fixpoint step arity mismatch (~a vs ~a)" (length cols) (length scols)))
          (define cols* (map merge-tags cols scols))
          (if (andmap (lambda (a b) (and (eq? (q-col-not-null? a) (q-col-not-null? b))
-                                        (equal? (sort (q-col-tags a) string<?) (sort (q-col-tags b) string<?))))
+                                        (equal? (sort (q-col-tags a) string<?) (sort (q-col-tags b) string<?))
+                                        (equal? (q-col-domains a) (q-col-domains b))))
                      cols cols*)
              cols*
              (loop cols*)))]
@@ -281,9 +303,9 @@
 
 (define (make-symbolic-val type prefix)
   (define sym-name (string->symbol prefix))
-  (case type
-    [(int text) (constant sym-name integer?)]
-    [(bool) (constant sym-name boolean?)]))
+  (cond
+    [(or (eq? type 'int) (text-type? type)) (constant sym-name integer?)]
+    [(eq? type 'bool) (constant sym-name boolean?)]))
 
 (define (make-symbolic-row tbl prefix)
   (define cols (q-table-cols tbl))
@@ -302,7 +324,7 @@
             [else (cons (if (car ns) 'null (car vs)) (loop (cdr vs) (cdr cs) (cdr ns)))])))
   (define mult (constant (string->symbol (format "~a__mult" prefix)) integer?))
   (define range-conds
-    (for/list ([v vals] [c cols] #:when (memq (q-col-type c) '(int text)))
+    (for/list ([v vals] [c cols] #:when (or (eq? (q-col-type c) 'int) (text-type? (q-col-type c))))
       (<= q-lo v q-hi)))
   (define check-conds
     (for/list ([v vals] [c cols] #:when (q-col-check c))
@@ -337,7 +359,7 @@
       (define type (cdr p))
       (define v (make-symbolic-val type (format "param_~a" name)))
       (set! vars (cons v vars))
-      (when (memq type '(int text))
+      (when (or (eq? type 'int) (text-type? type))
         (set! conds (cons (<= q-lo v q-hi) conds)))
       (values name v)))
   (values env vars (all-and conds)))
@@ -370,7 +392,7 @@
 
 (define (format-model-val v type)
   (cond [(eq? v 'null) 'null]
-        [(eq? type 'text) (format "text_~a" v)]
+        [(text-type? type) (format "text_~a" v)]
         [else v]))
 
 (define (extract-db-model db schema sol)

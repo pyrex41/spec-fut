@@ -1,0 +1,16 @@
+QM-03 (G2-DAG-PG row G2-22b′, control 2; G2-DESIGN §6.4): the PAD axiom dropped: q-coll's key_c
+stops stripping trailing spaces under PAD SPACE (compiler/q-coll.rkt), so Q-conc's text equality and
+dup-key expectation no longer equal PostgreSQL's key column. Caught in checks/check-postgres.sh by
+the collation corpus (name_eq 'ABC   ') and the UNIQUE dup case ('abc' / 'ABC ' on handles__k).
+
+--- a/compiler/q-coll.rkt
++++ b/compiler/q-coll.rkt
+@@ -161,7 +161,7 @@
+ ;; key_c: the weights of rtrim_sp(x) under PAD, of x under NO PAD, as one byte string.
+ (define (coll-key/table c t s)
+   (apply bytes-append
+-         (for/list ([ch (in-string (if (coll-pad? c) (rtrim-sp s) s))]) (char-weight c t ch))))
++         (for/list ([ch (in-string s)]) (char-weight c t ch))))
+ 
+ ;; Weight units as integers (big-endian), for pad-compare.
+ (define (units c t s)

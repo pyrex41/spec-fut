@@ -298,6 +298,17 @@
 # mutants QM-39p, LT-1 and LK-X killed by the lock corpus in check-postgres.sh (QM-37p and QM-38
 # for q-interp too). checks/qstrict.rkt (untrusted) gains lock-render; checks/qlock/corpus.json is
 # test input (`out`).
+# G2-22b′ (G2-DAG-PG row G2-22b′; erratum E-12): collation on PostgreSQL. compiler/coll-pg.rkt is
+# `checked`: it generates fg_key_<c> from q-coll (coll-char-weight, coll-pad?), its differential is
+# checks/check-postgres.sh (through checks/check-pg-coll.sh and checks/pg-coll-diff.rkt, both
+# untrusted: the total cross-check against q-coll coll-key, no_ctl ordering, the collation corpus
+# checks/qcoll/*.json (`out`) Q-conc == PostgreSQL, dup-key on __k) and its mutant
+# checks/mutants/CP-1.patch (one perturbed entry). Trusted-q growth: q-schema.rkt (a text column's
+# collation and domains, the text:<c> type), q-core.rkt (typing of collated text and `collate`),
+# q-interp.rkt (`collate`, the comparison's collation), q-dom.rkt (key_c per collation: Q-conc
+# coll-key, Q-sym an uninterpreted key), q-compiler.rkt (PG only for a collated schema). q-rules.rkt
+# (support-q) gains coll-explicit, opaque-store, ascii-required (QM-11p, QM-30, QM-31). q-render.rkt
+# (checked) renders <col>__k, keys over it and key comparisons (QM-05, QM-44 on the corpus).
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
@@ -414,6 +425,7 @@ checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
 checked compiler/q-render.rkt checks/check-postgres.sh checks/mutants/QM-10p.patch
 checked compiler/legacy.rkt checks/check-postgres.sh checks/mutants/QM-12.patch
 checked compiler/sql-classes.rktd checks/check-postgres.sh checks/mutants/SC-1.patch
+checked compiler/coll-pg.rkt checks/check-postgres.sh checks/mutants/CP-1.patch
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
@@ -598,6 +610,8 @@ untrusted checks/qstrict.rkt
 out checks/qstrict/schema.json
 out checks/qstrict/corpus.json
 out checks/qlock/corpus.json
+untrusted checks/pg-coll-diff.rkt
+untrusted checks/check-pg-coll.sh
 untrusted checks/q-ni-project.rkt
 out checks/q-ni-project.schema.json
 out checks/q-ni-project.queries.json
@@ -623,6 +637,9 @@ support-q compiler/q-datalog.rkt
 out checks/qnull/schema.json
 out checks/qnull/queries.json
 out checks/qnull/corpus.json
+out checks/qcoll/schema.json
+out checks/qcoll/queries.json
+out checks/qcoll/corpus.json
 out compiler/rollout-compiler.rkt
 out compiler/layout.rkt
 out compiler/test-fixtures/legacy-signature.rkt

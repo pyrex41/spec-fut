@@ -31,12 +31,27 @@
 #
 # Its must-fail mutant is checks/mutants/QM-18.patch (eval-pred-concrete and
 # eval-q-concrete re-added verbatim to q-core.rkt), run by checks/check-q-mutants.sh.
-# Extending the gate to key/compare functions (key_c, le_c) is G2-22b/G2-33.
+#
+# G2-22b′ (G2-DAG-PG row G2-22b′, control 7; Critic C8): one key function. q-coll's
+# key_c is the meaning of text equality; its tables are read only by q-coll.rkt and
+# its PostgreSQL face is generated only by compiler/coll-pg.rkt:
+#   key-fn      an SQL function definition (CREATE [OR REPLACE] FUNCTION) in a .rkt
+#               under compiler/ only in compiler/coll-pg.rkt; and compiler/q-render.rkt
+#               (the renderer) never spells a hand-made key: citext, lower( upper(
+#               rtrim( ltrim( btrim( translate( unaccent (case-insensitive);
+#   coll-table  q-coll's table readers (coll-key/table, coll-compare/table,
+#               coll-table-for, load-coll-table, read-coll-table, a .tbl path) only in
+#               compiler/q-coll.rkt, and its per-character weight coll-char-weight only
+#               in q-coll.rkt and coll-pg.rkt.
+# Fail closed (exit 2) if compiler/coll-pg.rkt has no function definition, q-coll.rkt
+# no table reader, or q-render.rkt does not take its keys from coll-pg.rkt.
+# Its must-fail mutant is checks/mutants/CP-2.patch (a hand-written key function in
+# q-render.rkt), run by checks/check-q-mutants.sh (catcher gatek).
 set -eu
 root=${1:-.}
 cd "$root"
 interp=compiler/q-interp.rkt
-for f in "$interp" compiler/q-core.rkt checks/q-oracle.rkt; do
+for f in "$interp" compiler/q-core.rkt checks/q-oracle.rkt compiler/coll-pg.rkt compiler/q-coll.rkt compiler/q-render.rkt; do
   test -f "$f" || { echo "check-q-single-semantics: MISSING $f (fileset)" >&2; exit 2; }
 done
 
@@ -47,6 +62,10 @@ nocomment() { sed 's/;.*$//' "$1"; }
 p_banned='eval-q-concrete|eval-pred-concrete|eval-krel|eval-pred-sym'
 p_entry='\(define \(q-interp '
 p_pred="op-sym '(<|<=|>|>=|=|!=)\\)"
+p_fn='CREATE (OR REPLACE )?FUNCTION'
+p_handkey='citext|lower\(|upper\(|rtrim\(|ltrim\(|btrim\(|translate\(|unaccent'
+p_table='coll-key/table|coll-compare/table|coll-table-for|load-coll-table|read-coll-table|\.tbl'
+p_weight='coll-char-weight'
 
 # db-scan: line numbers of `scan` arms whose own or next line has hash-ref.
 db_scan_lines() {
@@ -64,8 +83,32 @@ nocomment "$interp" | grep -Eq "$p_pred" ||
 test -n "$(db_scan_lines "$interp")" ||
   { echo "check-q-single-semantics: HARNESS $interp has no db-reading scan arm (rule db-scan would be vacuous)" >&2; exit 2; }
 
+nocomment compiler/coll-pg.rkt | grep -Eq "$p_fn" ||
+  { echo "check-q-single-semantics: HARNESS compiler/coll-pg.rkt defines no SQL function (rule key-fn would be vacuous)" >&2; exit 2; }
+nocomment compiler/q-coll.rkt | grep -Eq "$p_table" ||
+  { echo "check-q-single-semantics: HARNESS compiler/q-coll.rkt has no table reader (rule coll-table would be vacuous)" >&2; exit 2; }
+grep -q '"coll-pg.rkt"' compiler/q-render.rkt ||
+  { echo "check-q-single-semantics: HARNESS compiler/q-render.rkt does not take its keys from coll-pg.rkt" >&2; exit 2; }
+
 fail=0
 nentry=0
+# G2-22b′ one key function (rules key-fn, coll-table), over the .rkt files under compiler/
+for f in $(printf '%s\n' $files | grep '^compiler/'); do
+  if [ "$f" != compiler/coll-pg.rkt ] && nocomment "$f" | grep -Eq "$p_fn"; then
+    echo "check-q-single-semantics: FAIL key-fn $f (an SQL function definition outside compiler/coll-pg.rkt)"; fail=1
+  fi
+  if [ "$f" = compiler/q-render.rkt ] && nocomment "$f" | grep -Eiq "$p_handkey"; then
+    echo "check-q-single-semantics: FAIL key-fn $f (a hand-made key: $(nocomment "$f" | grep -Eio "$p_handkey" | LC_ALL=C sort -u | tr '\n' ' '))"; fail=1
+  fi
+  if [ "$f" != compiler/q-coll.rkt ] && nocomment "$f" | grep -Eq "$p_table"; then
+    echo "check-q-single-semantics: FAIL coll-table $f (reads q-coll's tables outside compiler/q-coll.rkt)"; fail=1
+  fi
+  case "$f" in compiler/q-coll.rkt|compiler/coll-pg.rkt) ;; *)
+    if nocomment "$f" | grep -Eq "$p_weight"; then
+      echo "check-q-single-semantics: FAIL coll-table $f (coll-char-weight outside q-coll.rkt and coll-pg.rkt)"; fail=1
+    fi;;
+  esac
+done
 for f in $files; do
   n=$(nocomment "$f" | grep -Ec "$p_banned" || true)
   if [ "$n" -gt 0 ]; then
@@ -91,7 +134,7 @@ if [ "$nentry" -ne 1 ]; then
   echo "check-q-single-semantics: FAIL entry q-interp defined $nentry times (want 1, in $interp)"; fail=1
 fi
 if [ "$fail" -ne 0 ]; then
-  echo "FAIL check-q-single-semantics: a second Q-IR evaluator (QM-18); $interp is the only Q-IR semantics"
+  echo "FAIL check-q-single-semantics: a second Q-IR evaluator (QM-18) or key function (CP-2); $interp is the only Q-IR semantics, q-coll's key_c the only key"
   exit 1
 fi
-echo "PASS check-q-single-semantics: $interp is the only Q-IR evaluator ($(printf '%s\n' "$files" | grep -c .) .rkt files under compiler/ and checks/)"
+echo "PASS check-q-single-semantics: $interp is the only Q-IR evaluator, q-coll's key_c the only key function ($(printf '%s\n' "$files" | grep -c .) .rkt files under compiler/ and checks/)"

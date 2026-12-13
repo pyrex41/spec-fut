@@ -7,7 +7,7 @@ Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-28).
 
 --- a/compiler/q-core.rkt
 +++ b/compiler/q-core.rkt
-@@ -152,7 +152,7 @@
+@@ -171,7 +171,7 @@
                              (q-col-type c))))
         (unless (eq? pt 'bool) (error 'q-core "join predicate must be bool: ~s" on-pred))
         ;; G2-20 derived nullability: left-join NULL-extends its right side.

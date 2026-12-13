@@ -1,0 +1,723 @@
+{
+ "queries": [
+  {
+   "name": "name_eq",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "name",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "name_ne",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "!=",
+      "name",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "nick_in",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ],
+    [
+     "q",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "in",
+      "nick",
+      [
+       [
+        "param",
+        "p",
+        "text"
+       ],
+       [
+        "param",
+        "q",
+        "text"
+       ],
+       null
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "nick_not_in",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "not",
+      [
+       "in",
+       "nick",
+       [
+        [
+         "param",
+         "p",
+         "text"
+        ]
+       ]
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "name_eq_nick",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "name",
+      "nick"
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "code_eq",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "code",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "label_eq",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "label",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "email_eq",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id",
+     "note"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "email",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "slug_eq",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "slug",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "tag_eq",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "tag",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "name_collate_bin",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      [
+       "collate",
+       "name",
+       "utf8mb3_bin"
+      ],
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "distinct_names",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "distinct",
+    [
+     "project",
+     [
+      "name"
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "distinct_name_code",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "distinct",
+    [
+     "project",
+     [
+      "name",
+      "code"
+     ],
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "distinct_words",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "distinct",
+    [
+     "project",
+     [
+      "word"
+     ],
+     [
+      "scan",
+      "words"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "group_name",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "group-sum",
+    [
+     "name"
+    ],
+    "score",
+    "total",
+    [
+     "scan",
+     "people"
+    ]
+   ]
+  },
+  {
+   "name": "join_handles",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "project",
+    [
+     "id",
+     "owner"
+    ],
+    [
+     "join",
+     [
+      "scan",
+      "people"
+     ],
+     [
+      "scan",
+      "handles"
+     ],
+     [
+      "=",
+      [
+       "col",
+       "l",
+       "name"
+      ],
+      [
+       "col",
+       "r",
+       "handle"
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "join_words_collate",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "project",
+    [
+     "id",
+     "r_id"
+    ],
+    [
+     "join",
+     [
+      "scan",
+      "words"
+     ],
+     [
+      "scan",
+      "people"
+     ],
+     [
+      "=",
+      [
+       "collate",
+       [
+        "col",
+        "l",
+        "word"
+       ],
+       "utf8mb3_general_ci"
+      ],
+      [
+       "col",
+       "r",
+       "name"
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "reach",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "fixpoint",
+    "reach",
+    [
+     "project",
+     [
+      "src",
+      "dst"
+     ],
+     [
+      "scan",
+      "edges"
+     ]
+    ],
+    [
+     "project",
+     [
+      "src",
+      "r_dst"
+     ],
+     [
+      "join",
+      [
+       "scan",
+       "reach"
+      ],
+      [
+       "project",
+       [
+        "src",
+        "dst"
+       ],
+       [
+        "scan",
+        "edges"
+       ]
+      ],
+      [
+       "=",
+       [
+        "col",
+        "l",
+        "dst"
+       ],
+       [
+        "col",
+        "r",
+        "src"
+       ]
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "reach_from",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "dst"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "src",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "fixpoint",
+      "reach",
+      [
+       "project",
+       [
+        "src",
+        "dst"
+       ],
+       [
+        "scan",
+        "edges"
+       ]
+      ],
+      [
+       "project",
+       [
+        "src",
+        "r_dst"
+       ],
+       [
+        "join",
+        [
+         "scan",
+         "reach"
+        ],
+        [
+         "project",
+         [
+          "src",
+          "dst"
+         ],
+         [
+          "scan",
+          "edges"
+         ]
+        ],
+        [
+         "=",
+         [
+          "col",
+          "l",
+          "dst"
+         ],
+         [
+          "col",
+          "r",
+          "src"
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "union_names",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "distinct",
+    [
+     "union-all",
+     [
+      "project",
+      [
+       "name"
+      ],
+      [
+       "scan",
+       "people"
+      ]
+     ],
+     [
+      "project",
+      [
+       [
+        "as",
+        "handle",
+        "name"
+       ]
+      ],
+      [
+       "scan",
+       "handles"
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "handle_eq",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "owner"
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "handle",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "handles"
+     ]
+    ]
+   ]
+  }
+ ]
+}

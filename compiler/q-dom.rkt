@@ -8,7 +8,11 @@
 ;;          fixpoint    unrolls the recursion `depth` times (linear steps by
 ;;                      delta, non-linear by re-deduped union); the bound is an
 ;;                      obligation assumption, labelled bounded;
-;;          key_c       integer `=` (text, int) and `<=>` (bool);
+;;          key_c       integer `=` (text, int) and `<=>` (bool); at a collated
+;;                      text type text:<c> (G2-22b′), `=` of an uninterpreted
+;;                      key function key_c : int -> int, one per collation per
+;;                      domain instance (so not injective: a proof holds for
+;;                      every key function, the concrete one included);
 ;;          le_c        integer `<=`;
 ;;          dedupe      every row position kept, multiplicity 1 for the first
 ;;                      live occurrence of a tuple (under key_c) and 0 after.
@@ -17,7 +21,9 @@
 ;;                      dedupe(base) until no row is added (Q-IR has no negation
 ;;                      or difference, so the step is monotone and this is the
 ;;                      least fixpoint on a finite database);
-;;          key_c       `equal?` (exact, binary; collation keys from G2-22);
+;;          key_c       `equal?` (exact, binary); at a collated text type
+;;                      text:<c> (G2-22b′), `equal?` of q-coll's coll-key under
+;;                      c (q-coll fails closed outside the collation's domain);
 ;;          le_c        integer `<=`;
 ;;          dedupe      the first live occurrence of each tuple (under key_c),
 ;;                      multiplicity 1; later and dead rows dropped.
@@ -30,7 +36,7 @@
 ;; run-q-conc is the concrete entry point of the differentials: a database of
 ;; plain tuples (a table absent from the hash is empty) in, the result bag out,
 ;; each tuple repeated by its multiplicity, in row order.
-(require racket/list "q-schema.rkt" "q-interp.rkt")
+(require racket/list "q-schema.rkt" "q-interp.rkt" (only-in "q-coll.rkt" coll-key))
 (provide make-Q-sym Q-conc run-q-conc)
 
 (define (no-contains . _)
@@ -40,10 +46,19 @@
 
 ;; ---- Q-sym ----------------------------------------------------------------
 
-(define (sym-key= a b type)
-  (if (eq? type 'bool) (<=> a b) (= a b)))
+(define (make-sym-key=)
+  ;; one uninterpreted key function per collation, created on first use, shared by every
+  ;; comparison and dedupe of this domain instance (one proof's spec and opt)
+  (define keys (make-hasheq))
+  (define (key-of c)
+    (hash-ref! keys c (lambda () (define-symbolic* key_c (~> integer? integer?)) key_c)))
+  (lambda (a b type)
+    (define c (type-collation type))
+    (cond [(eq? type 'bool) (<=> a b)]
+          [c (= ((key-of c) a) ((key-of c) b))]
+          [else (= a b)])))
 
-(define (sym-dedupe rows types)
+(define ((make-sym-dedupe sym-key=) rows types)
   (for/list ([ri rows] [i (in-naturals)])
     (define ti (krow-tuple ri))
     (define mi (krow-mult ri))
@@ -67,11 +82,14 @@
             (loop (add1 k) (dedupe (append base (step acc))))))))
 
 (define (make-Q-sym depth)
-  (qdom (sym-fixpoint depth) sym-key= int-le no-contains sym-dedupe))
+  (define key= (make-sym-key=))
+  (qdom (sym-fixpoint depth) key= int-le no-contains (make-sym-dedupe key=)))
 
 ;; ---- Q-conc ---------------------------------------------------------------
 
-(define (conc-key= a b _type) (equal? a b))
+(define (conc-key= a b type)
+  (define c (type-collation type))
+  (if c (equal? (coll-key c a) (coll-key c b)) (equal? a b)))
 
 (define (conc-dedupe rows types)
   (reverse
@@ -166,4 +184,25 @@
                 '((null) (4)))
   (check-equal? (run-q-conc '(project ("id" "tag") (left-join (scan "items") (scan "tags") (= (col "r" "item_id") (col "l" "id"))))
                             ndb ns (hash))
-                '((1 "x") (2 null) (3 null))))
+                '((1 "x") (2 null) (3 null)))
+
+  ;; 9. G2-22b′ collated text (checks/qcoll schema: handles.handle utf8mb3_general_ci): Q-conc's key_c is
+  ;;    q-coll's coll-key, so =, DISTINCT and fixpoint dedupe fold case, accents and trailing spaces.
+  (define-runtime-path qcoll-path "../checks/qcoll/schema.json")
+  (define cs (load-q-schema qcoll-path))
+  (define hdb (hash "handles" '(("abc" 1) ("ABC " 2) ("Àbc" 3) ("abd" 4))
+                    "words" '((1 "abc") (2 "ABC "))))
+  (check-equal? (map cadr (run-q-conc '(filter (= "handle" (param "p" "text")) (scan "handles")) hdb cs (hash "p" "aBc  ")))
+                '(1 2 3))
+  (check-equal? (run-q-conc '(distinct (project ("handle") (scan "handles"))) hdb cs (hash)) '(("abc") ("abd")))
+  ;; plain text keeps exact equality
+  (check-equal? (length (run-q-conc '(distinct (project ("word") (scan "words"))) hdb cs (hash))) 2)
+  ;; an explicit collate compares under its collation: utf8mb3_bin keeps case, still PAD
+  (check-equal? (map cadr (run-q-conc '(filter (= (collate "handle" "utf8mb3_bin") (param "p" "text")) (scan "handles"))
+                                      hdb cs (hash "p" "abc ")))
+                '(1))
+  ;; Q-sym: a collated type's key is an uninterpreted function, so equal keys do not force equal values
+  (define-symbolic a b integer?)
+  (define k= (qdom-key= (make-Q-sym 1)))
+  (check-true (sat? (solve (begin (assert (k= a b 'text:utf8mb3_general_ci)) (assert (! (= a b)))))))
+  (check-false (sat? (solve (begin (assert (k= a b 'text)) (assert (! (= a b))))))))

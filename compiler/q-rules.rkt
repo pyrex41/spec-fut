@@ -9,12 +9,16 @@
          (only-in "q-interp.rkt" op-sym resolve-single-col resolve-join-col
                   dml-eval dml-where dtable-name dtable-cols dcol-name dcol-type dcol-nullable? sql-null?)
          (only-in "q-dom.rkt" make-Q-sym)
+         (only-in "q-coll.rkt" coll-named coll-kind)
          "q-core.rkt")
 
 (provide schema-check
          no-zero-date-literal
          no-int-slash
          no-is-null-on-not-null
+         coll-explicit
+         opaque-store
+         ascii-required
          no-pii-leak
          context-isolation
          check-query
@@ -126,6 +130,115 @@
          [_ (void)])
        (term 'q-null-test-ok #t)))
 
+;; ---- G2-22b′ collation judgments (G2-DAG-PG row G2-22b′, erratum E-12; G2-DESIGN §1.3, §3.3) ----
+;; coll-uses lists every place a query compares or dedupes text, with the derived columns:
+;;   (list 'cmp operands)  an = != or `in` in a filter or join ON; each operand is
+;;                         (list 'explicit coll col-or-#f) for (collate e c), (list 'column col) for a
+;;                         column reference, or (list 'other) for a parameter, literal or NULL;
+;;   (list 'dedupe cols)   distinct (every column), group-sum (its key columns), fixpoint (every column).
+(define (pred-cmps pred resolve)
+  (define (operand e)
+    (match e
+      [(list (app op-sym 'collate) inner (? string? c))
+       (list 'explicit (string->symbol c) (match (operand inner) [(list 'column col) col] [_ #f]))]
+      [(? string?) (list 'column (resolve e))]
+      [(list (app op-sym 'col) _ ...) (list 'column (resolve e))]
+      [_ (list 'other)]))
+  (let walk ([p pred])
+    (match p
+      [(list (app op-sym (or '= '!=)) a b) (list (list 'cmp (list (operand a) (operand b))))]
+      [(list (app op-sym 'in) a (? list? ms)) (list (list 'cmp (cons (operand a) (map operand ms))))]
+      [(list (app op-sym (or 'and 'or)) a b) (append (walk a) (walk b))]
+      [(list (app op-sym 'not) a) (walk a)]
+      [_ '()])))
+
+(define (coll-uses ast schema params)
+  (let walk ([node ast] [sch schema])
+    (match node
+      [(list (app op-sym 'filter) pred rel)
+       (define cols (infer-q-schema rel sch params))
+       (append (pred-cmps pred (lambda (r) (let-values ([(_i c) (resolve-single-col r cols)]) c)))
+               (walk rel sch))]
+      [(list (app op-sym (or 'join 'left-join)) l r on)
+       (define lcols (infer-q-schema l sch params))
+       (define rcols (infer-q-schema r sch params))
+       (append (pred-cmps on (lambda (x) (let-values ([(_s _i c) (resolve-join-col x lcols rcols)]) c)))
+               (walk l sch) (walk r sch))]
+      [(list (app op-sym 'distinct) rel)
+       (cons (list 'dedupe (infer-q-schema rel sch params)) (walk rel sch))]
+      [(list (app op-sym 'group-sum) keys _ _ rel)
+       (define cols (infer-q-schema rel sch params))
+       (cons (list 'dedupe (filter (lambda (c) (member (q-col-name c) keys)) cols)) (walk rel sch))]
+      [(list (app op-sym 'project) _ rel) (walk rel sch)]
+      [(list (app op-sym 'union-all) l r) (append (walk l sch) (walk r sch))]
+      [(list (app op-sym 'fixpoint) name base step)
+       (define bcols (infer-q-schema base sch params))
+       (cons (list 'dedupe (infer-q-schema node sch params))
+             (append (walk base sch) (walk step (schema-extend sch (q-table name bcols)))))]
+      [_ '()])))
+
+;; the collation a text column is compared under implicitly: its own, or 'exact for plain text
+(define (implicit-coll c) (or (type-collation (q-col-type c)) 'exact))
+(define (text-col? c) (and c (text-type? (q-col-type c))))
+
+;; Rule:Coll-Explicit (G2-22b′, QM-11′; erratum E-12 replaces MySQL's coercibility and 1267). Two
+;; different collations in one comparison are a type error without an explicit `collate`: the
+;; implicit collations of its text columns must agree, unless one explicit (collate e c) decides; two
+;; explicit collations that differ are an error too. A parameter takes the comparison's collation.
+(define-rule (coll-explicit G recur) (list 'coll-explicit ast schema params) ()
+  => (begin
+       (for ([u (coll-uses ast schema params)] #:when (eq? (car u) 'cmp))
+         (define ops (cadr u))
+         (define explicit (remove-duplicates (for/list ([o ops] #:when (eq? (car o) 'explicit)) (cadr o))))
+         (define implicit (remove-duplicates (for/list ([o ops] #:when (and (eq? (car o) 'column) (text-col? (cadr o))))
+                                               (implicit-coll (cadr o)))))
+         (when (> (length explicit) 1)
+           (reject "coll-explicit" ast (format "two explicit collations ~a in one comparison" explicit)))
+         (when (and (null? explicit) (> (length implicit) 1))
+           (reject "coll-explicit" ast (format "collations ~a compared without an explicit collate" implicit))))
+       (term 'q-coll-explicit-ok #t)))
+
+;; Rule:Opaque-Store (G2-22b′, QM-30; G2-DESIGN §1.3). An `opaque_store` column has storage
+;; semantics only: it is never compared (= != in, or inside a collate) nor deduped (distinct,
+;; group-sum key, fixpoint).
+(define (opaque? c) (and c (memq 'opaque_store (q-col-domains c)) #t))
+(define-rule (opaque-store G recur) (list 'opaque-store ast schema params) ()
+  => (begin
+       (for ([u (coll-uses ast schema params)])
+         (define cols
+           (if (eq? (car u) 'cmp)
+               (for/list ([o (cadr u)] #:when (memq (car o) '(column explicit))) (if (eq? (car o) 'column) (cadr o) (caddr o)))
+               (cadr u)))
+         (for ([c cols] #:when (opaque? c))
+           (reject "opaque-store" ast (format "opaque_store column ~a is compared or deduped" (q-col-name c)))))
+       (term 'q-opaque-ok #t)))
+
+;; Rule:Ascii-Required (G2-22b′, QM-31; G2-DESIGN §1.3). utf8mb4_unicode_ci and utf8mb4_0900_ai_ci
+;; have no concrete table (q-coll kind `ascii`): a column compared or deduped under one of them must
+;; carry the `ascii` (or `ascii_alnum`) domain. (The `no_ctl` half, an ORDER BY / keyset / range key
+;; under a PAD collation, has no Q-IR surface before G2-24′.)
+(define (ascii-kind? coll) (and (symbol? coll) (not (eq? coll 'exact)) (eq? (coll-kind (coll-named coll)) 'ascii)))
+(define (ascii-dom? c) (and (or (memq 'ascii (q-col-domains c)) (memq 'ascii_alnum (q-col-domains c))) #t))
+(define-rule (ascii-required G recur) (list 'ascii-required ast schema params) ()
+  => (begin
+       (for ([u (coll-uses ast schema params)])
+         (define needs
+           (if (eq? (car u) 'cmp)
+               (let* ([ops (cadr u)]
+                      [ex (for/first ([o ops] #:when (eq? (car o) 'explicit)) (cadr o))]
+                      [im (for/first ([o ops] #:when (and (eq? (car o) 'column) (type-collation (q-col-type (cadr o)))))
+                            (type-collation (q-col-type (cadr o))))]
+                      [coll (or ex im)])
+                 (if (ascii-kind? coll)
+                     (filter text-col? (for/list ([o ops] #:when (memq (car o) '(column explicit)))
+                                         (if (eq? (car o) 'column) (cadr o) (caddr o))))
+                     '()))
+               (filter (lambda (c) (ascii-kind? (type-collation (q-col-type c)))) (cadr u))))
+         (for ([c needs] #:unless (ascii-dom? c))
+           (reject "ascii-required" ast
+                   (format "column ~a is compared or deduped under an `ascii` collation without the ascii domain" (q-col-name c)))))
+       (term 'q-ascii-ok #t)))
+
 (define-rule (schema-check G recur) (list 'schema-check ast schema params) ()
   => (let ([cols (with-diagnostics "query-sequent" "schema-check" (~s ast)
                    (fresh-vc (infer-q-schema ast schema params)))])
@@ -172,11 +285,15 @@
    [_is <- G (list 'no-int-slash ast) 'q-int-slash-ok]
    [cols <- G (list 'schema-check ast schema params) 'q-cols]
    [_nn <- G (list 'no-is-null-on-not-null ast schema params) 'q-null-test-ok]
+   [_ce <- G (list 'coll-explicit ast schema params) 'q-coll-explicit-ok]
+   [_os <- G (list 'opaque-store ast schema params) 'q-opaque-ok]
+   [_ar <- G (list 'ascii-required ast schema params) 'q-ascii-ok]
    [_pii <- G (list 'no-pii-leak scope (term-value cols) ast schema) 'q-pii-ok]
    [_iso <- G (list 'context-isolation scope ast schema params) 'q-isolation-ok])
   => (term 'q-verified (term-value cols)))
 
-(define q-rules (list check-query no-zero-date-literal no-int-slash schema-check no-is-null-on-not-null no-pii-leak context-isolation))
+(define q-rules (list check-query no-zero-date-literal no-int-slash schema-check no-is-null-on-not-null
+                      coll-explicit opaque-store ascii-required no-pii-leak context-isolation))
 (define derive-query (make-judgment q-rules))
 
 (define (check-query-policy scope ast schema params)
@@ -558,4 +675,51 @@
   ;; q-dml refuses a schema whose primary-key column is nullable (PG would give 23502 on NULL)
   (test-case "q-dml refuses a nullable primary-key column"
     (define nsch (list (dtable "t" (list (dcol "k" '(int 32 #f) #t #f)) '("k") '() '())))
-    (check-exn exn:fail:user? (lambda () (q-dml (make-Q-sym 0) nsch (hash) '(insert "t" ("k") ((null))))))))
+    (check-exn exn:fail:user? (lambda () (q-dml (make-Q-sym 0) nsch (hash) '(insert "t" ("k") ((null)))))))
+
+  ;; 14. G2-22b′ collation judgments over the collation corpus schema (checks/qcoll/schema.json):
+  ;;     people.name/nick utf8mb3_general_ci, code utf8mb3_bin, email unicode_ci [ascii],
+  ;;     note unicode_ci [opaque_store]; words.word plain (exact) text.
+  (define-runtime-path qcoll-path "../checks/qcoll/schema.json")
+  (define cs (load-q-schema qcoll-path))
+  (define (crule q [sch cs])
+    (with-handlers ([exn:diagnostic? (lambda (e) (hash-ref (exn:diagnostic-payload e) 'rule))])
+      (check-query-policy "admin" q sch '(("p" "text")))
+      'pass))
+  (define wp '(join (scan "words") (scan "people") (= (col "l" "word") (col "r" "name"))))
+  (test-case "QM-11p two collations in one comparison without collate are rejected by coll-explicit"
+    (check-equal? (crule '(filter (= "name" "code") (scan "people"))) "coll-explicit")
+    (check-equal? (crule wp) "coll-explicit")
+    (check-equal? (crule '(filter (in "code" ((param "p" "text"))) (filter (not (= "nick" "code")) (scan "people")))) "coll-explicit")
+    (check-equal? (crule '(filter (= (collate "name" "utf8mb3_bin") (collate "code" "utf8mb3_general_ci")) (scan "people")))
+                  "coll-explicit"))
+  (test-case "QM-11p twin: one collation, or one explicit collate, is accepted"
+    (check-equal? (crule '(filter (= "name" (param "p" "text")) (scan "people"))) 'pass)
+    (check-equal? (crule '(filter (= "name" "nick") (scan "people"))) 'pass)
+    (check-equal? (crule '(filter (= (collate "name" "utf8mb3_bin") "code") (scan "people"))) 'pass)
+    (check-equal? (crule '(join (scan "words") (scan "people") (= (collate (col "l" "word") "utf8mb3_general_ci") (col "r" "name"))))
+                  'pass))
+  (test-case "QM-30 an opaque_store column compared or deduped is rejected by opaque-store"
+    (check-equal? (crule '(filter (= "note" (param "p" "text")) (scan "people"))) "opaque-store")
+    (check-equal? (crule '(filter (= (collate "note" "utf8mb4_unicode_ci") "email") (scan "people"))) "opaque-store")
+    (check-equal? (crule '(distinct (project ("id" "note") (scan "people")))) "opaque-store")
+    (check-equal? (crule '(group-sum ("note") "score" "s" (scan "people"))) "opaque-store"))
+  (test-case "QM-30 twin: an opaque_store column stored, projected or NULL-tested is accepted"
+    (check-equal? (crule '(project ("id" "note") (filter (= "email" (param "p" "text")) (scan "people")))) 'pass)
+    (check-equal? (crule '(filter (is-null "note") (scan "people"))) 'pass))
+  (define us (parse-q-schema
+              (hasheq 'tables (list (hasheq 'name "u" 'columns
+                                            (list (hasheq 'name "id" 'type "int" 'primary_key #t)
+                                                  (hasheq 'name "x" 'type "text" 'collation "utf8mb4_unicode_ci")
+                                                  (hasheq 'name "y" 'type "text" 'collation "utf8mb4_0900_ai_ci" 'domains '("ascii_alnum"))
+                                                  (hasheq 'name "z" 'type "text" 'collation "utf8mb3_general_ci")))))))
+  (test-case "QM-31 a column compared or deduped under an ascii collation without the ascii domain is rejected"
+    (check-equal? (crule '(filter (= "x" (param "p" "text")) (scan "u")) us) "ascii-required")
+    (check-equal? (crule '(distinct (project ("x") (scan "u"))) us) "ascii-required")
+    (check-equal? (crule '(filter (= (collate "z" "utf8mb4_unicode_ci") (param "p" "text")) (scan "u")) us) "ascii-required")
+    (check-equal? (crule '(filter (= (collate "name" "utf8mb4_unicode_ci") "email") (scan "people"))) "ascii-required"))
+  (test-case "QM-31 twin: ascii or ascii_alnum columns under an ascii collation are accepted"
+    (check-equal? (crule '(distinct (project ("y") (scan "u"))) us) 'pass)
+    (check-equal? (crule '(filter (= (collate "y" "utf8mb4_unicode_ci") (param "p" "text")) (scan "u")) us) 'pass)
+    (check-equal? (crule '(filter (= "email" (param "p" "text")) (scan "people"))) 'pass)
+    (check-equal? (crule '(project ("x") (scan "u")) us) 'pass)))

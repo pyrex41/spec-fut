@@ -21,6 +21,11 @@
 ;;   key_c       equality of two values of one column type: Q-sym compares the
 ;;               integer encoding (text is an integer in Q-sym), Q-conc compares
 ;;               the host values exactly (`equal?`; text cells are strings).
+;;               G2-22b′: at a collated text type text:<c> (q-schema.rkt), Q-conc
+;;               compares q-coll's coll-key under c, and Q-sym an uninterpreted
+;;               key function per collation (not injective). Every dedupe
+;;               (DISTINCT, GROUP BY keys, fixpoint) and every = != in goes
+;;               through key_c; the type a comparison runs at is compare-type's.
 ;;   le_c        the order behind < <= > >= (int only today; the collation
 ;;               order from G2-22).
 ;;   contains_c  the restricted LIKE matcher. No Q-IR operator uses it before
@@ -218,6 +223,19 @@
 (define (k3-and a b) (cons (&& (car a) (car b)) (|| (cdr a) (cdr b))))
 (define (k3-or a b) (cons (|| (car a) (car b)) (&& (cdr a) (cdr b))))
 
+(define (collate-form? e) (and (pair? e) (eq? (op-sym (car e)) 'collate)))
+
+;; G2-22b′: the type a comparison's key_c runs at. An explicit (collate e c) operand decides; else a
+;; collated operand (a column) decides over a plain one (a parameter takes the collation of what it is
+;; compared with); else the left operand's type. Two different collations with no explicit collate are
+;; rejected by q-rules (coll-explicit) before a query runs.
+(define (compare-type a ta b tb)
+  (cond [(collate-form? a) ta]
+        [(collate-form? b) tb]
+        [(type-collation ta) ta]
+        [(type-collation tb) tb]
+        [else ta]))
+
 (define (tuple-key=? key= t1 t2 types)
   (all-and (for/list ([a t1] [b t2] [ty types])
              (if (|| (sql-null? a) (sql-null? b)) (&& (sql-null? a) (sql-null? b)) (key= a b ty)))))
@@ -236,8 +254,8 @@
     (if (|| (sql-null? va) (sql-null? vb)) k3-u (k3 (f va vb ta))))
   (define (binop a b f)
     (define-values (va ta) (ev a))
-    (define-values (vb _tb) (ev b))
-    (values (cmp f (k3->v va) (k3->v vb) ta) 'bool))
+    (define-values (vb tb) (ev b))
+    (values (cmp f (k3->v va) (k3->v vb) (compare-type a ta b tb)) 'bool))
   (define (conn a b f)
     (define-values (va _a) (ev a))
     (define-values (vb _b) (ev b))
@@ -246,6 +264,9 @@
     [(? boolean? b) (values b 'bool)]
     [(? exact-integer? n) (values n 'int)]
     ['null (values 'null 'null)]
+    [(list (app op-sym 'collate) a (? string? c))
+     (define-values (va _) (ev a))
+     (values va (collated-text-type c))]
     [(list (app op-sym 'param) name type)
      (define n (if (symbol? name) (symbol->string name) name))
      (values (hash-ref params-env n) (parse-q-type type))]
@@ -366,7 +387,7 @@
            (krow (append ki (list total))
                  (if (&& (> mi 0) (! seen?)) 1 0))))
        (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
-       (values out-rows (append key-specs (list (q-col alias 'int #t sum-tags #f #f))))]
+       (values out-rows (append key-specs (list (q-col alias 'int #t sum-tags #f #f '()))))]
       [(list (app op-sym 'union-all) lhs rhs)
        (define-values (lrows lcols) (go lhs cur-db cur-schema))
        (define-values (rrows _rcols) (go rhs cur-db cur-schema))
@@ -378,10 +399,11 @@
        (define (step-of rows)
          (define-values (step-rows _sc) (go step (hash-set cur-db name rows) ext-schema))
          step-rows)
+       ;; G2-22b′: the fixpoint's dedupe, at every step and on the result, is key_c's (QM-44).
+       (define (fp-dedupe rows) (dedupe rows btypes))
        (define all-rows
-         ((qdom-fixpoint D) (= (count-scans name step) 1) brows step-of
-                            (lambda (rows) (dedupe rows btypes))))
-       (values (if support-only? all-rows (dedupe all-rows btypes)) bcols)]))
+         ((qdom-fixpoint D) (= (count-scans name step) 1) brows step-of fp-dedupe))
+       (values (if support-only? all-rows (fp-dedupe all-rows)) bcols)]))
   (define-values (rows _cols) (go q db schema))
   rows)
 
@@ -538,7 +560,7 @@
   (for/list ([c cols])
     (define i (dcol-pos tb c))
     (when (eq? (car (dcol-type (list-ref (dtable-cols tb) i))) 'text)
-      (refuse "~a: key column ~a is text (collation keys are G2-22b′)" (dtable-name tb) c))
+      (refuse "~a: key column ~a is text (a dtable has no collation; a text key is keyed on <col>__k, typed DDL only: G2-22b′)" (dtable-name tb) c))
     (list-ref row i)))
 
 (define (dup-key? tb rows)

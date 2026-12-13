@@ -1,0 +1,16 @@
+CP-1 (G2-DAG-PG row G2-22b′, control 1): one perturbed entry in the generated key function: code
+point U+00E9 gets weight+1 (an `ascii` collation's -1 becomes 0, a key instead of failing closed).
+Caught by the total cross-check of checks/pg-coll-diff.rkt in checks/check-postgres.sh (signature
+`MISMATCH key utf8mb3_general_ci cp U+E9`). coll-pg.rkt's tcb-report mutant.
+
+--- a/compiler/coll-pg.rkt
++++ b/compiler/coll-pg.rkt
+@@ -47,7 +47,7 @@
+   (define c (coll-named (coll-sym coll)))
+   (define name (coll-name c))
+   (define fn (pg-key-function-name name))
+-  (define ws (for/list ([cp (in-range 0 #x10000)]) (weight-of name cp)))
++  (define ws (for/list ([cp (in-range 0 #x10000)]) (if (= cp #xE9) (add1 (weight-of name cp)) (weight-of name cp))))
+   (for ([w ws] #:when (> w #xFFFF))
+     (error 'coll-pg "~a: a weight above U+FFFF does not fit the encoding" name))
+   (string-append

@@ -24,15 +24,34 @@
 ;;   char(n), varchar(n) -> varchar(n); tinytext, text, mediumtext, longtext -> text
 ;;   enum         CREATE TYPE <table>__<col>__enum AS ENUM (labels in declaration order)
 ;;   date -> date; datetime(fsp) -> timestamp(fsp); timestamp(fsp) -> timestamptz(fsp); json -> jsonb
-;; plus NOT NULL. G2-23′ adds CONSTRAINT <col>__bmp CHECK (no character above U+FFFF) on every
-;; utf8mb3 varchar/text column (MySQL 1366, class bad-string) and CONSTRAINT <col>__date CHECK (the
-;; MySQL TIMESTAMP range, UTC) on every timestamp column (1292, class bad-date). Defaults and
-;; identity are not rendered here (G2-39′ identity; G3 migration). Collation keys are G2-22b′.
+;; plus NOT NULL. G2-22b′: the primary and unique keys, where a text column of a key is replaced by its
+;; generated key column <col>__k (below). G2-23′ adds CONSTRAINT <col>__bmp CHECK (no character above
+;; U+FFFF) on every utf8mb3 varchar/text column (MySQL 1366, class bad-string) and CONSTRAINT
+;; <col>__date CHECK (the MySQL TIMESTAMP range, UTC) on every timestamp column (1292, class
+;; bad-date). Defaults, identity and foreign keys are not rendered here (G2-39′ identity; G3 migration).
+;;
+;; Collation (G2-22b′; G2-DAG-PG row G2-22b′, erratum E-12). q-coll's key_c is the meaning of text
+;; equality; on PostgreSQL it is the generated function fg_key_<c> (coll-pg.rkt, the only place a key
+;; function is written; check-q-single-semantics.sh greps for a second one). A collated Q-IR text
+;; column c that is not opaque_store gets
+;;   c__k text COLLATE "C" GENERATED ALWAYS AS (fg_key_<c>(c)) STORED
+;; and a primary key on c moves to c__k; every other such column gets an index on c__k. =, != and
+;; `in` compare keys (c__k on a base-table scan, fg_key_<c>(e) elsewhere, the parameter keyed too);
+;; DISTINCT, GROUP BY and a fixpoint's result dedupe by key (DISTINCT ON / GROUP BY on the key); the
+;; representative of a key class is unspecified (G2-DESIGN §3.5), so the differential compares
+;; deduped cells modulo key_c. Q-IR has no ORDER BY before G2-24′: ordering on c__k (COLLATE "C") is
+;; for no_ctl text only, and the cross-check measures it. citext is never rendered (G2-DESIGN §3.3).
+;; SQLite collation is unsupported: any collated column on the sqlite dialect is an error.
+;;
+;; Keys: one design. A text column of a key is keyed on its generated <col>__k, which only the typed
+;; DDL renders (from the q-import keys, above). render-pg-keys (below) renders a dtable schema's keys
+;; as named ALTER TABLE constraints over int, decimal and date columns; it refuses a text key column,
+;; since a dtable carries no collation and so no <col>__k (the G2-23′ strict corpus has none).
 ;;
 ;; Strict DML (G2-23′; G2-DAG-PG row G2-23′; semantics q-interp.rkt q-dml / q-tx):
 ;;   render-pg-keys     named PRIMARY KEY, UNIQUE and FOREIGN KEY constraints of a dtable schema, as
-;;                      ALTER TABLE statements (int, decimal and date keys; text keys need the
-;;                      `__k` column of G2-22b′ and are refused)
+;;                      ALTER TABLE statements (int, decimal and date keys; a text key is refused, see
+;;                      Keys above)
 ;;   render-pg-dml      one insert/update statement: every literal is a parameter cast to the
 ;;                      column's PostgreSQL type WITHOUT a length or precision (CAST($n AS varchar),
 ;;                      never varchar(n), which truncates silently: QM-06), so the assignment to
@@ -55,12 +74,14 @@
                   resolve-join-col resolve-single-col parse-project-item
                   dcol-name dcol-type dtable-name dtable-cols dtable-primary dtable-uniques dtable-fks)
          (only-in "q-core.rkt" normalize-params infer-q-schema)
-         (only-in "q-import.rkt" imp-table-name imp-table-cols imp-col-name imp-col-type imp-col-nullable?
-                  imp-col-charset)
+         (only-in "q-import.rkt" imp-table-name imp-table-cols imp-table-primary imp-table-unique
+                  imp-col-name imp-col-type imp-col-nullable? imp-col-charset imp-col-collation)
+         (only-in "coll-pg.rkt" pg-key-call pg-key-functions-sql)
          (prefix-in store: "store-schema.rkt"))
 
 (provide render-sql-ddl
          render-sql-query
+         schema-collated?
          render-pg-typed-ddl
          pg-typed-columns
          render-pg-keys
@@ -87,7 +108,23 @@
       (error 'q-render "unsupported SQL dialect: ~s" name)))
 
 (define (sql-type-name type name)
-  (cdr (assq type (dialect-types (dialect-of name)))))
+  (cdr (assq (if (text-type? type) 'text type) (dialect-types (dialect-of name)))))
+
+;; ---------------------------------------------------------------------------
+;; G2-22b′ collation keys
+;; ---------------------------------------------------------------------------
+(define (coll-of c) (type-collation (q-col-type c)))
+;; a collated, non-opaque_store column has the stored key column <col>__k
+(define (key-col? c) (and (coll-of c) (not (memq 'opaque_store (q-col-domains c))) #t))
+(define (key-col-name cname) (format "~a__k" cname))
+(define (schema-collations schema)
+  (remove-duplicates (for*/list ([t (q-schema-tables schema)] [c (q-table-cols t)] #:when (coll-of c)) (coll-of c))))
+(define (schema-collated? schema) (pair? (schema-collations schema)))
+;; The one way a query reads a key: the stored key column when there is one, else coll-pg's function
+;; (QM-05 renders citext here instead).
+(define (render-key coll sql [stored #f]) (or stored (pg-key-call coll sql)))
+(define (no-sqlite-collation! name what)
+  (when (eq? name 'sqlite) (error 'q-render "SQLite collation is unsupported (G2-22b′): ~a" what)))
 
 (define (render-col-check col-name check)
   (if (not check)
@@ -104,26 +141,44 @@
 
 (define (render-sql-ddl schema name)
   (define d (dialect-of name))
+  (define colls (schema-collations schema))
+  (unless (null? colls) (no-sqlite-collation! name (format "collations ~a" colls)))
   (define table-ddls
     (for/list ([tbl (q-schema-tables schema)])
       (define tname (q-table-name tbl))
       (unless (valid-ident? tname) (error 'q-render "invalid table name: ~s" tname))
       (define col-defs
-        (for/list ([c (q-table-cols tbl)])
-          (define cname (q-col-name c))
-          (unless (valid-ident? cname) (error 'q-render "invalid column name: ~s" cname))
-          (string-append
-           "  " cname " " (sql-type-name (q-col-type c) name)
-           (if (q-col-not-null? c) " NOT NULL" "")
-           (if (q-col-pk? c) " PRIMARY KEY" "")
-           (if (and (dialect-bool-check? d) (eq? (q-col-type c) 'bool))
-               (format " CHECK (~a IN (0, 1))" cname)
-               "")
-           (render-col-check cname (q-col-check c)))))
-      (format "CREATE TABLE IF NOT EXISTS ~a (\n~a\n);\n"
-              tname
-              (string-join col-defs ",\n"))))
+        (append*
+         (for/list ([c (q-table-cols tbl)])
+           (define cname (q-col-name c))
+           (unless (valid-ident? cname) (error 'q-render "invalid column name: ~s" cname))
+           (define key? (key-col? c))
+           (cons
+            (string-append
+             "  " cname " " (sql-type-name (q-col-type c) name)
+             (if (q-col-not-null? c) " NOT NULL" "")
+             (if (and (q-col-pk? c) (not key?)) " PRIMARY KEY" "")
+             (if (and (dialect-bool-check? d) (eq? (q-col-type c) 'bool))
+                 (format " CHECK (~a IN (0, 1))" cname)
+                 "")
+             (render-col-check cname (q-col-check c)))
+            (if key?
+                (list (format "  ~a TEXT COLLATE \"C\" GENERATED ALWAYS AS (~a) STORED~a~a"
+                              (key-col-name cname) (pg-key-call (coll-of c) cname)
+                              (if (q-col-not-null? c) " NOT NULL" "")
+                              (if (q-col-pk? c) " PRIMARY KEY" "")))
+                '())))))
+      (define key-indexes
+        (for/list ([c (q-table-cols tbl)] #:when (and (key-col? c) (not (q-col-pk? c))))
+          (format "CREATE INDEX IF NOT EXISTS ~a__~a ON ~a (~a);\n"
+                  tname (key-col-name (q-col-name c)) tname (key-col-name (q-col-name c)))))
+      (string-append
+       (format "CREATE TABLE IF NOT EXISTS ~a (\n~a\n);\n"
+               tname
+               (string-join col-defs ",\n"))
+       (apply string-append key-indexes))))
   (string-append
+   (pg-key-functions-sql colls)
    (apply string-append table-ddls)
    (if (dialect-store-ddl? d)
        (string-append "\n" store:schema)
@@ -142,7 +197,38 @@
      (if v (dialect-bool-true d) (dialect-bool-false d))]
     [else (error 'q-render "runtime string literals must be bind parameters, got: ~s" v)]))
 
+;; A resolved column reference: its SQL, its q-col, and the SQL of its stored key column (<col>__k of a
+;; base-table scan), or #f.
+(struct cref (sql col key))
+
+(define (column-ref? e)
+  (or (string? e) (and (pair? e) (eq? (op-sym (car e)) 'col))))
+
+;; G2-22b′: the collation a comparison runs at: an explicit (collate e c) operand, else a collated
+;; column operand, else none (q-rules coll-explicit has rejected any other mix). As q-interp's
+;; compare-type.
+(define (compare-coll es resolve-sql-col)
+  (or (for/or ([e es])
+        (match e [(list (app op-sym 'collate) _ (? string? c)) (string->symbol c)] [_ #f]))
+      (for/or ([e es])
+        (and (column-ref? e) (coll-of (cref-col (resolve-sql-col e)))))))
+
 (define (render-sql-expr expr param-idx-map dialect resolve-sql-col)
+  (define (ev e) (render-sql-expr e param-idx-map dialect resolve-sql-col))
+  ;; e as coll's key: a base column of that collation reads its stored c__k
+  (define (key-operand coll e)
+    (match e
+      [(list (app op-sym 'collate) inner _) (key-operand coll inner)]
+      ['null "NULL"]
+      [(? column-ref?)
+       (define r (resolve-sql-col e))
+       (render-key coll (cref-sql r) (and (eq? (coll-of (cref-col r)) coll) (cref-key r)))]
+      [_ (render-key coll (ev e))]))
+  (define (operands es)
+    (define coll (compare-coll es resolve-sql-col))
+    (cond [coll (no-sqlite-collation! dialect (format "a comparison under ~a" coll))
+                (for/list ([e es]) (key-operand coll e))]
+          [else (map ev es)]))
   (match expr
     [(? boolean? b) (render-sql-lit b dialect)]
     [(? exact-integer? n) (render-sql-lit n dialect)]
@@ -150,11 +236,13 @@
      (define n (if (symbol? name) (symbol->string name) name))
      (render-param-token (hash-ref param-idx-map n) dialect)]
     ['null "NULL"]
+    [(list (app op-sym 'collate) _ _)
+     (error 'q-render "collate outside a comparison: ~s" expr)]
     [(list (app op-sym (and o (or 'is-null 'not-null))) a)
      (format "(~a IS ~aNULL)" (render-sql-expr a param-idx-map dialect resolve-sql-col) (if (eq? o 'is-null) "" "NOT "))]
     [(list (app op-sym 'in) a (? list? ms))
-     (format "(~a IN (~a))" (render-sql-expr a param-idx-map dialect resolve-sql-col)
-             (string-join (for/list ([m ms]) (render-sql-expr m param-idx-map dialect resolve-sql-col)) ", "))]
+     (define ops (operands (cons a ms)))
+     (format "(~a IN (~a))" (car ops) (string-join (cdr ops) ", "))]
     [(list (app op-sym 'not) a)
      (format "(NOT ~a)" (render-sql-expr a param-idx-map dialect resolve-sql-col))]
     [(list (app op-sym 'and) a b)
@@ -168,11 +256,9 @@
     [(list (app op-sym op) a b)
      #:when (memq op '(= != < <= > >=))
      (define sql-op (if (eq? op '!=) "<>" (symbol->string op)))
-     (format "(~a ~a ~a)"
-             (render-sql-expr a param-idx-map dialect resolve-sql-col)
-             sql-op
-             (render-sql-expr b param-idx-map dialect resolve-sql-col))]
-    [ref (resolve-sql-col ref)]))
+     (define ops (operands (list a b)))
+     (format "(~a ~a ~a)" (car ops) sql-op (cadr ops))]
+    [ref (cref-sql (resolve-sql-col ref))]))
 
 (define (render-sql-query q schema params dialect)
   (void (dialect-of dialect))
@@ -200,15 +286,32 @@
           (values (q-col-name oc) (format "~a.~a" lalias (q-col-name (list-ref lcols i))))
           (values (q-col-name oc) (format "~a.~a" ralias (q-col-name (list-ref rcols (- i nleft))))))))
 
+  ;; G2-22b′: a source that is a scan of a declared table (not a fixpoint/CTE binding) has its
+  ;; columns' stored keys; (base-key base? alias c) is the SQL of c's <col>__k there, or #f.
+  (define (base-scan? node cur-schema)
+    (match node
+      [(list (app op-sym 'scan) tbl) (and (schema-table-db cur-schema tbl) #t)]
+      [_ #f]))
+  (define (base-key base? alias c)
+    (and base? (key-col? c)
+         (if alias (format "~a.~a" alias (key-col-name (q-col-name c))) (key-col-name (q-col-name c)))))
+
+  ;; DISTINCT ON / GROUP BY key expressions: a collated column's key, any other column itself
+  (define (dedupe-key ref c) (if (coll-of c) (render-key (coll-of c) ref) ref))
+  (define (dedupe-on! cols what)
+    (and (ormap coll-of cols) (begin (no-sqlite-collation! dialect what) #t)))
+
   (define (render-source node cur-schema)
     (match node
       [(list (app op-sym 'scan) tbl)
        (values tbl (q-table-cols (schema-table cur-schema tbl)))]
       [(list (app op-sym 'fixpoint) name base step)
        (define-values (sql cols) (render-node node cur-schema))
-       ;; fixpoint hoists itself into CTE `name`, so it can be scanned directly by table name
-       (void sql)
-       (values name cols)]
+       ;; fixpoint hoists itself into CTE `name`, so it can be scanned directly by table name;
+       ;; G2-22b′: with a collated column, its result is the CTE deduped by key (sql)
+       (if (ormap coll-of cols)
+           (values (format "(~a)" sql) cols)
+           (values name cols))]
       [_
        (define-values (sql cols) (render-node node cur-schema))
        (values (format "(~a)" sql) cols)]))
@@ -220,18 +323,29 @@
     (define ralias (fresh-alias "r"))
     (define out-cols (join-output-cols lcols rcols))
     (define col-map (join-col-sql-map lcols rcols lalias ralias))
+    (define lbase? (base-scan? lhs cur-schema))
+    (define rbase? (base-scan? rhs cur-schema))
+    (define nleft (length lcols))
+    (define key-map
+      (for/hash ([oc out-cols] [i (in-naturals)])
+        (values (q-col-name oc)
+                (if (< i nleft)
+                    (base-key lbase? lalias (list-ref lcols i))
+                    (base-key rbase? ralias (list-ref rcols (- i nleft)))))))
     (define on-sql
       (render-sql-expr on-pred param-idx-map dialect
                        (lambda (ref)
                          (define-values (side _idx c) (resolve-join-col ref lcols rcols))
-                         (format "~a.~a" (if (eq? side 'left) lalias ralias) (q-col-name c)))))
+                         (define alias (if (eq? side 'left) lalias ralias))
+                         (cref (format "~a.~a" alias (q-col-name c)) c
+                               (base-key (if (eq? side 'left) lbase? rbase?) alias c)))))
     (define where-sql
       (if maybe-filter
           (format " WHERE ~a"
                   (render-sql-expr maybe-filter param-idx-map dialect
                                    (lambda (ref)
                                      (define-values (_ c) (resolve-single-col ref out-cols))
-                                     (hash-ref col-map (q-col-name c)))))
+                                     (cref (hash-ref col-map (q-col-name c)) c (hash-ref key-map (q-col-name c))))))
           ""))
     (define-values (select-list final-cols)
       (if maybe-proj
@@ -269,11 +383,12 @@
        (render-flat-join k lhs rhs on-pred #f #f cur-schema)]
       [(list (app op-sym 'filter) pred (list (app op-sym 'scan) tbl))
        (define cols (q-table-cols (schema-table cur-schema tbl)))
+       (define base? (base-scan? (list 'scan tbl) cur-schema))
        (define pred-sql
          (render-sql-expr pred param-idx-map dialect
                           (lambda (ref)
                             (define-values (_ c) (resolve-single-col ref cols))
-                            (q-col-name c))))
+                            (cref (q-col-name c) c (base-key base? #f c)))))
        (values (format "SELECT ~a FROM ~a WHERE ~a"
                        (string-join (map q-col-name cols) ", ")
                        tbl
@@ -286,7 +401,7 @@
          (render-sql-expr pred param-idx-map dialect
                           (lambda (ref)
                             (define-values (_ c) (resolve-single-col ref cols))
-                            (format "~a.~a" alias (q-col-name c)))))
+                            (cref (format "~a.~a" alias (q-col-name c)) c #f))))
        (values (format "SELECT ~a FROM (~a) AS ~a WHERE ~a"
                        (string-join (for/list ([c cols]) (format "~a.~a" alias (q-col-name c))) ", ")
                        sub-sql
@@ -312,11 +427,12 @@
        (define specs (for/list ([it items])
                        (define-values (idx c) (parse-project-item it cols))
                        (cons (q-col-name (list-ref cols idx)) c)))
+       (define base? (base-scan? (list 'scan tbl) cur-schema))
        (define pred-sql
          (render-sql-expr pred param-idx-map dialect
                           (lambda (ref)
                             (define-values (_ c) (resolve-single-col ref cols))
-                            (q-col-name c))))
+                            (cref (q-col-name c) c (base-key base? #f c)))))
        (values (format "SELECT ~a FROM ~a WHERE ~a"
                        (string-join
                         (for/list ([s specs])
@@ -344,8 +460,12 @@
       [(list (app op-sym 'distinct) rel)
        (define-values (sub-sql cols) (render-node rel cur-schema))
        (define alias (fresh-alias "d"))
-       (values (format "SELECT DISTINCT ~a FROM (~a) AS ~a"
-                       (string-join (for/list ([c cols]) (format "~a.~a" alias (q-col-name c))) ", ")
+       (define refs (for/list ([c cols]) (format "~a.~a" alias (q-col-name c))))
+       (values (format "SELECT DISTINCT ~a~a FROM (~a) AS ~a"
+                       (if (dedupe-on! cols "DISTINCT over a collated column")
+                           (format "ON (~a) " (string-join (map dedupe-key refs cols) ", "))
+                           "")
+                       (string-join refs ", ")
                        sub-sql
                        alias)
                cols)]
@@ -360,12 +480,16 @@
        (define sum-cast (dialect-sum-cast (dialect-of dialect)))
        (define key-refs (for/list ([k key-cols]) (format "~a.~a" g-alias k)))
        (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
+       (void (dedupe-on! key-specs "GROUP BY a collated column"))
+       ;; G2-22b′: a collated key groups by its key and shows one member of the class (MIN)
+       (define key-sels (for/list ([r key-refs] [c key-specs] [k key-cols])
+                          (if (coll-of c) (format "MIN(~a) AS ~a" r k) r)))
        (values (format "SELECT ~a, CAST(SUM(~a.~a) AS ~a) AS ~a FROM (~a) AS ~a GROUP BY ~a"
-                       (string-join key-refs ", ")
+                       (string-join key-sels ", ")
                        g-alias sum-col sum-cast alias-name
                        sub-sql g-alias
-                       (string-join key-refs ", "))
-               (append key-specs (list (q-col alias-name 'int #t sum-tags #f #f))))]
+                       (string-join (map dedupe-key key-refs key-specs) ", "))
+               (append key-specs (list (q-col alias-name 'int #t sum-tags #f #f '()))))]
       [(list (app op-sym 'union-all) lhs rhs)
        (define-values (lsql lcols) (render-node lhs cur-schema))
        (define-values (rsql rcols) (render-node rhs cur-schema))
@@ -386,7 +510,14 @@
        (define-values (step-sql _scols) (render-node step ext-schema))
        (define col-names (map q-col-name bcols))
        (add-cte! name col-names base-sql step-sql)
-       (values (format "SELECT ~a FROM ~a" (string-join col-names ", ") name)
+       ;; G2-22b′: the recursive UNION dedupes raw values (PG cannot dedupe a CTE by key); every
+       ;; comparison in the step is by key, so the key classes reached are q-interp's, and the result
+       ;; keeps one row per class (DISTINCT ON the keys).
+       (values (format "SELECT ~a~a FROM ~a"
+                       (if (dedupe-on! bcols "a fixpoint over a collated column")
+                           (format "DISTINCT ON (~a) " (string-join (map dedupe-key col-names bcols) ", "))
+                           "")
+                       (string-join col-names ", ") name)
                bcols)]))
 
   (define-values (main-sql _out-cols) (render-node q schema))
@@ -487,8 +618,26 @@
              (pg-ident! (format "~a__date" cname) "date constraint name") q)]
     [_ ""]))
 
+;; G2-22b′: the text columns of a table's primary and unique keys get the generated key column
+;; <col>__k under their (q-import-resolved) collation, and the key is rendered over it. Free text that
+;; is in no key gets none: a generated key would make a value outside the collation's domain
+;; unstorable (an emoji under utf8mb4_bin, whose table is BMP; non-ASCII under unicode_ci).
+(define (typed-text? c) (eq? (car (imp-col-type c)) 'text))
+(define (typed-key-cols tb)
+  (define in-key (remove-duplicates (append (imp-table-primary tb) (append-map cdr (imp-table-unique tb)))))
+  (for/list ([c (imp-table-cols tb)] #:when (and (typed-text? c) (member (imp-col-name c) in-key))) c))
+(define (typed-key-ref tb cname)
+  (if (for/or ([c (typed-key-cols tb)]) (equal? (imp-col-name c) cname)) (key-col-name cname) cname))
+
 ;; tables: q-import imp-tables; raw-type: (table-name column-name) -> the source MySQL type string.
 (define (render-pg-typed-ddl tables raw-type)
+  (define key-names
+    (append* (for/list ([tb tables])
+               (cons (format "~a_pkey" (imp-table-name tb)) (map car (imp-table-unique tb))))))
+  (unless (= (length key-names) (length (remove-duplicates key-names)))
+    (error 'q-render "two keys share a constraint name: ~s" key-names))
+  (define fns
+    (pg-key-functions-sql (for*/list ([tb tables] [c (typed-key-cols tb)]) (imp-col-collation c))))
   (define types
     (for*/list ([tb tables] [c (imp-table-cols tb)] #:when (eq? (car (imp-col-type c)) 'enum))
       (format "CREATE TYPE ~a AS ENUM (~a);\n"
@@ -512,18 +661,40 @@
              [else (format " CONSTRAINT ~a CHECK (~a >= ~a)"
                            (pg-ident! (range-name cname) "range constraint name") q (car range))])
            (strict-checks c q))))
-      (format "CREATE TABLE ~a (\n~a\n);\n" (pg-ident! tname "table name") (string-join defs ",\n"))))
-  (string-append (apply string-append types) (apply string-append tbls)))
+      (define kdefs
+        (for/list ([c (typed-key-cols tb)])
+          (define cname (imp-col-name c))
+          (format "  ~a text COLLATE \"C\" GENERATED ALWAYS AS (~a) STORED~a"
+                  (pg-ident! (key-col-name cname) "key column name")
+                  (pg-key-call (imp-col-collation c) (pg-ident! cname "column name"))
+                  (if (imp-col-nullable? c) "" " NOT NULL"))))
+      (define (key-list cols)
+        (string-join (for/list ([cn cols]) (pg-ident! (typed-key-ref tb cn) "key column name")) ", "))
+      (define cdefs
+        (append
+         (if (pair? (imp-table-primary tb))
+             (list (format "  CONSTRAINT ~a PRIMARY KEY (~a)" (pg-ident! (format "~a_pkey" tname) "key name")
+                           (key-list (imp-table-primary tb))))
+             '())
+         (for/list ([u (imp-table-unique tb)])
+           (format "  CONSTRAINT ~a UNIQUE (~a)" (pg-ident! (car u) "key name") (key-list (cdr u))))))
+      (format "CREATE TABLE ~a (\n~a\n);\n" (pg-ident! tname "table name") (string-join (append defs kdefs cdefs) ",\n"))))
+  (string-append fns (apply string-append types) (apply string-append tbls)))
 
 ;; The rendered map: one row per column, (table column data_type udt_name char_len num_prec num_scale
 ;; dt_prec is_nullable), every cell a string, SQL NULL as "-".
 (define (pg-typed-columns tables raw-type)
-  (for*/list ([tb tables] [c (imp-table-cols tb)])
-    (define tname (imp-table-name tb))
-    (define-values (_ty facts _range) (pg-column tname c (raw-type tname (imp-col-name c))))
-    (append (list tname (imp-col-name c))
-            (for/list ([f facts]) (if f (~a f) "-"))
-            (list (if (imp-col-nullable? c) "YES" "NO")))))
+  (append
+   (for*/list ([tb tables] [c (imp-table-cols tb)])
+     (define tname (imp-table-name tb))
+     (define-values (_ty facts _range) (pg-column tname c (raw-type tname (imp-col-name c))))
+     (append (list tname (imp-col-name c))
+             (for/list ([f facts]) (if f (~a f) "-"))
+             (list (if (imp-col-nullable? c) "YES" "NO"))))
+   ;; G2-22b′ generated key columns
+   (for*/list ([tb tables] [c (typed-key-cols tb)])
+     (list (imp-table-name tb) (key-col-name (imp-col-name c)) "text" "text" "-" "-" "-" "-"
+           (if (imp-col-nullable? c) "YES" "NO")))))
 
 ;; ---------------------------------------------------------------------------
 ;; Strict DML on PostgreSQL (G2-23′)
@@ -581,7 +752,7 @@
       (error 'q-render "~a: unknown column ~s" (dtable-name tb) c)))
 (define (no-text-key! tb cols)
   (for ([c cols] #:when (eq? (car (dcol-type (dcol-in tb c))) 'text))
-    (error 'q-render "~a: key column ~a is text (collation keys are G2-22b′)" (dtable-name tb) c)))
+    (error 'q-render "~a: key column ~a is text (a dtable has no collation; a text key is keyed on <col>__k, typed DDL only: G2-22b′)" (dtable-name tb) c)))
 (define (ident-list cs) (string-join (for/list ([c cs]) (pg-ident! c "column name")) ", "))
 
 (define (render-pg-keys schema)
@@ -813,8 +984,18 @@
   ;; every type precedes every table
   (check-true (< (car (last (regexp-match-positions* #rx"CREATE TYPE" ddl)))
                  (car (car (regexp-match-positions* #rx"CREATE TABLE" ddl)))))
+  ;; G2-22b′: the keys, over the generated key columns of their text columns, and their functions
+  (check-equal? (col-def "issue" "name__k")
+                "text COLLATE \"C\" GENERATED ALWAYS AS (fg_key_utf8mb3_general_ci(\"name\")) STORED")
+  (check-regexp-match #rx"CONSTRAINT \"issue_project_name_unique\" UNIQUE \\(\"project_id\", \"name__k\"\\)" ddl)
+  (check-regexp-match #rx"CONSTRAINT \"issue_uuid_unique\" UNIQUE \\(\"uuid__k\"\\)" ddl)
+  (check-regexp-match #rx"CONSTRAINT \"issue_followers_pkey\" PRIMARY KEY \\(\"issue_id\", \"user_id\"\\)" ddl)
+  (check-equal? (regexp-match* #rx"FUNCTION (fg_key_[a-z0-9_]+)" ddl #:match-select cadr)
+                '("fg_key_utf8mb3_general_ci" "fg_key_utf8mb4_bin" "fg_key_utf8mb4_unicode_ci"))
+  (check-regexp-match #rx"CONSTRAINT \"tokens_pkey\" PRIMARY KEY \\(\"id__k\"\\)" ddl)
+  (check-false (regexp-match? (regexp (string-append "notes__k|cit" "ext")) ddl))
   (define m (pg-typed-columns tables raw-type))
-  (check-equal? (length m) 47)
+  (check-equal? (length m) 50)
   (check-equal? (assoc "proj_seq_num" (map cdr (filter (lambda (r) (equal? (car r) "issue")) m)))
                 '("proj_seq_num" "bigint" "int8" "-" "64" "0" "-" "YES"))
   ;; no identifier longer than 63 bytes is silently truncated
@@ -829,7 +1010,44 @@
       (render-pg-dml ds '(update "t" (where (= "id" 1)) (assign ("b" (sub (add "a" "a") 1))))))
     (check-equal? sql (string-append "UPDATE \"t\" SET \"b\" = (CAST((CAST(\"a\" AS numeric) + CAST(\"a\" AS numeric))"
                                      " AS numeric) - CAST(1 AS numeric)) WHERE (\"id\" = 1)"))
-    (check-equal? ps '())))
+    (check-equal? ps '()))
+
+  ;; G2-22b′ collation over the collation corpus schema (checks/qcoll/schema.json).
+  (define-runtime-path qcoll-path "../checks/qcoll/schema.json")
+  (define cs (load-q-schema qcoll-path))
+  (define cddl (render-sql-ddl cs 'pg))
+  (check-regexp-match #rx"  name__k TEXT COLLATE \"C\" GENERATED ALWAYS AS \\(fg_key_utf8mb3_general_ci\\(name\\)\\) STORED NOT NULL,\n" cddl)
+  (check-regexp-match #rx"  handle__k TEXT COLLATE \"C\" GENERATED ALWAYS AS \\(fg_key_utf8mb3_general_ci\\(handle\\)\\) STORED NOT NULL PRIMARY KEY" cddl)
+  (check-regexp-match #rx"  handle TEXT NOT NULL,\n" cddl)
+  (check-regexp-match #rx"CREATE INDEX IF NOT EXISTS people__name__k ON people \\(name__k\\);" cddl)
+  (check-false (regexp-match? (regexp (string-append "note__k|cit" "ext")) cddl))
+  (check-false (regexp-match? #rx"word__k" cddl))
+  (check-exn #rx"SQLite collation is unsupported" (lambda () (render-sql-ddl cs 'sqlite)))
+  (define (cq q [ps '(("p" "text"))]) (render-sql-query q cs ps 'pg))
+  ;; = on a base scan reads the stored key; the parameter is keyed by the same function
+  (check-equal? (cq '(project ("id") (filter (= "name" (param "p" "text")) (scan "people"))))
+                "SELECT id FROM people WHERE (name__k = fg_key_utf8mb3_general_ci($1))")
+  ;; an explicit collate keys both sides under its collation (no stored key of another collation)
+  (check-regexp-match #rx"fg_key_utf8mb3_bin\\(name\\) = code__k"
+                      (cq '(filter (= (collate "name" "utf8mb3_bin") "code") (scan "people"))))
+  (check-regexp-match #rx"\\(fg_key_utf8mb3_general_ci\\(_l[0-9]+.word\\) = _r[0-9]+.name__k\\)"
+                      (cq '(project ("id") (join (scan "words") (scan "people") (= (collate (col "l" "word") "utf8mb3_general_ci") (col "r" "name"))))))
+  (check-regexp-match #rx"\\(nick__k IN \\(fg_key_utf8mb3_general_ci\\(\\$1\\), NULL\\)\\)"
+                      (cq '(filter (in "nick" ((param "p" "text") null)) (scan "people"))))
+  ;; DISTINCT, GROUP BY and a fixpoint dedupe by key; plain columns are unchanged
+  (check-regexp-match #rx"^SELECT DISTINCT ON \\(fg_key_utf8mb3_general_ci\\(_d0.name\\), _d0.id\\) _d0.name, _d0.id FROM"
+                      (cq '(distinct (project ("name" "id") (scan "people"))) '()))
+  (check-regexp-match #rx"^SELECT DISTINCT _d0.word FROM" (cq '(distinct (project ("word") (scan "words"))) '()))
+  (check-regexp-match #rx"^SELECT MIN\\(_g0.name\\) AS name, CAST\\(SUM\\(_g0.score\\) AS BIGINT\\) AS s FROM .* GROUP BY fg_key_utf8mb3_general_ci\\(_g0.name\\)$"
+                      (cq '(group-sum ("name") "score" "s" (scan "people")) '()))
+  (define reach '(fixpoint "reach" (project ("src" "dst") (scan "edges"))
+                           (project ("src" "r_dst") (join (scan "reach") (project ("src" "dst") (scan "edges"))
+                                                          (= (col "l" "dst") (col "r" "src"))))))
+  (define rsql (cq reach '()))
+  (check-regexp-match #rx"\nSELECT DISTINCT ON \\(fg_key_utf8mb3_general_ci\\(src\\), fg_key_utf8mb3_general_ci\\(dst\\)\\) src, dst FROM reach$" rsql)
+  (check-regexp-match #rx"\\(fg_key_utf8mb3_general_ci\\(_l[0-9]+.dst\\) = fg_key_utf8mb3_general_ci\\(_r[0-9]+.src\\)\\)" rsql)
+  (check-exn #rx"SQLite collation is unsupported"
+             (lambda () (render-sql-query '(filter (= "name" (param "p" "text")) (scan "people")) cs '(("p" "text")) 'sqlite))))
 
 (module+ test
   ;; G2-40′: the lock lowering. Two int4 keys; SQLite unsupported; the bounded wait and its restore

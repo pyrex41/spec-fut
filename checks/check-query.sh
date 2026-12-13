@@ -8,7 +8,7 @@ sh checks/check-q-single-semantics.sh
 
 # 1. Run Q-IR interpreter and domains, renderer (q-render, G2-21′), collation core (G2-22a), kernel, sequent rules, stratified Datalog, SQL compiler, and CEGIS suites.
 raco test compiler/q-schema.rkt compiler/q-interp.rkt compiler/q-dom.rkt compiler/q-core.rkt compiler/q-render.rkt compiler/q-rules.rkt \
-  compiler/q-datalog.rkt compiler/q-compiler.rkt compiler/cegis.rkt compiler/q-coll.rkt
+  compiler/q-datalog.rkt compiler/q-compiler.rkt compiler/cegis.rkt compiler/q-coll.rkt compiler/coll-pg.rkt
 
 # 2. Compile verified PostgreSQL and SQLite artifacts.
 racket compiler/q-compiler.rkt specs/q-schema.json specs/queries.json "$out"

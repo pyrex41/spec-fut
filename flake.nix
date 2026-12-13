@@ -40,7 +40,11 @@
       # (nsym, nconc) and the q-dom/q-core/q-rules unit tests; classified `out` in
       # tcb-report.sh, so kir carries it for the classification gate's existence test.
       qnull = [ ./checks/qnull/schema.json ./checks/qnull/queries.json ./checks/qnull/corpus.json ];
-      qcore = qnull ++ [
+      # G2-22b′: the collation corpus (schema with collated columns and text domains, queries, seed,
+      # cases and dup-key rows), read by checks/check-pg-coll.sh (postgres) and the q-rules/q-render
+      # unit tests; classified `out` in tcb-report.sh.
+      qcoll = [ ./checks/qcoll/schema.json ./checks/qcoll/queries.json ./checks/qcoll/corpus.json ];
+      qcore = qnull ++ qcoll ++ [
         ./specs/q-schema.json ./specs/queries.json ./compiler/q-schema.rkt ./compiler/q-core.rkt
         ./compiler/q-interp.rkt ./compiler/q-dom.rkt ./compiler/q-rules.rkt ./compiler/q-datalog.rkt ./compiler/q-compiler.rkt
         ./compiler/sequent.rkt ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ./compiler/store-schema.rkt
@@ -51,6 +55,9 @@
         # G2-23′: the SQL error-class table (checked; differential postgres, mutant SC-1), read by
         # q-render.rkt (the SQLSTATEs a statement's savepoint catches).
         ./compiler/sql-classes.rktd
+        # G2-22b′: q-schema/q-dom/q-rules take collations from q-coll (and Q-conc its tables), and
+        # q-render's key functions come from coll-pg.rkt (checked; differential postgres, mutant CP-1).
+        ./compiler/q-coll.rkt ./compiler/collation ./compiler/coll-pg.rkt
       ] ++ qNiProject;
       # G2-27: the project non-interference fixture (FG-shaped, synthetic; lane rule) and its untrusted
       # harness. query runs it (check-query.sh step 2b), q-mutants uses it as QM-17's catcher, and
@@ -363,7 +370,7 @@
         # G2S-05: lang/shen/sir-eval/machine.shen (checked) and specs/ledger.g2s.shen (spec-source) are in the
         # .shen fileFilter; compiler/lang/l0-kstep.rkt (untrusted) is in the .rkt fileFilter and the raco
         # list; SM-1 (machine.shen's row mutant), SM-0F and EL-1 are in g2sKxMutants. L0 runs in checks.g2s.
-        kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ qnull ++ [
+        kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ qnull ++ qcoll ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
@@ -385,6 +392,9 @@
           ./checks/mutants/SC-1.patch ./checks/qstrict.rkt ./checks/qstrict/schema.json ./checks/qstrict/corpus.json
           # G2-40′: the lock corpus (classified out; its harness is qstrict.rkt lock-render).
           ./checks/qlock/corpus.json
+          # G2-22b′: coll-pg's mutant and the collation legs' harness and driver (classified untrusted),
+          # for tcb-report's existence test only (postgres runs them).
+          ./checks/mutants/CP-1.patch ./checks/pg-coll-diff.rkt ./checks/check-pg-coll.sh
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -458,7 +468,7 @@
         # G2-04: compiler/kir-verify.rkt runs here for its concrete-tree? unit
         # tests (core.rkt's, before core.rkt was folded in), keeping the count.
         compiler = check "compiler-check" (core ++ rollout ++ layout ++ qcore ++ [ ./compiler/cegis.rkt ])
-          [ p.maude ] [] "raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-verify.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-interp.rkt compiler/q-dom.rkt compiler/q-core.rkt compiler/q-render.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt";
+          [ p.maude ] [] "raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-verify.rkt compiler/protocol-rules.rkt compiler/layout.rkt compiler/rollout-compiler.rkt compiler/cegis.rkt compiler/q-schema.rkt compiler/q-interp.rkt compiler/q-dom.rkt compiler/q-core.rkt compiler/q-render.rkt compiler/q-rules.rkt compiler/q-datalog.rkt compiler/q-compiler.rkt compiler/coll-pg.rkt";
         rollout = check "rollout-check" (rollout ++ [ ./checks/check-rollout.sh ./generated/rollout.maude ./generated/ledger_rollout.erl ])
           [ p.maude ] [] "sh checks/check-rollout.sh";
         layout = check "layout-check" (layout ++ [ ./checks/check-layout.sh ./checks/check-layout.rkt ]) [] [] "sh checks/check-layout.sh";
@@ -521,6 +531,8 @@
           ./checks/mutants/QM-01.patch ./checks/mutants/QM-02.patch ./checks/mutants/QM-27.patch ./checks/mutants/QM-28.patch
           ./checks/mutants/QM-29.patch
           ./checks/mutants/QM-32.patch ./checks/mutants/QM-33.patch
+          # G2-22b′: QM-11p, QM-30, QM-31 (q-rules units) and CP-2 (the key-function gate).
+          ./checks/mutants/QM-11p.patch ./checks/mutants/QM-30.patch ./checks/mutants/QM-31.patch ./checks/mutants/CP-2.patch
         ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
         # G2-21′ (G2-DAG-PG row G2-21′): S0-pg set per session and asserted (a raw initdb session
         # must fail it), Q-conc == PostgreSQL 19 == SQLite on queries.json and the NULL corpus with
@@ -532,6 +544,9 @@
         # one) and QM-06, QM-15, QM-40p, SC-1, PGA-1 killed. G2-40′: the lock corpus (checks/qlock:
         # `lock` as a session-level advisory lock with value semantics, two sessions) and QM-37p,
         # QM-38, QM-39p, LT-1, LK-X killed. See checks/check-postgres.sh.
+        # G2-22b′: collation on PG (checks/check-pg-coll.sh): the total cross-check of coll-pg.rkt's
+        # generated key functions (checked) against q-coll, no_ctl ordering, the collation corpus
+        # Q-conc == PostgreSQL, dup-key 23505 on <col>__k; CP-1, QM-03, QM-05 and QM-44 killed.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
@@ -550,6 +565,10 @@
           ./checks/qlock/corpus.json
           ./checks/mutants/QM-37p.patch ./checks/mutants/QM-38.patch ./checks/mutants/QM-39p.patch
           ./checks/mutants/LT-1.patch ./checks/mutants/LK-X.patch
+          # G2-22b′: the collation legs (checks/check-pg-coll.sh, checks/pg-coll-diff.rkt) and their
+          # mutants CP-1 (coll-pg.rkt), QM-03 (q-coll.rkt), QM-05 (q-render.rkt), QM-44 (q-interp.rkt).
+          ./checks/check-pg-coll.sh ./checks/pg-coll-diff.rkt
+          ./checks/mutants/CP-1.patch ./checks/mutants/QM-03.patch ./checks/mutants/QM-05.patch ./checks/mutants/QM-44.patch
         ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.

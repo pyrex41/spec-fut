@@ -1,5 +1,5 @@
 #lang racket
-(require json racket/match racket/set)
+(require json racket/match racket/set (only-in "q-coll.rkt" coll-named))
 
 (provide (struct-out q-col)
          (struct-out q-table)
@@ -16,9 +16,13 @@
          schema-context
          schema-table-db
          (struct-out q-context)
-         col-has-tag?)
+         col-has-tag?
+         text-type?
+         type-collation
+         collated-text-type
+         text-domains)
 
-(struct q-col (name type not-null? tags check pk?) #:transparent)
+(struct q-col (name type not-null? tags check pk? domains) #:transparent)
 (struct q-table (name cols) #:transparent)
 ;; dbs: table name -> "tenant" | "fg_config" (G2-27, MD-01). context: scope name -> q-context.
 (struct q-schema (tables table-map dbs context) #:transparent)
@@ -45,6 +49,22 @@
     [(or 'text "text") 'text]
     [_ (error 'q-schema "invalid column/parameter type: ~s" t)]))
 
+;; G2-22b′ (G2-DESIGN §3.3, §1.3): a text column may declare a collation, one of q-coll's named
+;; collations. Its type is then the interned symbol text:<collation> (so `eq?` type equality, used by
+;; union-all and fixpoint, separates collations); plain `text` keeps its exact (binary) meaning. Equality,
+;; DISTINCT, GROUP BY and dedupe of a collated column go through q-coll's key_c (q-dom.rkt).
+;; Parameters stay plain `text`: a parameter takes the collation of what it is compared with.
+(define (collated-text-type name)
+  (string->symbol (format "text:~a" name)))
+(define (type-collation t)
+  (and (symbol? t)
+       (let ([m (regexp-match #px"^text:(.+)$" (symbol->string t))]) (and m (string->symbol (cadr m))))))
+(define (text-type? t) (or (eq? t 'text) (and (type-collation t) #t)))
+
+;; Text domains a column may declare (G2-DESIGN §1.3): `ascii` (printable U+0020..U+007E),
+;; `ascii_alnum` ([0-9A-Za-z], implies ascii), `no_ctl` (no code point below U+0020) and
+;; `opaque_store` (storage only: q-rules rejects any compare, dedupe or group on it).
+(define text-domains '(ascii ascii_alnum no_ctl opaque_store))
 (define key-tag-rx #px"^[a-z][a-z0-9]*(-[a-z0-9]+)*-key$")
 (define databases '("tenant" "fg_config"))
 
@@ -81,7 +101,18 @@
               (and (eq? not-null? #f) (not (ormap (lambda (t) (regexp-match? key-tag-rx t)) tags)) (not pk?)))
     (error 'q-schema "column ~a: not_null must be true or false, and true on a context key or primary key" name))
   (define check (parse-check (hash-ref j 'check #f) type name))
-  (q-col name type not-null? (remove-duplicates tags) check pk?))
+  (define coll (hash-ref j 'collation #f))
+  (define doms (hash-ref j 'domains '()))
+  (when (and (or coll (pair? doms)) (not (eq? type 'text)))
+    (error 'q-schema "column ~a: collation and domains apply to text columns only" name))
+  (unless (or (not coll) (string? coll)) (error 'q-schema "column ~a: collation must be a string" name))
+  (when coll (coll-named coll))
+  (unless (and (list? doms) (andmap (lambda (d) (and (string? d) (memq (string->symbol d) text-domains))) doms))
+    (error 'q-schema "column ~a: domains must be a list of ~a" name text-domains))
+  (define domains (sort (remove-duplicates (map string->symbol doms)) symbol<?))
+  (when (and (memq 'opaque_store domains) pk?)
+    (error 'q-schema "column ~a: an opaque_store column cannot be a primary key" name))
+  (q-col name (if coll (collated-text-type coll) type) not-null? (remove-duplicates tags) check pk? domains))
 
 (define (parse-table allowed-tags j)
   (unless (hash? j) (error 'q-schema "table entry must be an object"))
@@ -95,6 +126,10 @@
   (define col-names (map q-col-name cols))
   (unless (= (length col-names) (length (remove-duplicates col-names)))
     (error 'q-schema "duplicate column name in table ~a" name))
+  ;; G2-22b′: a collated column c renders a generated key column c__k on PostgreSQL.
+  (for ([c cols] #:when (type-collation (q-col-type c)))
+    (when (member (format "~a__k" (q-col-name c)) col-names)
+      (error 'q-schema "table ~a: column ~a__k clashes with the key column of ~a" name (q-col-name c) (q-col-name c))))
   (for ([t (remove "pii" allowed-tags)] #:when (> (count (lambda (c) (col-has-tag? c t)) cols) 1))
     (error 'q-schema "table ~a tags more than one column ~a" name t))
   (q-table name cols))

@@ -56,7 +56,8 @@
             opt-ast)
           spec-ast))
     (define pg-sql (render-sql-query chosen-ast schema norm-params 'pg))
-    (define sqlite-sql (render-sql-query chosen-ast schema norm-params 'sqlite))
+    ;; G2-22b′: SQLite collation is unsupported, so a schema with a collated column renders PG only
+    (define sqlite-sql (and (not (schema-collated? schema)) (render-sql-query chosen-ast schema norm-params 'sqlite)))
     (hasheq 'name name
             'scope scope
             'params norm-params
@@ -94,10 +95,11 @@
                    (build-path out-dir "schema_pg.sql") #:exists 'replace)
   (display-to-file (render-queries-file compiled 'pg)
                    (build-path out-dir "queries_pg.sql") #:exists 'replace)
-  (display-to-file (render-sql-ddl schema 'sqlite)
-                   (build-path out-dir "schema_sqlite.sql") #:exists 'replace)
-  (display-to-file (render-queries-file compiled 'sqlite)
-                   (build-path out-dir "queries_sqlite.sql") #:exists 'replace)
+  (unless (schema-collated? schema)
+    (display-to-file (render-sql-ddl schema 'sqlite)
+                     (build-path out-dir "schema_sqlite.sql") #:exists 'replace)
+    (display-to-file (render-queries-file compiled 'sqlite)
+                     (build-path out-dir "queries_sqlite.sql") #:exists 'replace))
   compiled)
 
 ;; G2-21′: typed PostgreSQL DDL from q-import types. The schema file (schema.json format) is bound
@@ -171,7 +173,8 @@
                        (string-append* (for/list ([b (sha256-bytes bs)])
                                          (string-append (if (< b 16) "0" "") (number->string b 16))))))
       (check-equal? (length (compile-pg-typed fx fx-sha "tenant" typed)) 8)
-      (check-equal? (length (file->lines (build-path typed "columns_pg_typed.tsv"))) 47)
+      ;; 47 columns plus the G2-22b′ key columns issue.uuid__k, issue.name__k and tokens.id__k
+      (check-equal? (length (file->lines (build-path typed "columns_pg_typed.tsv"))) 50)
       (check-regexp-match #rx"CREATE TYPE \"issue__lessons_learned__enum\" AS ENUM \\('Yes', 'No'\\);"
                           (file->string (build-path typed "schema_pg_typed.sql")))
       (check-exn #rx"does not match" (lambda () (compile-pg-typed fx (make-string 64 #\0) "tenant" typed))))

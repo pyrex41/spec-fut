@@ -149,7 +149,10 @@ fi
 #       q-import's types alone (every unsigned and narrow int);
 #   (c) every enum's labels, in pg_enum order, == the declaration order;
 #   (d) every boundary probe (lo, hi, lo-1, hi+1 per int column; 2^31 for int unsigned) gives the
-#       harness's expected outcome (ok, 23514 on <col>__range, or 22003).
+#       harness's expected outcome (ok, 23514 on <col>__range, or 22003);
+#   (e) G2-22b′: the primary and unique keys in pg_constraint == keys.expected (a text column of a key
+#       replaced by its generated <col>__k), the map holds the 47 columns plus keycols.expected's key
+#       columns, and the dup probes give 23505 on the unique key exactly when q-coll's key says equal.
 # typed_roundtrip ROOT DB DIR returns 0 (all equal), 1 (a MISMATCH line printed) or 2 (harness).
 F=compiler/test-fixtures/q-import-schema.json
 if command -v sha256sum >/dev/null 2>&1; then FSHA=$(sha256sum "$F" | cut -d' ' -f1); else FSHA=$(shasum -a 256 "$F" | cut -d' ' -f1); fi
@@ -158,6 +161,8 @@ racket checks/pg-typed-diff.rkt "$F" "$FSHA" tenant "$out/typed-x" > "$out/typed
 cat "$out/typed-x.out"
 grep -q '^pg-typed-diff: 8 tables, 47 columns, ' "$out/typed-x.out" ||
   { echo "FAIL postgres: the typed round trip harness did not cover 8 tables / 47 columns" >&2; exit 1; }
+grep -Fxq 'issue.issue_project_name_unique dup "abc"/"ABC " 23505 issue_project_name_unique' "$out/typed-x/probe.expected" ||
+  { echo "FAIL postgres: no G2-22b′ dup probe on issue_project_name_unique" >&2; exit 1; }
 grep -Fxq 'issue.proj_seq_num 2147483648 ok' "$out/typed-x/probe.expected" ||
   { echo "FAIL postgres: no 2^31 probe on issue.proj_seq_num (int unsigned)" >&2; exit 1; }
 typed_cmp() { # NAME EXPECTED GOT
@@ -173,7 +178,8 @@ typed_roundtrip() {
   psql -X -q -v ON_ERROR_STOP=1 -d "$db" -f "$d/schema_pg_typed.sql" > "$d/load.log" 2>&1 ||
     { echo "MISMATCH load: $(head -3 "$d/load.log")"; return 1; }
   LC_ALL=C sort "$d/columns_pg_typed.tsv" > "$d/map.rendered"
-  [ "$(wc -l < "$d/map.rendered" | tr -d ' ')" = 47 ] || { echo "MISMATCH map: not 47 rendered columns"; return 1; }
+  nmap=$((47 + $(wc -l < "$x/keycols.expected" | tr -d ' ')))
+  [ "$(wc -l < "$d/map.rendered" | tr -d ' ')" = $nmap ] || { echo "MISMATCH map: not $nmap rendered columns"; return 1; }
   psql -X -A -t -F '	' -v ON_ERROR_STOP=1 -d "$db" -c "SELECT table_name, column_name, data_type, udt_name,
       coalesce(character_maximum_length::text, '-'), coalesce(numeric_precision::text, '-'),
       coalesce(numeric_scale::text, '-'), coalesce(datetime_precision::text, '-'), is_nullable
@@ -187,6 +193,12 @@ typed_roundtrip() {
     FROM information_schema.columns c JOIN pg_type t ON t.typname = c.udt_name JOIN pg_enum e ON e.enumtypid = t.oid
     WHERE c.table_schema = 'public' GROUP BY 1, 2" | LC_ALL=C sort > "$d/enums.catalog" || return 2
   typed_cmp enums "$x/enums.expected" "$d/enums.catalog" || rc=1
+  psql -X -A -t -F '	' -v ON_ERROR_STOP=1 -d "$db" -c "SELECT c.conrelid::regclass::text, c.conname, c.contype,
+      string_agg(a.attname, ',' ORDER BY k.ord)
+    FROM pg_constraint c CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+    WHERE c.contype IN ('p', 'u') AND c.connamespace = 'public'::regnamespace GROUP BY 1, 2, 3" | LC_ALL=C sort > "$d/keys.catalog" || return 2
+  typed_cmp keys "$x/keys.expected" "$d/keys.catalog" || rc=1
   psql -X -q -A -t -v ON_ERROR_STOP=1 -d "$db" -f "$x/probe.sql" > "$d/probe.got" || return 2
   typed_cmp probe "$x/probe.expected" "$d/probe.got" || rc=1
   return $rc
@@ -441,9 +453,15 @@ lock_mutant QM-39p QM-39p.patch compiler/q-render.rkt '[two_templates] LOCK 1 1 
 lock_mutant LT-1 LT-1.patch compiler/q-render.rkt "[reentry_commit] LOCK_TIMEOUT $S0_LT | got: LOCK_TIMEOUT 200ms"
 lock_mutant LK-X LK-X.patch compiler/q-render.rkt '[rollback_to_enclosing] HELD seq 10 held | got: HELD seq 10 free'
 
+# G2-22b′ collation on PostgreSQL (checks/check-pg-coll.sh): the total cross-check of the generated key
+# functions (compiler/coll-pg.rkt, checked) against q-coll, no_ctl ordering, the collation corpus
+# checks/qcoll (Q-conc == PostgreSQL; SQLite collation is unsupported), dup-key 23505 on <col>__k, and
+# the mutants CP-1, QM-03, QM-05, QM-44 killed.
+sh checks/check-pg-coll.sh "$out/q-pg" "$out/coll"
+
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
-echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1, lock corpus, QM-37p, QM-38, QM-39p, LT-1, LK-X)"
+echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1, lock corpus, QM-37p, QM-38, QM-39p, LT-1, LK-X, collation)"
 unset PGOPTIONS
 
 # ---------------------------------------------------------------------------

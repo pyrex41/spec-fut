@@ -1,0 +1,15 @@
+QM-44 (G2-DAG-PG row G2-22b′, control 4; Critic C8): the fixpoint dedupes by raw equality instead of
+key_c (compiler/q-interp.rkt: collated columns deduped as plain text). Caught by the recursive case
+of the collation corpus in checks/check-postgres.sh (reach: 25 raw rows, 19 key classes).
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -400,7 +400,7 @@
+          (define-values (step-rows _sc) (go step (hash-set cur-db name rows) ext-schema))
+          step-rows)
+        ;; G2-22b′: the fixpoint's dedupe, at every step and on the result, is key_c's (QM-44).
+-       (define (fp-dedupe rows) (dedupe rows btypes))
++       (define (fp-dedupe rows) (dedupe rows (map (lambda (t) (if (type-collation t) (quote text) t)) btypes)))
+        (define all-rows
+          ((qdom-fixpoint D) (= (count-scans name step) 1) brows step-of fp-dedupe))
+        (values (if support-only? all-rows (fp-dedupe all-rows)) bcols)]))

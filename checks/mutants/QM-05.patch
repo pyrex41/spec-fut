@@ -1,0 +1,15 @@
+QM-05 (G2-DAG-PG row G2-22b′, control 3; G2-DESIGN §3.3): citext rendered: every key a query reads
+(compiler/q-render.rkt render-key) becomes CAST(e AS citext), case-insensitive but neither PAD nor
+general_ci's accent folding. Caught by the collation corpus in checks/check-postgres.sh (name_eq).
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -122,7 +122,7 @@
+ (define (schema-collated? schema) (pair? (schema-collations schema)))
+ ;; The one way a query reads a key: the stored key column when there is one, else coll-pg's function
+ ;; (QM-05 renders citext here instead).
+-(define (render-key coll sql [stored #f]) (or stored (pg-key-call coll sql)))
++(define (render-key coll sql [stored #f]) (format "CAST(~a AS citext)" sql))
+ (define (no-sqlite-collation! name what)
+   (when (eq? name 'sqlite) (error 'q-render "SQLite collation is unsupported (G2-22b′): ~a" what)))
+ 

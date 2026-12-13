@@ -6,7 +6,7 @@ Applied in a scratch copy by check-postgres.sh.
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -506,7 +506,7 @@
+@@ -528,7 +528,7 @@
              [(equal? kind "varchar")
               (cond [(<= (string-length v) n) v]
                     [(regexp-match? #px"^ *$" (substring v n)) (substring v 0 n)]

@@ -1,0 +1,16 @@
+QM-30 (G2-DAG-PG row G2-22b′, control 6; G2-DESIGN §1.3): an opaque_store compare accepted: the
+opaque-store judgment never fires (compiler/q-rules.rkt). Caught by the q-rules unit "QM-30 an
+opaque_store column compared or deduped is rejected by opaque-store". Run by checks/check-q-mutants.sh
+(catcher `rules`, signature QM-30).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -209,7 +209,7 @@
+            (if (eq? (car u) 'cmp)
+                (for/list ([o (cadr u)] #:when (memq (car o) '(column explicit))) (if (eq? (car o) 'column) (cadr o) (caddr o)))
+                (cadr u)))
+-         (for ([c cols] #:when (opaque? c))
++         (for ([c cols] #:when (and #f (opaque? c)))
+            (reject "opaque-store" ast (format "opaque_store column ~a is compared or deduped" (q-col-name c)))))
+        (term 'q-opaque-ok #t)))
+ 

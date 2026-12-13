@@ -1,0 +1,41 @@
+{
+  "tables": [
+    {
+      "name": "people",
+      "columns": [
+        { "name": "id", "type": "int", "primary_key": true },
+        { "name": "score", "type": "int" },
+        { "name": "name", "type": "text", "collation": "utf8mb3_general_ci" },
+        { "name": "nick", "type": "text", "collation": "utf8mb3_general_ci", "not_null": false },
+        { "name": "code", "type": "text", "collation": "utf8mb3_bin" },
+        { "name": "label", "type": "text", "collation": "latin1_swedish_ci" },
+        { "name": "email", "type": "text", "collation": "utf8mb4_unicode_ci", "domains": ["ascii"] },
+        { "name": "slug", "type": "text", "collation": "utf8mb4_0900_ai_ci", "domains": ["ascii"] },
+        { "name": "tag", "type": "text", "collation": "utf8mb4_bin" },
+        { "name": "note", "type": "text", "collation": "utf8mb4_unicode_ci", "domains": ["opaque_store"], "not_null": false }
+      ]
+    },
+    {
+      "name": "handles",
+      "columns": [
+        { "name": "handle", "type": "text", "collation": "utf8mb3_general_ci", "primary_key": true },
+        { "name": "owner", "type": "int" }
+      ]
+    },
+    {
+      "name": "edges",
+      "columns": [
+        { "name": "id", "type": "int", "primary_key": true },
+        { "name": "src", "type": "text", "collation": "utf8mb3_general_ci" },
+        { "name": "dst", "type": "text", "collation": "utf8mb3_general_ci" }
+      ]
+    },
+    {
+      "name": "words",
+      "columns": [
+        { "name": "id", "type": "int", "primary_key": true },
+        { "name": "word", "type": "text" }
+      ]
+    }
+  ]
+}

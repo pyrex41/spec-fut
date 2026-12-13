@@ -35,6 +35,8 @@
 #           leak, status_labels_unkeyed_join (through issue_status), is not refuted.
 #   gate    checks/check-q-single-semantics.sh (QM-18). Fires with the rules
 #           banned-name, pred-dispatch and db-scan for compiler/q-core.rkt.
+#   gatek   the same gate (G2-22b′, CP-2). Fires with the rule key-fn for
+#           compiler/q-render.rkt (a hand-written key function beside coll-pg's).
 #   (G2-20, the NULL/3VL corpus checks/qnull; check-query.sh step 6)
 #   nsym    Q-sym on the NULL corpus: q-compiler --json on checks/qnull. Fires on
 #           query-equiv / bag-equivalence for not_in_null_sym (its `opt` is the
@@ -59,6 +61,9 @@
 # is-null ban reads a base column, q-core.rkt) by the q-rules units. G2-21′: QM-29
 # (no-int-slash disabled, q-rules.rkt) by the q-rules units. G2-23′: QM-32 (no-div-in-dml
 # disabled) and QM-33 (unsigned-arith-proved disabled), q-rules.rkt, by the q-rules units.
+# G2-22b′: QM-11p (coll-explicit disabled), QM-30 (opaque-store disabled) and QM-31
+# (ascii-required disabled), all q-rules.rkt, by the q-rules units; CP-2 (a second key function in
+# q-render.rkt) by the gate (gatek).
 # QM-00 (`and` as `or` in q-interp.rkt) must be killed in BOTH domains: qc_sym
 # (Q-sym) and conc (Q-conc) fire independently. (The `query` check's unit tests,
 # step 1, also fail on it, in q-core.rkt tests 1 and 5; the check owner's
@@ -142,6 +147,18 @@ prop_gate() {
     && grep -Eq '^check-q-single-semantics: FAIL pred-dispatch compiler/q-core.rkt ' "$T/gate.log" \
     && grep -Eq '^check-q-single-semantics: FAIL db-scan compiler/q-core.rkt ' "$T/gate.log" \
     && grep -Eq '^FAIL check-q-single-semantics' "$T/gate.log" && return 1
+  return 2
+}
+
+prop_gatek() {
+  T=$1
+  rc=0
+  sh "$T/checks/check-q-single-semantics.sh" "$T" > "$T/gatek.log" 2>&1 || rc=$?
+  echo "  gatek: rc=$rc: $(tail -1 "$T/gatek.log")" >> "$T/asserts.txt"
+  [ $rc -eq 0 ] && grep -Eq '^PASS check-q-single-semantics' "$T/gatek.log" && return 0
+  [ $rc -eq 1 ] \
+    && grep -Eq '^check-q-single-semantics: FAIL key-fn compiler/q-render.rkt ' "$T/gatek.log" \
+    && grep -Eq '^FAIL check-q-single-semantics' "$T/gatek.log" && return 1
   return 2
 }
 
@@ -243,6 +260,14 @@ one() {
     # (q-rules.rkt); no query is a DML statement, so every query property must hold.
     patched_tree "$id" "$id.patch"
     RULES_SIG=$id verdict "$id" "$T" rules -- qc_sym conc gate nsym nconc;;
+  QM-11p|QM-30|QM-31)
+    # G2-22b′: a collation judgment disabled (q-rules.rkt); its q-rules unit names the mutant.
+    patched_tree "$id" "$id.patch"
+    RULES_SIG=$id verdict "$id" "$T" rules -- qc_sym conc gate nsym nconc;;
+  CP-2)
+    # G2-22b′: a hand-written key function in q-render.rkt; the extended gate's key-fn rule.
+    patched_tree CP-2 CP-2.patch
+    verdict CP-2 "$T" gatek -- qc_sym conc rules;;
   QM-28)
     # The typing mutant also makes q-compiler reject checks/qnull's anti_join, so
     # nsym is not a must-hold here.
@@ -313,7 +338,7 @@ echo "base SQLite answers (NULL corpus): $(grep -c '^CASE ' "$W/nsqlite.out") ca
 
 overall=0
 summary=""
-for id in base QM-00 QM-18 QM-17 QM-01 QM-02 QM-27 QM-28 QM-29 QM-32 QM-33 qnoop; do
+for id in base QM-00 QM-18 QM-17 QM-01 QM-02 QM-27 QM-28 QM-29 QM-32 QM-33 QM-11p QM-30 QM-31 CP-2 qnoop; do
   echo "== $id"
   t0=$(date +%s)
   rc=0
@@ -336,6 +361,6 @@ for id in base QM-00 QM-18 QM-17 QM-01 QM-02 QM-27 QM-28 QM-29 QM-32 QM-33 qnoop
 $line (${secs}s)"
 done
 echo "== q-mutants summary$summary"
-if [ $overall -eq 0 ]; then echo "PASS q-mutants: QM-00 killed in both domains (Q-sym and Q-conc), QM-18 killed by the single-semantics gate, QM-17 killed by project non-interference (ni), QM-01 and QM-02 killed on the NULL corpus in both domains, QM-27, QM-28, QM-29, QM-32 and QM-33 killed by the q-rules units; qnoop not killed"
+if [ $overall -eq 0 ]; then echo "PASS q-mutants: QM-00 killed in both domains (Q-sym and Q-conc), QM-18 killed by the single-semantics gate, QM-17 killed by project non-interference (ni), QM-01 and QM-02 killed on the NULL corpus in both domains, QM-27, QM-28, QM-29, QM-32, QM-33, QM-11p, QM-30 and QM-31 killed by the q-rules units, CP-2 killed by the key-function gate; qnoop not killed"
 else echo "FAIL q-mutants"; fi
 exit $overall

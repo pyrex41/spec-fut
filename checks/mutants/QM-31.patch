@@ -1,0 +1,17 @@
+QM-31 (G2-DAG-PG row G2-22b′, control 6; G2-DESIGN §1.3): the ascii required-where skipped: the
+ascii-required judgment never fires (compiler/q-rules.rkt). Caught by the q-rules unit "QM-31 a column
+compared or deduped under an ascii collation without the ascii domain is rejected". Run by
+checks/check-q-mutants.sh (catcher `rules`, signature QM-31). (The no_ctl half has no Q-IR surface
+before G2-24′.)
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -234,7 +234,7 @@
+                                          (if (eq? (car o) 'column) (cadr o) (caddr o))))
+                      '()))
+                (filter (lambda (c) (ascii-kind? (type-collation (q-col-type c)))) (cadr u))))
+-         (for ([c needs] #:unless (ascii-dom? c))
++         (for ([c needs] #:unless #t)
+            (reject "ascii-required" ast
+                    (format "column ~a is compared or deduped under an `ascii` collation without the ascii domain" (q-col-name c)))))
+        (term 'q-ascii-ok #t)))

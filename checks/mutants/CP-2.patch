@@ -1,0 +1,15 @@
+CP-2 (G2-DAG-PG row G2-22b′, control 7; Critic C8): a second key function written by hand in
+compiler/q-render.rkt (an SQL lower(rtrim(...)) key beside coll-pg's generated one). Caught by the
+extended grep gate checks/check-q-single-semantics.sh (rule key-fn), run by checks/check-q-mutants.sh
+(catcher gatek).
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -123,6 +123,7 @@
+ ;; The one way a query reads a key: the stored key column when there is one, else coll-pg's function
+ ;; (QM-05 renders citext here instead).
+ (define (render-key coll sql [stored #f]) (or stored (pg-key-call coll sql)))
++(define hand-key-sql "CREATE FUNCTION fg_key_hand(x text) RETURNS text IMMUTABLE LANGUAGE sql AS $$ SELECT lower(rtrim(x, ' ')) $$")
+ (define (no-sqlite-collation! name what)
+   (when (eq? name 'sqlite) (error 'q-render "SQLite collation is unsupported (G2-22b′): ~a" what)))
+ 
