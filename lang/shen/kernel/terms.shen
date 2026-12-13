@@ -3,14 +3,17 @@
 \\ verdicts equal the hand labels in both directions) and compiler/lang/kernel-sound.rkt. Mutant:
 \\ checks/mutants/KX-1.patch (is-null granted on nn); also KX-2.patch, EM-LP1.patch; G2S-03c (DML
 \\ writes, pages, respond headers): KX-3.patch, KX-4.patch, KX-5.patch, KX-10.patch, KX-11.patch.
+\\ G2S-03b b-eff (the post phase, EM-01; suite eff against effect-sig/protocol-rules): EFX-1, EFX-2.
 \\
 \\ The S-IR terms typed here are produced from DSL source by forms.shen. Indexed families:
 \\   (expr T N)   T a value type, N in {nn, nl}: derived nullability (left-join lifts to nl)
 \\   (pred N)     3-valued; (pred nl) is the upper bound, so every pred rule has an nl variant
 \\   prop         2-valued claims: true?/false?/unknown?, (pred nn), boolean exprs
-\\   (stmt I J), (stmts I J)  I, J in {out, (in D), (err D), done}; D is z, (s D), or dz under a
-\\                dry-run outer transaction (G2S-DESIGN §1.6): out -tx-> (in (s z)); a dry-run
-\\                body starts at (in (s dz)), where every tx is a savepoint
+\\   (stmt I J), (stmts I J)  I, J in {out, post, (in D), (err D), done}; D is z, (s D), or dz under a
+\\                dry-run outer transaction (G2S-DESIGN §1.6): out -tx-> (in (s z)) -> post; a dry-run
+\\                body starts at (in (s dz)), where every tx is a savepoint. post is out right after
+\\                an outermost commit (protocol-rules' `committed`, G2-29): a post-commit emit needs
+\\                it (EM-01), and a list ending at post also ends at out ([] : (stmts post out))
 \\   (rel D)      a relation over database D (one database per query, K4)
 \\ These mirror the authoritative Racket judgments (protocol-rules, effect-sig, op-elab, q-rules);
 \\ Shen typing is early feedback, never evidence (K13 #14). Racket-only items are listed in
@@ -58,12 +61,18 @@
   __________
   out : live;
 
+  ___________
+  post : live;
+
   _____________
   (in D) : live;
 
   \\ a response may end any path that has not already ended (an on-arm starts at (err D))
   __________
   out : open;
+
+  ___________
+  post : open;
 
   _____________
   (in D) : open;
@@ -464,6 +473,10 @@
   ______________________________________________________________________________________
   [[let-port X P Op A] | Ss] : (stmts out K);
 
+  [pcall P Op A] : (pres T); P : port-input; P : (port-phase out); X : (expr T nn) >> Ss : (stmts post K);
+  _______________________________________________________________________________________
+  [[let-port X P Op A] | Ss] : (stmts post K);
+
   [pcall P Op A] : (pres T); P : port-input; P : (port-phase in); X : (expr T nn) >> Ss : (stmts (in D) K);
   ________________________________________________________________________________________
   [[let-port X P Op A] | Ss] : (stmts (in D) K);
@@ -566,11 +579,16 @@
   ___________________________________________
   [[tx Es Ss] | Rest] : (stmts out K);
 
+  [in-tx Ss out Rest] : (stmts (in (s z)) K);
+  ___________________________________________
+  [[tx Es Ss] | Rest] : (stmts post K);
+
   [in-tx Ss [in D] Rest] : (stmts (in (s D)) K);
   ______________________________________________
   [[tx Es Ss] | Rest] : (stmts (in D) K);
 
-  Rest : (stmts out K);
+  \\ the outermost commit (G2-29 `outermost`): the rest runs at post
+  Rest : (stmts post K);
   ____________________________________________
   [in-tx [] out Rest] : (stmts (in (s z)) K);
 
@@ -589,6 +607,11 @@
   \\ sequencing
   ___________________
   [] : (stmts I I);
+
+  \\ post is out with a commit just made: a list ending at post also ends at out (a when, if or
+  \\ swallow body whose path commits types at the phase it started in)
+  _________________________
+  [] : (stmts post out);
 
   S : (stmt I J); Ss : (stmts J K);
   _________________________________
@@ -643,10 +666,11 @@
   _________________________________________________________________
   [respond S B [headers | Hs]] : (stmt I done);
 
-  \\ effects (A4, C11, EM-01/07): post-commit only outside every transaction
+  \\ effects (A4, C11, EM-01/07): post-commit only right after an outermost commit (G2S-03b b-eff:
+  \\ protocol-rules rejects it before any commit and inside every transaction)
   [pcall P Op A] : (pres T); P : port-post-commit;
   _________________________________________________________
-  [emit P Op A [phase post-commit]] : (stmt out out);
+  [emit P Op A [phase post-commit]] : (stmt post post);
 
   \\ under a dry-run outer tx a post-commit emit is legal only where the port suppresses it (EM-10)
   [pcall P Op A] : (pres T); P : port-post-commit; P : port-dry-suppress;

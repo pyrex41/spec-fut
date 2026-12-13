@@ -39,6 +39,15 @@
 ;;             site (rule and reason) and by Shen in g2s.q.qx, pass twins accepted, neighbours, the
 ;;             dispositions equal to the rejection sites extracted from q-rules.rkt and the typing
 ;;             functions of q-core/q-interp/q-schema; recorded divergences (known) hold exactly
+;;   eff       KX-full stage b-eff (G2S-03b): the twins of lang/shen/kx/eff/twins.rktd, each module (the
+;;             twins' prelude plus the case's ports and op) typed by the pinned Shen and judged by Racket:
+;;             dsl-read's port forms through effect-sig's sir->ports and check-port-records, then the
+;;             case's hand-translated token program through protocol-rules' check-protocol (G2-29,
+;;             in-process). The verdict oracle is Racket: Shen PASS iff both accept, in both directions;
+;;             ERROR or UNKNOWN on either side is red. Integrity as suite q: fail twins rejected at their
+;;             site and by Shen in the named definition, pass twins accepted, neighbours, the emit tokens
+;;             equal to the S-IR's emit statements, the dispositions equal to the rejection sites
+;;             extracted from effect-sig.rkt and protocol-rules.rkt; recorded divergences hold exactly
 ;;   gread     (G2S-04a) G-READ: every synthetic module (gread-modules below) is read by dsl-read.rkt
 ;;             and by the Shen reader lang/shen/kernel/sir.shen (with printer.shen and the inactive
 ;;             forms.shen), each twice; the printed S-IR must be byte-identical between the readers
@@ -566,6 +575,155 @@
     (unless (eq? sv want) (bad! "known ~a: Shen ~a, recorded ~a (re-rule the divergence)" name sv want)))
   (define disp (cdr (assq 'dispositions L)))
   (printf "KXQ twins=~a agree=~a known=~a sites=~a twin-sites=~a\n" (length (cdr (assq 'cases L))) agree
+          (length (cdr (assq 'known L))) (length disp) (length (filter (lambda (d) (eq? (list-ref d 3) 'twin)) disp)))
+  problems)
+
+;; ---------------------------------------------------------------- KX-full stage b-eff (G2S-03b)
+;; effect-sig and protocol-rules (G2-29) are #lang rosette: loaded on demand, as q-rules is.
+(define (eff-fn mod name) (dynamic-require (R "compiler" mod) name))
+;; Racket's verdict on a twin module: dsl-read reads TEXT; its port forms become records through
+;; effect-sig's sir->ports and are judged by check-port-records; then protocol-rules' check-protocol
+;; judges TOKENS against those records. (values 'pass #f #f) | (values 'reject RULE REASON) for a
+;; diagnostic of either | (values 'error #f MESSAGE) for any other failure (dsl-read included)
+(define (eff-verdict text tokens)
+  (with-handlers ([exn:diagnostic? (lambda (e) (define p (exn:diagnostic-payload e))
+                                     (values 'reject (hash-ref p 'rule #f) (regexp-replace #rx"^\\[assert\\] " (hash-ref p 'reason "") "")))]
+                  [exn:fail? (lambda (e) (values 'error #f (exn-message e)))])
+    (define ports (hash-ref ((eff-fn "effect-sig.rkt" 'sir->ports) (eff-port-forms text)) 'ports))
+    ((eff-fn "effect-sig.rkt" 'check-port-records) ports)
+    ((eff-fn "protocol-rules.rkt" 'check-protocol) tokens ports)
+    (values 'pass #f #f)))
+(define (eff-forms text) (sir-module-forms (dsl-read (string->bytes/utf-8 text))))
+(define (eff-port-forms text) (filter (lambda (f) (and (pair? f) (eq? (car f) 'port))) (eff-forms text)))
+;; the emit statements of the module's ops, in source order, as (PORT OP PHASE) token fields
+(define (eff-sir-emits text)
+  (define (u x) (string-replace (format "~a" x) "-" "_"))
+  (define acc '())
+  (let walk ([x (filter (lambda (f) (and (pair? f) (eq? (car f) 'op))) (eff-forms text))])
+    (match x
+      [(list 'emit p o _ (list 'phase ph)) (set! acc (cons (list (u p) (u o) (u ph)) acc))]
+      [(? list?) (for-each walk x)]
+      [_ (void)]))
+  (reverse acc))
+(define (eff-token-emits tokens)
+  (for/list ([t tokens] #:when (equal? (car t) "emit")) (cdr t)))
+
+;; every rejection site of effect-sig.rkt and protocol-rules.rkt (see lang/shen/kx/eff/twins.rktd)
+(define (eff-sites)
+  (define (read-mod f) (parameterize ([read-accept-reader #t] [read-accept-lang #t]) (call-with-input-file (R "compiler" f) read)))
+  (define (fmt-of x) (match x [(? string? f) f] [(list 'format (? string? f) _ ...) f] [_ #f]))
+  (define acc '())
+  (define (add! r f) (set! acc (cons (list r f) acc)))
+  (define (walk x ph)
+    (when (pair? x)
+      (match x
+        [(list 'module+ 'test _ ...) (void)]
+        [(list 'define (list 'needs _ ...) _ ...) (void)]          ; needs' own phase-fail: sited at each needs
+        [(list 'fail (? string? r) (? string? f) _ ...) (add! r f)]
+        [(list 'sfail (? string? f) _ ...) (add! "sir" f)]
+        [(list 'phase-fail (? string? f) _ ...) (add! "effect-phase" f)]
+        [(list 'needs _ (app fmt-of (? string? w))) (add! "effect-phase" (format "emit ~~a ~~a at ~a: ~a" (or ph "~a") w))]
+        [(list 'error (list 'quote 'protocol) (? string? f) _ ...) (add! "journal-discipline" (string-append "protocol: " f))]
+        ;; a case clause of exactly one literal phase names it for the needs sites inside
+        [(list (list (? string? p)) body ...) (for ([b body]) (walk b p))]
+        [_ (when (list? x) (for ([y x]) (walk y ph)))])))
+  (walk (read-mod "effect-sig.rkt") #f)
+  (walk (read-mod "protocol-rules.rkt") #f)
+  (reverse acc))
+
+(define (read-eff-twins) (call-with-input-file (R "lang" "shen" "kx" "eff" "twins.rktd") read))
+
+;; Shen-free half of suite eff (also run by the test submodule, so `kir` checks it)
+(define (eff-twin-structure L)
+  (define problems '())
+  (define (bad! fmt . xs) (set! problems (cons (apply format fmt xs) problems)))
+  (define prelude (cadr (assq 'prelude L)))
+  (define (text-of s) (string-append prelude "\n" s))
+  (define disp (cdr (assq 'dispositions L)))
+  (define cases (cdr (assq 'cases L)))
+  (define sites (eff-sites))
+  (define keyed (for/list ([d disp]) (list (list-ref d 1) (list-ref d 2))))
+  (unless (and (= (length sites) (length (remove-duplicates sites)))
+               (= (length keyed) (length (remove-duplicates keyed)))
+               (equal? (sort (map (lambda (x) (format "~s" x)) keyed) string<?) (sort (map (lambda (x) (format "~s" x)) sites) string<?)))
+    (bad! "eff dispositions do not equal the rejection sites of effect-sig.rkt and protocol-rules.rkt (or a site repeats): missing ~s, extra ~s"
+          (remove* keyed sites) (remove* sites keyed)))
+  (define (disp-of id) (assq id disp))
+  (define (rejects-at? d v rule why) (and d (eq? v 'reject) (equal? rule (list-ref d 1)) (regexp-match? (site-rx (list-ref d 2)) why)))
+  (for ([d disp])
+    (match d
+      [(list id (? string?) (? string?) 'twin)
+       (unless (for/or ([c cases]) (and (eq? (cadr c) 'fail) (eq? (caddr c) id))) (bad! "eff site ~a is a twin but has no fail twin" id))]
+      [(list id (? string?) (? string?) 'no-schema (? string?)) (void)]
+      [_ (bad! "malformed eff disposition ~s" d)]))
+  (define (emits-agree! name text tokens)
+    (define-values (se te) (with-handlers ([exn:fail? (lambda (e) (values (exn-message e) #f))])
+                             (values (eff-sir-emits text) (eff-token-emits tokens))))
+    (unless (equal? se te) (bad! "~a: the emit tokens ~s are not the S-IR's emit statements ~s" name te se)))
+  (for ([c cases])
+    (match c
+      [(list name 'pass site (? string? s) (? list? toks))
+       (unless (disp-of site) (bad! "~a: unknown site ~a" name site))
+       (emits-agree! name (text-of s) toks)
+       (define-values (v rule why) (eff-verdict (text-of s) toks))
+       (unless (eq? v 'pass) (bad! "~a: pass twin, Racket ~a ~a ~a" name v rule why))]
+      [(list name 'fail site (? symbol?) (? string? s) (? list? toks))
+       (define d (disp-of site))
+       (emits-agree! name (text-of s) toks)
+       (cond
+         [(not (and d (eq? (list-ref d 3) 'twin))) (bad! "~a: fail twin cites ~a, not a twin site" name site)]
+         [else
+          (define-values (v rule why) (eff-verdict (text-of s) toks))
+          (unless (rejects-at? d v rule why)
+            (bad! "~a: fail twin at ~a, Racket ~a ~a ~s (want rule ~a, reason ~s)" name site v rule why (list-ref d 1) (list-ref d 2)))])]
+      [_ (bad! "malformed eff case ~s" c)]))
+  (define fails (for/list ([c cases] #:when (eq? (cadr c) 'fail)) (car c)))
+  (define nbs (cdr (assq 'neighbours L)))
+  (unless (equal? (sort (map car nbs) symbol<?) (sort fails symbol<?))
+    (bad! "eff neighbours must list every fail twin exactly once: ~a" (append (remove* (map car nbs) fails) (remove* fails (map car nbs)))))
+  (for ([nb nbs])
+    (match nb
+      [(list f (? symbol? p)) (unless (let ([c (assq p cases)]) (and c (eq? (cadr c) 'pass))) (bad! "eff neighbour of ~a: ~a is not a pass twin" f p))]
+      [_ (bad! "malformed eff neighbour ~s" nb)]))
+  (for ([k (cdr (assq 'known L))])
+    (match k
+      [(list name (or 'pass 'reject) want (? string? s) (? list? toks) (? string?))
+       (emits-agree! name (text-of s) toks)
+       (define-values (v rule why) (eff-verdict (text-of s) toks))
+       (unless (if (eq? want 'pass) (eq? v 'pass) (rejects-at? (disp-of want) v rule why))
+         (bad! "known ~a: Racket ~a ~a ~s, recorded ~a" name v rule why want))]
+      [_ (bad! "malformed eff known ~s" k)]))
+  (reverse problems))
+
+(define (suite-eff gen)
+  (define L (read-eff-twins))
+  (define problems (eff-twin-structure L))
+  (define (bad! fmt . xs) (set! problems (append problems (list (apply format fmt xs)))))
+  (define prelude (cadr (assq 'prelude L)))
+  (define (shen-of name text)
+    (define p (build-path gen (format "eff-~a.kx.shen" name)))
+    (call-with-output-file p #:exists 'truncate (lambda (o) (write-string prelude o) (newline o) (write-string text o) (newline o)))
+    (type-module p gen))
+  (define agree 0)
+  (for ([c (cdr (assq 'cases L))])
+    (match-define (list name role site rest ...) c)
+    (define-values (who text toks) (if (eq? role 'fail) (apply values rest) (apply values #f rest)))
+    (define-values (sv swho n out) (shen-of name text))
+    (define-values (rv rule why) (eff-verdict (string-append prelude "\n" text) toks))
+    (printf "KXE ~a role=~a shen=~a~a racket=~a~a\n" name role sv (if swho (format "/~a" swho) "") rv (if rule (format "/~a" rule) ""))
+    (cond
+      [(not (memq sv '(pass reject))) (bad! "~a: Shen ~a (not a verdict)~a" name sv (detail sv out))]
+      [(not (memq rv '(pass reject))) (bad! "~a: Racket ~a ~a" name rv why)]
+      [(not (eq? sv rv)) (bad! "~a: Shen ~a, Racket ~a~a" name sv rv (if why (format " (~a: ~a)" rule why) ""))]
+      [(and who (not (eq? swho who))) (bad! "~a: Shen rejected in ~a, twin names ~a" name swho who)]
+      [else (set! agree (add1 agree))]))
+  (for ([k (cdr (assq 'known L))])
+    (match-define (list name want rwant text toks why) k)
+    (define-values (sv swho n out) (shen-of name text))
+    (printf "KXE known-divergence ~a shen=~a~a (recorded ~a) racket=~a\n" name sv (if swho (format "/~a" swho) "") want rwant)
+    (unless (eq? sv want) (bad! "known ~a: Shen ~a, recorded ~a (re-rule the divergence)" name sv want)))
+  (define disp (cdr (assq 'dispositions L)))
+  (printf "KXE twins=~a agree=~a known=~a sites=~a twin-sites=~a\n" (length (cdr (assq 'cases L))) agree
           (length (cdr (assq 'known L))) (length disp) (length (filter (lambda (d) (eq? (list-ref d 3) 'twin)) disp)))
   problems)
 
@@ -1159,6 +1317,14 @@ ERL
     ;; params unchecked), KX-1 and KX-2 on suite q's is-null / anti-join twins (Shen permissive and
     ;; strict), and QM-28 (the q-rules oracle side: q-core stops deriving the left-join NULL extension)
     ("QX-1" q) ("QX-2" q) ("QX-3" q) ("KX-1" q) ("KX-2" q) ("QM-28" q)
+    ;; G2S-03b stage b-eff: EM-LP1 (Shen permissive: legacy-in-tx without the port's legacy-phase),
+    ;; EM-LP1-rkt (the protocol-rules oracle side, G2-29), EFX-1 (Shen permissive: a post-commit emit
+    ;; at out, before any commit, EM-01) and EFX-2 (Shen strict: a post-commit emit also needs the
+    ;; port's legacy-phase), each red on suite eff's twins
+    ("EM-LP1" eff "(?m:^RED lp1-fail: Shen pass, Racket reject)")
+    ("EM-LP1-rkt" eff "(?m:^RED lp1-fail: Shen reject, Racket pass)")
+    ("EFX-1" eff "(?m:^RED em01-notx-fail: Shen pass, Racket reject)" "(?m:^RED em01-before-fail: Shen pass, Racket reject)")
+    ("EFX-2" eff "(?m:^RED em01-pass: Shen reject, Racket pass)")
     ;; G2S-04a: G-READ (dsl-read drops an and conjunct; the Shen reader reverses enum cases; dsl-read
     ;; swaps a defn's first two clauses; dsl-read's printer nests a 3-conjunct and) and the bridge
     ;; (the type-error text, the inference-budget mapping, the sentinel requirement dropped)
@@ -1232,7 +1398,7 @@ ERL
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir q c7 doc int64 text printer sound gread bridge core l0 l4 ledger mutants))
+  (define all '(version kx kir q eff c7 doc int64 text printer sound gread bridge core l0 l4 ledger mutants))
   (define problems
     (append*
      (for/list ([s (if suite (list suite) all)])
@@ -1241,6 +1407,7 @@ ERL
          [(kx) (suite-kx gen)]
          [(kir) (suite-kir gen)]
          [(q) (suite-q gen)]
+         [(eff) (suite-eff gen)]
          [(c7) (suite-c7 gen)]
          [(doc) (suite-doc gen)]
          [(int64) (value-diff "int64" (int64-cases) '("int64.shen"))]
@@ -1301,6 +1468,21 @@ ERL
          [L3 (map (lambda (e) (if (eq? (car e) 'dispositions) (cons 'dispositions (cddr e)) e)) qL)])
     (check-true (ormap (lambda (p) (regexp-match? #rx"isnull-nn-fail: fail twin" p)) (q-twin-structure L2)))
     (check-true (ormap (lambda (p) (regexp-match? #rx"do not equal the q-rules typing path" p)) (q-twin-structure L3))))
+  ;; G2S-03b b-eff, the Shen-free half: Racket verdicts on the twins, the site extraction (needs
+  ;; sited by its literal phase), and a vacuous corpus is red (a fail twin whose tokens Racket
+  ;; accepts; a site dropped; an emit token that is not the S-IR's)
+  (define eL (read-eff-twins))
+  (check-equal? (eff-twin-structure eL) '())
+  (check-not-false (member '("effect-phase" "emit ~a ~a at legacy_in_tx: the port declares no legacy_phase in_tx (EM-LP1)") (eff-sites)))
+  (check-not-false (member '("effect-phase" "emit ~a ~a at in_tx: outside a transaction") (eff-sites)))
+  (check-not-false (member '("port-delivery" "~a: kind ~a needs delivery (EM-08)") (eff-sites)))
+  (let* ([set-case (lambda (name f) (map (lambda (e) (if (eq? (car e) 'cases) (cons 'cases (map (lambda (c) (if (eq? (car c) name) (f c) c)) (cdr e))) e)) eL))]
+         [L2 (set-case 'em01-fail (lambda (c) (list-set c 5 '(("sql-begin" "t1") ("sql-commit" "t1") ("emit" "ev_post" "created" "post_commit")))))]
+         [L3 (map (lambda (e) (if (eq? (car e) 'dispositions) (cons 'dispositions (cddr e)) e)) eL)]
+         [L4 (set-case 'em01-pass (lambda (c) (list-set c 4 '(("sql-begin" "t1") ("sql-commit" "t1") ("emit" "ev_legacy" "created" "post_commit")))))])
+    (check-true (ormap (lambda (p) (regexp-match? #rx"em01-fail: fail twin" p)) (eff-twin-structure L2)))
+    (check-true (ormap (lambda (p) (regexp-match? #rx"do not equal the rejection sites of effect-sig" p)) (eff-twin-structure L3)))
+    (check-true (ormap (lambda (p) (regexp-match? #rx"em01-pass: the emit tokens" p)) (eff-twin-structure L4))))
   ;; a vacuous corpus is red: a fail twin whose JSON kir-sig accepts, a site list missing one row
   (let* ([L (read-twins)] [cs (cdr (assq 'cases L))]
          [L2 (cons (cons 'cases (map (lambda (c) (if (eq? (car c) 'lit-i8-hi-fail) (list-set c 6 '(out "small" 127)) c)) cs)) (cdr L))]

@@ -2,7 +2,7 @@ G2S-03 mutant KX-2: the right side of a left-join binds (row T), so a valid anti
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
 --- a/lang/shen/kernel/terms.shen	2026-12-09 23:15:25
 +++ b/lang/shen/kernel/terms.shen	2026-12-09 23:15:25
-@@ -389,7 +389,7 @@
+@@ -399,7 +399,7 @@
    [join R1 R2 P] : (rel D);
  
    \\ the right side of a left-join binds its alias as (row-nl T): its columns derive nl (KX-2)

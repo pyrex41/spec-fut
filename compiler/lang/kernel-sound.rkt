@@ -30,7 +30,10 @@
 ;; expressions evaluate nondeterministically to the set of outcomes of every branch (so an
 ;; ill-typed dead branch is still caught); outcomes are values, NULL, a declared range error, or
 ;; `bad` (stuck: a type error). Statements run on an abstract phase machine
-;; out / (in D) / (err D) / done with the effect discipline of EM-01/07/10 and EM-LP1.
+;; out / post / (in D) / (err D) / done with the effect discipline of EM-01/07/10 and EM-LP1.
+;; post (G2S-03b b-eff) is out right after an outermost commit, protocol-rules' `committed`
+;; (G2-29): an outermost tx ends there, a post-commit emit needs it, and an end phase post also
+;; satisfies out (ph<=).
 ;; G2S-03c adds the meanings of the DML writes (update/soft-delete/delete), read-page, order keys,
 ;; keyset, page fields, map, link-header and respond headers (DECIDE ruling 2026-12-10).
 ;;
@@ -407,7 +410,10 @@
 (define (in-prop-elt? q) (or (in-prop? q) (in-pred? q 'nn) (in-expr? q 'boolean 'nn)))
 
 ;; phases
-(define (live? i) (or (eq? i 'out) (match i [(list 'in d) (depth? d)] [_ #f])))
+(define (live? i) (or (outside? i) (match i [(list 'in d) (depth? d)] [_ #f])))
+(define (outside? i) (and (memq i '(out post)) #t))
+;; an end phase post also ends at out (post is out with a commit just made)
+(define (ph<= a b) (or (equal? a b) (and (eq? a 'post) (eq? b 'out))))
 (define (open? i) (or (live? i) (match i [(list 'err d) (depth? d)] [_ #f])))
 (define (depth? d) (match d ['z #t] ['dz #t] [(list 's e) (depth? e)] [_ #f]))
 (define (phase? i) (or (open? i) (eq? i 'done)))
@@ -422,13 +428,13 @@
     [else
      (define r (step (car ss) i))
      (and r (let ([ends (for/list ([j r]) (run (cdr ss) j))]) (and (andmap values ends) (remove-duplicates (append* ends)))))]))
-(define (only? ends ok) (and ends (andmap (lambda (j) (member j ok)) ends)))
+(define (only? ends ok) (and ends (andmap (lambda (j) (ormap (lambda (k) (ph<= j k)) ok)) ends)))
 (define (step s i)
   (match s
     [(list 'let (? symbol?) e) (and (live? i) (expr-ok? e) (list i))]
     [(list 'let-port (? symbol?) p _ a) (and (expr-ok? a) (port-has? p 'port-input)
-                                            (or (and (eq? i 'out) (port-has? p '(port-phase out)))
-                                                (and (live? i) (not (eq? i 'out)) (port-has? p '(port-phase in)))
+                                            (or (and (outside? i) (port-has? p '(port-phase out)))
+                                                (and (live? i) (not (outside? i)) (port-has? p '(port-phase in)))
                                                 (and (equal? i '(in (s dz))) (port-has? p '(port-phase out))))
                                             (list i))]
     [(list 'lock (? symbol?) l k) (and (match i [(list 'in _) #t] [_ #f]) (memq l locks) (expr-ok? k) (list i))]
@@ -441,8 +447,9 @@
      (and (live? i) (memq ca '(sql throwable)) (andmap (lambda (d) (match d [(list 'default _ e) (expr-ok? e)] [_ #f])) ds)
           (only? (run ss i) (list i)) (list i))]
     [(list 'tx _ ss)
-     (define body (match i ['out '(in (s z))] [(list 'in d) `(in (s ,d))] [_ #f]))
-     (and body (let ([ends (run ss body)]) (and (only? ends (list body 'done)) (map (lambda (j) (if (eq? j 'done) 'done i)) ends))))]
+     (define body (match i [(or 'out 'post) '(in (s z))] [(list 'in d) `(in (s ,d))] [_ #f]))
+     ;; an outermost tx ends at post (its commit); a nested one where it started
+     (and body (let ([ends (run ss body)]) (and (only? ends (list body 'done)) (remove-duplicates (map (lambda (j) (if (eq? j 'done) 'done (if (outside? i) 'post i))) ends)))))]
     [(list (or 'savepoint 'release) _) (and (match i [(list 'in _) #t] [_ #f]) (list i))]
     [(list 'rollback-to _) (match i [(list (or 'in 'err) d) (list `(in ,d))] [_ #f])]
     [(list (or 'when 'unless) c ss) (and (live? i) (in-expr? c 'boolean 'nn) (only? (run ss i) (list i 'done)) (list i))]
@@ -453,7 +460,7 @@
     [(list 'respond st b (list* 'headers hs)) (and (open? i) (in-expr? st 'i64 'nn) (expr-ok? b) (headers-ok? hs) '(done))]
     [(list 'emit p _ a (list 'phase 'post-commit))
      (and (expr-ok? a) (port-has? p 'port-post-commit)
-          (or (eq? i 'out) (and (equal? i '(in (s dz))) (port-has? p 'port-dry-suppress))) (list i))]
+          (or (eq? i 'post) (and (equal? i '(in (s dz))) (port-has? p 'port-dry-suppress))) (list i))]
     [(list 'emit p _ a (list 'phase 'legacy-in-tx))
      (and (expr-ok? a) (port-has? p 'port-legacy-in-tx) (match i [(list 'in _) #t] [_ #f]) (list i))]
     [(list 'hook c) (and (in-prop? c) (list i))]
@@ -505,10 +512,11 @@
 (define (run* t i)
   (match t
     [(list 'in-tx ss o rest)
-     ;; the body of a tx entered from O runs at O's body phase: out -> (in (s z)), (in d) -> (in (s d))
+     ;; the body of a tx entered from O runs at O's body phase: out -> (in (s z)), (in d) -> (in (s d));
+     ;; the rest runs where the tx ends: post after an outermost one (O = out), else O
      (define body (match o ['out '(in (s z))] [(list 'in d) `(in (s ,d))] [_ #f]))
      (define ends (run* ss i))
-     (and ends (let ([rs (for/list ([j ends]) (cond [(eq? j 'done) (run* rest 'done)] [(and body (equal? j body)) (run* rest o)] [else #f]))])
+     (and ends (let ([rs (for/list ([j ends]) (cond [(eq? j 'done) (run* rest 'done)] [(and body (equal? j body)) (run* rest (if (eq? o 'out) 'post o))] [else #f]))])
                  (and (andmap values rs) (remove-duplicates (append* rs)))))]
     [(list 'splice ss cont) (let ([e (run ss i)]) (and e (let ([rs (map (lambda (j) (run* cont j)) e)]) (and (andmap values rs) (append* rs)))))]
     [(list 'bind-defaults ds rest) (and (list? ds) (andmap (lambda (d) (match d [(list 'default _ e) (expr-ok? e)] [_ #f])) ds) (run* rest i))]
@@ -516,8 +524,8 @@
      (and (list? cs)
           (let ([flat (append* (for/list ([c cs]) (match c [(list* 'check _ ss) ss] [(list* 'then ss) ss] [_ (list 'stuck)])))])
             (run* (append flat rest) i)))]
-    [(cons (list 'tx _ ss) rest) (let ([body (match i ['out '(in (s z))] [(list 'in d) `(in (s ,d))] [_ #f])])
-                                   (and body (run* (list 'in-tx ss i rest) body)))]
+    [(cons (list 'tx _ ss) rest) (let ([body (match i [(or 'out 'post) '(in (s z))] [(list 'in d) `(in (s ,d))] [_ #f])])
+                                   (and body (run* (list 'in-tx ss (if (outside? i) 'out i) rest) body)))]
     [(cons (? pair? s) rest) #:when (memq (car s) '(in-tx splice bind-defaults))
      (let ([e (run* s i)]) (and e (let ([rs (map (lambda (j) (run* rest j)) e)]) (and (andmap values rs) (append* rs)))))]
     [(cons s rest) (let ([e (step s i)]) (and e (let ([rs (map (lambda (j) (run* rest j)) e)]) (and (andmap values rs) (remove-duplicates (append* rs))))))]
@@ -591,8 +599,8 @@
     ['aggs (and (list? t) (aggs-ok? t))]
     ['sel-fields (and (list? t) (andmap (lambda (f) (match f [(list _ e) (expr-ok? e)] [_ #f])) t))]
     ['(exprs-any) (and (list? t) (andmap expr-ok? t))]
-    [(list 'stmt i j) (let ([e (and (phase? i) (step t i))]) (and e (equal? e (list j))))]
-    [(list 'stmts i j) (let ([e (and (phase? i) (run* t i))]) (and e (pair? e) (andmap (lambda (x) (equal? x j)) e)))]
+    [(list 'stmt i j) (let ([e (and (phase? i) (step t i))]) (and e (pair? e) (andmap (lambda (x) (ph<= x j)) e)))]
+    [(list 'stmts i j) (let ([e (and (phase? i) (run* t i))]) (and e (pair? e) (andmap (lambda (x) (ph<= x j)) e)))]
     [_ (if (or (memq ty '(string number verified)) (wf-type? ty) (and (pair? ty) (memq (car ty) '(option patch text))))
            (in-shen-val? t ty)
            'skip)]))
@@ -709,7 +717,7 @@
   (define base-types '(i64 boolean r8s (option i64) (text utf8mb4_bin) unit rnil (rcons f i64 rnil)))
   (match sort
     ['null '(nn nl)]
-    ['phase '(out (in z) (in (s z)) (in (s dz)) (err z) done)]
+    ['phase '(out post (in z) (in (s z)) (in (s dz)) (err z) done)]
     ['depth '(z (s z) dz)]
     ['ctype '(cur1 i64 boolean)]
     ['db '(tenant cfg)]

@@ -1,0 +1,15 @@
+G2S-03b b-eff mutant EFX-1 (Shen permissive): a post-commit emit types at out again, before any commit, as before b-eff (EM-01; suite eff, em01-notx-fail and em01-before-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen
++++ b/lang/shen/kernel/terms.shen
+@@ -671,6 +671,10 @@
+   [pcall P Op A] : (pres T); P : port-post-commit;
+   _________________________________________________________
+   [emit P Op A [phase post-commit]] : (stmt post post);
++
++  [pcall P Op A] : (pres T); P : port-post-commit;
++  _________________________________________________________
++  [emit P Op A [phase post-commit]] : (stmt out out);
+ 
+   \\ under a dry-run outer tx a post-commit emit is legal only where the port suppresses it (EM-10)
+   [pcall P Op A] : (pres T); P : port-post-commit; P : port-dry-suppress;

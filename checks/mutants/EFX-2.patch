@@ -1,0 +1,13 @@
+G2S-03b b-eff mutant EFX-2 (Shen strict): a post-commit emit also needs the port's legacy-phase in-tx, rejecting valid emits (suite eff, em01-pass).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen
++++ b/lang/shen/kernel/terms.shen
+@@ -668,7 +668,7 @@
+ 
+   \\ effects (A4, C11, EM-01/07): post-commit only right after an outermost commit (G2S-03b b-eff:
+   \\ protocol-rules rejects it before any commit and inside every transaction)
+-  [pcall P Op A] : (pres T); P : port-post-commit;
++  [pcall P Op A] : (pres T); P : port-post-commit; P : port-legacy-in-tx;
+   _________________________________________________________
+   [emit P Op A [phase post-commit]] : (stmt post post);
+ 

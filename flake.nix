@@ -145,7 +145,10 @@
       g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3"
         # G2S-03b stage b-q: suite q's mutants (forms.shen ON scope, select names, duplicate params;
         # QM-28, the q-rules oracle side, is also check-q-mutants.sh's)
-        "QX-1" "QX-2" "QX-3" "QM-28" ];
+        "QX-1" "QX-2" "QX-3" "QM-28"
+        # G2S-03b stage b-eff: suite eff's mutants (terms.shen post-commit emit, permissive and strict;
+        # EM-LP1-rkt, the protocol-rules oracle side, is also check-em-mutants.sh's)
+        "EFX-1" "EFX-2" "EM-LP1-rkt" ];
       # G2S-11: the synthetic C7 module specs/c7-shaped.g2s.shen (spec-source), typed and linted by
       # g2s-kx.rkt --suite doc with the controls in lang/shen/kx/doc/ (inside ./lang).
       # G2S-03b stage b-kir: suite kir parses each twin's JSON with kir-sig (the verdict oracle) and
@@ -165,6 +168,10 @@
         # q-core/q-interp/q-schema, so q-rules.rkt and its local requires are in the fileset.
         ./compiler/q-rules.rkt ./compiler/q-core.rkt ./compiler/q-interp.rkt ./compiler/q-dom.rkt
         ./compiler/q-schema.rkt ./compiler/store-schema.rkt ./compiler/sequent.rkt ./compiler/vc-scope.rkt
+        # G2S-03b stage b-eff: suite eff judges each twin with effect-sig (sir->ports,
+        # check-port-records) and protocol-rules' check-protocol (G2-29, in-process) and extracts
+        # their rejection sites; their local requires (kir-sig, diagnostics, sequent) are above.
+        ./compiler/effect-sig.rkt ./compiler/protocol-rules.rkt
         # G2S-05: suite l0 runs checks/oracle.rkt (the K-IR oracle: `core`) on both JSON specs, checks
         # its corpora against the two golden pin files, runs compiler/lang/l0-kstep.rkt (in the .rkt
         # fileFilter above) and sir-eval (./lang) over specs/ledger.g2s.shen; the reverse-M1 control
@@ -578,6 +585,8 @@
         # G2S-03b stage b-kir: suite kir (twins vs kir-sig verdicts, both directions; KIR-1..3 killed).
         # G2S-03b stage b-q: suite q (twins vs q-rules verdicts, both directions; QX-1..3, KX-1, KX-2
         # and QM-28 killed on suite q).
+        # G2S-03b stage b-eff: suite eff (twins vs effect-sig and protocol-rules verdicts, both
+        # directions; EM-LP1, EM-LP1-rkt, EFX-1 and EFX-2 killed on suite eff).
         # G2S-04a: suite gread (G-READ: dsl-read.rkt vs lang/shen/kernel/sir.shen, byte-equal S-IR over
         # every synthetic module, two runs, source sha256 and form counts printed, reader-pair size vs
         # the 2.5k trigger), suite bridge (SB-1..3 live through shen-bridge.rkt), and the mutants

@@ -187,6 +187,15 @@
 # with no field or a repeated field name, or a query with a repeated parameter, has no rule. Mutants QX-1/QX-2/QX-3 (forms.shen), KX-1/KX-2
 # (terms.shen, permissive and strict) and QM-28 (q-core, the oracle side) are killed by suite q.
 # q-rules/q-core are unchanged. Nothing here is counted in TCB-K or TCB-Q.
+# G2S-03b stage b-eff: g2s-kx.rkt --suite eff compares the Shen leg against effect-sig and
+# protocol-rules (G2-29) on the twins of lang/shen/kx/eff/twins.rktd (test data, `out`): dsl-read's
+# port forms through effect-sig's sir->ports and check-port-records, then each twin's token program
+# through check-protocol, in-process, are the verdict oracle. terms.shen (checked, unchanged row)
+# gains the disagreement the twins found (EM-01): a post-commit emit needs the new phase `post`, out
+# right after an outermost commit (protocol-rules' `committed`), so one before any commit has no
+# rule; kernel-sound.rkt (support) gains the reference meaning of post. Mutants EM-LP1 and EFX-1/EFX-2
+# (terms.shen, permissive and strict) and EM-LP1-rkt (protocol-rules, the oracle side) are killed by
+# suite eff. effect-sig/protocol-rules are unchanged. Nothing here is counted in TCB-K or TCB-Q.
 #
 # G2S-02 (G2S-DESIGN §1.1, §1.2): the lint compiler/lang/g2s-lint.rkt is support, new at
 # G2S-02 (baseline 0), as G2S-DESIGN §1.1 classes it. It reads module bytes and the construct
@@ -415,6 +424,7 @@ out lang/shen/kx/c5-probe.kx.shen
 out lang/shen/kx/labels.rktd
 out lang/shen/kx/kir/twins.rktd
 out lang/shen/kx/q/twins.rktd
+out lang/shen/kx/eff/twins.rktd
 out lang/shen/kx/cases/bad-coll-fail.kx.shen
 out lang/shen/kx/cases/call-argtype-fail.kx.shen
 out lang/shen/kx/cases/call-arity-fail.kx.shen
