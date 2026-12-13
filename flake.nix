@@ -361,6 +361,10 @@
           # G2-21′: q-render's differential and mutant, and the round-trip harness (classified untrusted),
           # for tcb-report's existence test only (postgres runs them).
           ./checks/check-postgres.sh ./checks/mutants/QM-10p.patch ./checks/pg-typed-diff.rkt ./checks/lib-s0-pg.sh
+          # G2-28′: compiler/legacy.rkt (checked; differential postgres, mutant QM-12) is in the .rkt
+          # fileFilter and the raco list (its tests read the contract and the q-import fixture); its
+          # harness (untrusted), contract and seed (out) and QM-12 are here for tcb-report's existence test.
+          ./checks/legacy-audit.rkt ./checks/legacy/contract.json ./checks/legacy/seed.tsv ./checks/mutants/QM-12.patch
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -375,7 +379,7 @@
         ]) [] []
           ''
             sh checks/tcb-report.sh
-            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/lang/l0-kstep.rkt compiler/q-import.rkt compiler/effect-sig.rkt compiler/test-fixtures/effect-sig-test.rkt
+            raco test compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/lang/l0-kstep.rkt compiler/q-import.rkt compiler/effect-sig.rkt compiler/test-fixtures/effect-sig-test.rkt compiler/legacy.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
             racket compiler/lang/g2s-coverage.rkt
@@ -494,13 +498,19 @@
         # G2-21′ (G2-DAG-PG row G2-21′): S0-pg set per session and asserted (a raw initdb session
         # must fail it), Q-conc == PostgreSQL 19 == SQLite on queries.json and the NULL corpus with
         # typed parameters, the typed round trip of the q-import fixture through q-render.rkt
-        # (checked; this is its differential), and QM-10p (QM-10′) killed. See checks/check-postgres.sh.
+        # (checked; this is its differential), and QM-10p (QM-10′) killed. G2-28′ adds Part L: the
+        # legacy audits over checks/legacy/seed.tsv equal the labels, the schema-enforced leg, and
+        # QM-12, QM-12b, LR-M killed. See checks/check-postgres.sh.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
           ./checks/q_sqlite_runner.c ./checks/ledger_pg_check.erl
           # G2-21′: S0-pg, the typed round trip's harness, and QM-10′ (applied with patch in a scratch copy).
           ./checks/lib-s0-pg.sh ./checks/pg-typed-diff.rkt ./checks/mutants/QM-10p.patch
+          # G2-28′ (Part L): the legacy-row contract (compiler/legacy.rkt, checked; this is its
+          # differential), its harness, contract and seed, and QM-12, QM-12b, LR-M (scratch copies).
+          ./compiler/legacy.rkt ./checks/legacy-audit.rkt ./checks/legacy/contract.json ./checks/legacy/seed.tsv
+          ./checks/mutants/QM-12.patch ./checks/mutants/QM-12b.patch ./checks/mutants/LR-M.patch
         ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.

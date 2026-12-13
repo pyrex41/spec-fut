@@ -1,0 +1,53 @@
+{
+ "source": "synthetic legacy-row contract over compiler/test-fixtures/q-import-schema.json (G2-28′; G2-DESIGN §4.2-4.3, Critic C16, C17); not the v3 contract (lane rule, G2-DAG §0.8)",
+ "aux_tables": {
+  "issue_status_vocab": [
+   {"name": "project_id", "type": "int", "nullable": false},
+   {"name": "code", "type": "tinyint", "nullable": true}
+  ]
+ },
+ "legacy": [
+  {"id": "LR-01", "kind": "row",
+   "columns": ["issue.reported_on", "issue.created", "issue.modified", "jobs.created_at"],
+   "pred": ["or", ["is-null", "$col"], ["not-zero-date", "$col"]],
+   "policy": "map_null", "why": "non-strict writers stored zero dates and zero parts, TIMESTAMP included (DIALECT §4; C17)"},
+  {"id": "LR-02", "kind": "row", "table": "issue",
+   "pred": ["or", ["is-null", "status"], ["in", "status", ["vocab", "issue_status_vocab", "project_id", "code"]]],
+   "policy": "refuse", "why": "VT-04 data-dependent vocab; NULL status is legitimate (INV-05 default)"},
+  {"id": "LR-03", "kind": "row", "columns": ["project.show_issue_lessons_learned"],
+   "pred": ["in", "$col", [0, 1]],
+   "policy": "refuse", "why": "tinyint(1) holds 2 and -5 (DIALECT §9)"},
+  {"id": "LR-04", "kind": "row", "informational": true, "columns": ["issue.name", "issue.description"],
+   "pred": ["or", ["is-null", "$col"], ["lacks", "$col", "?"]],
+   "policy": "report", "why": "'?'-mangled 4-byte text is indistinguishable from real data; counted, never assumed"},
+  {"id": "LR-05", "kind": "unique", "mode": "key", "keys": [["issue", "uuid"], ["legacy_codes", "code"]],
+   "policy": "refuse", "why": "unique-key class collisions under key_c (DIALECT §1.2)"},
+  {"id": "LR-06", "kind": "variance", "table": "issue", "index": "issue_project_name_unique", "input": "name_unique",
+   "policy": "report", "why": "per-tenant index presence (REQUIREMENTS-MATRIX Corrections 2; INV-02)"},
+  {"id": "LR-07", "kind": "fk",
+   "fks": [["issue", "project_id", "project", "id"], ["issue_followers", "issue_id", "issue", "id"]],
+   "policy": "quarantine", "why": "orphan FKs (MD-03)"},
+  {"id": "LR-08", "kind": "unique", "mode": "pad-only", "informational": true,
+   "keys": [["issue", "uuid"], ["legacy_codes", "code"]],
+   "policy": "report", "why": "PAD SPACE makes 'a' = 'a ' (DIALECT §1.1); folded into LR-05"},
+  {"id": "LR-09", "kind": "row", "table": "project",
+   "pred": ["matches", "default_issue_code", "[A-Za-z0-9]{1,10}"],
+   "policy": "refuse", "why": "the restricted contains needs a code free of LIKE metacharacters and spaces (G2-DESIGN §3.8)"},
+  {"id": "LR-10", "kind": "row", "columns": ["jobs.id", "webhook_events.id"],
+   "pred": ["<=", "$col", 9223372036854775807],
+   "policy": "refuse", "why": "bigint unsigned ids are admitted only as 0..2^63-1 (G2-DESIGN §1.2)"},
+  {"id": "LR-11", "kind": "row", "table": "issue",
+   "pred": ["in", "state", [1, 0, -1, -2, -3, -4, -6]],
+   "policy": "refuse", "why": "State.php:16-22, as specs/c7-shaped.g2s.shen lr-11"},
+  {"id": "LR-12", "kind": "row", "table": "issue",
+   "pred": ["or", ["is-null", "uuid"], ["matches", "uuid", "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"]],
+   "policy": "quarantine", "why": "char(36) uuid values match format:uuid when not NULL (VT-20)"},
+  {"id": "LR-14", "kind": "row",
+   "columns": ["issue.lessons_learned", "project.lessons_mode", "jobs.status", "webhook_events.status"],
+   "pred": ["or", ["is-null", "$col"], ["enum-label", "$col"]],
+   "policy": "refuse", "why": "non-strict writers stored '' (index 0) for an invalid ENUM value (C16)"},
+  {"id": "LR-15", "kind": "row", "columns": ["issue.reported_on", "issue.created"], "pg_suffix": "date",
+   "pred": ["or", ["is-null", "$col"], ["not", ["not-zero-date", "$col"]], ["year-ge", "$col", 1000]],
+   "policy": "refuse", "why": "years 0001-0999 are stored by MySQL 8 strict mode (C17); zero dates are LR-01's"}
+ ]
+}

@@ -214,9 +214,77 @@ else
   echo "FAIL postgres: NOT KILLED QM-10p (rc=$mrc)" >&2; exit 1
 fi
 
+# ---------------------------------------------------------------------------
+# Part L (G2-28′; G2-DAG-PG row G2-28′): the legacy-row contract, DB-neutral, through
+# compiler/legacy.rkt (checked; this is its differential). checks/legacy-audit.rkt (untrusted):
+#   (a) over the seeded source dump checks/legacy/seed.tsv (OUTFILE shape, hand-labelled), each
+#       audit of checks/legacy/contract.json counts exactly the labelled violators (count and rows),
+#       for LR-01..12, LR-14, LR-15; every decoder outcome is the one the policy names (codec-ref);
+#       some counted verdict is U; every is-null column has a clean NULL row;
+#   (b) the PG expectations of the labels agree with legacy.rkt's disposition and constraint set.
+# Then the schema-enforced leg, in its own database under S0-pg: the typed DDL (q-compiler
+# --pg-typed) plus legacy.rkt's constraints load; every clean row loads; the catalog holds exactly
+# the rendered constraints; each labelled violator's INSERT gives its labelled SQLSTATE and
+# constraint (23514 CHECK, 23503 FK; 22008 / 22P02 where the PG type itself rejects the value).
+# QM-12, QM-12b (compiler/legacy.rkt) and LR-M (compiler/codec-ref.rkt) are applied in scratch
+# copies as QM-10p is, and each must turn the audit red on its named row.
+# ---------------------------------------------------------------------------
+L="$out/legacy"
+LCON=checks/legacy/contract.json
+LSEED=checks/legacy/seed.tsv
+racket compiler/q-compiler.rkt --pg-typed "$F" "$FSHA" tenant "$L"
+racket compiler/legacy.rkt --pg "$F" "$FSHA" tenant "$LCON" "$L"
+lrc=0
+racket checks/legacy-audit.rkt "$F" "$FSHA" tenant "$LCON" "$LSEED" "$L" > "$out/legacy-audit.out" 2>&1 || lrc=$?
+cat "$out/legacy-audit.out"
+[ $lrc -eq 0 ] || { echo "FAIL postgres: legacy audits (rc=$lrc)" >&2; exit 1; }
+for id in LR-01 LR-02 LR-03 LR-04 LR-05 LR-06 LR-07 LR-08 LR-09 LR-10 LR-11 LR-12 LR-14 LR-15; do
+  grep -q "^legacy-audit: $id count [1-9]" "$out/legacy-audit.out" || { echo "FAIL postgres: no audit count for $id" >&2; exit 1; }
+done
+psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE fg_legacy;"
+psql -X -q -v ON_ERROR_STOP=1 -d fg_legacy -f "$L/schema_pg_typed.sql"
+psql -X -q -v ON_ERROR_STOP=1 -d fg_legacy -f "$L/schema_pg_legacy.sql"
+psql -X -q -v ON_ERROR_STOP=1 -d fg_legacy -f "$L/pg-clean.sql" ||
+  { echo "FAIL postgres: a clean legacy row is rejected under the legacy constraints" >&2; exit 1; }
+cut -f2,3 "$L/constraints_pg_legacy.tsv" | LC_ALL=C sort > "$L/constraints.rendered"
+psql -X -A -t -F '	' -v ON_ERROR_STOP=1 -d fg_legacy -c "SELECT conrelid::regclass::text, conname FROM pg_constraint
+  WHERE contype IN ('c', 'f', 'p') AND connamespace = 'public'::regnamespace AND conname NOT LIKE '%\_\_range'" |
+  LC_ALL=C sort > "$L/constraints.catalog"
+typed_cmp legacy-constraints "$L/constraints.rendered" "$L/constraints.catalog" ||
+  { echo "FAIL postgres: the catalog's legacy constraints differ from the rendered set" >&2; exit 1; }
+psql -X -q -A -t -v ON_ERROR_STOP=1 -d fg_legacy -f "$L/pg-probe.sql" > "$L/pg-probe.got"
+typed_cmp legacy-probe "$L/pg-probe.expected" "$L/pg-probe.got" ||
+  { echo "FAIL postgres: the schema-enforced leg differs from the labelled SQLSTATEs" >&2; exit 1; }
+for s in 23514 23503 22008 22P02; do
+  grep -q " $s " "$L/pg-probe.got" || { echo "FAIL postgres: no $s probe in the schema-enforced leg (vacuous)" >&2; exit 1; }
+done
+echo "PASS legacy schema-enforced leg: $(grep -c ' 235' "$L/pg-probe.got") violators rejected by a named constraint (23514/23503), $(grep -c ' 22' "$L/pg-probe.got") by the PG type, $(wc -l < "$L/pg-clean.sql" | tr -d ' ') clean rows loaded"
+# must-fail: NAME TARGET-FILE EXPECTED-LINE
+legacy_mutant() {
+  M="$out/lm-$1"
+  mkdir -p "$M"
+  cp -R compiler checks specs "$M/"
+  chmod -R u+w "$M"
+  (cd "$M" && patch -p1 -F0 -N -s < "$SRC/checks/mutants/$1.patch") || { echo "FAIL postgres: $1.patch does not apply" >&2; exit 1; }
+  [ "$(diff -rq "$SRC/compiler" "$M/compiler"; diff -rq "$SRC/checks" "$M/checks")" = "Files $SRC/$2 and $M/$2 differ" ] ||
+    { echo "FAIL postgres: $1.patch changed more than $2" >&2; exit 1; }
+  mrc=0
+  (cd "$M" && racket checks/legacy-audit.rkt "$F" "$FSHA" tenant "$LCON" "$LSEED" "$M/out") > "$M.log" 2>&1 || mrc=$?
+  if [ $mrc -eq 1 ] && grep -Fxq "$3" "$M.log"; then
+    echo "KILLED $1 ($(grep -c '^MISMATCH' "$M.log") mismatches): $3"
+  else
+    sed 's/^/  '"$1"': /' "$M.log" | head -20
+    echo "FAIL postgres: NOT KILLED $1 (rc=$mrc)" >&2; exit 1
+  fi
+}
+legacy_mutant QM-12 compiler/legacy.rkt 'MISMATCH LR-02 count expected 2 got 1'
+legacy_mutant QM-12b compiler/legacy.rkt 'MISMATCH LR-12 count expected 2 got 3'
+legacy_mutant LR-M compiler/codec-ref.rkt 'MISMATCH LR-11 outcome issue#16: expected refuse got mapped'
+echo "PASS Part L: legacy audits equal the labels for LR-01..12, LR-14, LR-15; schema-enforced leg; QM-12, QM-12b, LR-M killed"
+
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
-echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p)"
+echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy)"
 unset PGOPTIONS
 
 # ---------------------------------------------------------------------------

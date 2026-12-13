@@ -257,6 +257,14 @@
 # sqlite. q-compiler.rkt (trusted-q) gains the --pg-typed driver; q-rules.rkt (support-q) gains
 # no-int-slash (QM-29). TCB-Q falls by the renderer's lines. checks/lib-s0-pg.sh (S0-pg) is a
 # script of the postgres check, like checks/lib-s0.sh, and is not a classified module.
+# G2-28′ (G2-DAG-PG row G2-28′; Critic C14, C16, C17): compiler/legacy.rkt, the legacy-row contract
+# (row checkers over OUTFILE-shaped source dumps through codec-ref's decode policies, and PG
+# constraints for the row-local entries), is `checked`: its differential is checks/check-postgres.sh
+# Part L (audit counts and decoder outcomes equal the hand labels of checks/legacy/seed.tsv, and the
+# schema-enforced leg on PostgreSQL 19), its mutant checks/mutants/QM-12.patch (U not counted;
+# QM-12b and LR-M are killed there too). Its 3VL runs in q-interp (q-dom run-q-conc); its keys are
+# q-coll's coll-key. checks/legacy-audit.rkt is `untrusted`; the contract and seed are `out`.
+# TCB-K and TCB-Q do not move.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
@@ -371,6 +379,7 @@ checked lang/shen/kernel/sir.shen compiler/lang/g2s-kx.rkt checks/mutants/RD-2.p
 checked lang/shen/sir-eval/machine.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-1.patch
 checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
 checked compiler/q-render.rkt checks/check-postgres.sh checks/mutants/QM-10p.patch
+checked compiler/legacy.rkt checks/check-postgres.sh checks/mutants/QM-12.patch
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41
@@ -547,6 +556,9 @@ untrusted checks/check-g2s-toolchain.sh
 untrusted checks/check-g2s-thorn.sh
 untrusted checks/q-import-diff.rkt
 untrusted checks/pg-typed-diff.rkt
+untrusted checks/legacy-audit.rkt
+out checks/legacy/contract.json
+out checks/legacy/seed.tsv
 untrusted checks/q-ni-project.rkt
 out checks/q-ni-project.schema.json
 out checks/q-ni-project.queries.json

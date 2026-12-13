@@ -1,0 +1,16 @@
+QM-12b (G2-DAG-PG row G2-28′; G2-DESIGN §4.3, Critic C14): an explicit is-null disjunct is
+dropped when compiler/legacy.rkt compiles a row predicate, so a legitimate NULL is U and counted.
+Killed by Part L of checks/check-postgres.sh: the seeded legitimate-NULL rows (issue#1: NULL uuid,
+status, reported_on, …) are counted, e.g. LR-12's count rises from 2. Applied in a scratch copy.
+
+--- a/compiler/legacy.rkt
++++ b/compiler/legacy.rkt
+@@ -363,7 +363,7 @@
+   (define (fold op xs) (for/fold ([acc (car xs)]) ([x (cdr xs)]) (list op acc x)))
+   (define (cp p)
+     (case (car p)
+-      [("or") (fold 'or (map cp (cdr p)))]
++      [("or") (fold 'or (map cp (filter (lambda (x) (not (equal? (car x) "is-null"))) (cdr p))))]
+       [("and") (fold 'and (map cp (cdr p)))]
+       [("not") (list 'not (cp (cadr p)))]
+       [("is-null") (list 'is-null (ref (cadr p)))]

@@ -1,0 +1,76 @@
+# checks/legacy/seed.tsv (G2-28′): the seeded source dump of the legacy-row contract
+# checks/legacy/contract.json over compiler/test-fixtures/q-import-schema.json (synthetic; lane rule).
+# Hand-labelled. A data record is LABEL<TAB>ROW, ROW in the SELECT … INTO OUTFILE shape (tabs,
+# \N = NULL, backslash escapes; a backslash before TAB or LF keeps it in the field). LABEL is - (a
+# clean row) or the LR ids the row violates, comma-separated, optionally followed by @SQLSTATE:NAME,
+# the outcome of inserting the row into PostgreSQL 19 under the typed DDL plus the legacy constraints
+# (NAME - when no constraint names it: the PG type rejects the value). @TABLE<TAB>COLUMNS… starts a
+# table; its columns are the schema order. No MySQL non-strict seeding: these rows are written here.
+@project	id	default_issue_code	show_issue_lessons_learned	cx_company_id	lessons_mode	megawatts	completion	ratio
+-	1	GI	0	\N	free_text	12.5	1.25	0.5
+-	2	PRJ2	1	7	\N	\N	\N	\N
+-	3	Z9	0	\N	list	0.0	\N	\N
+LR-03@22P02:-	10	GI	2	\N	\N	\N	\N	\N
+LR-03@22P02:-	11	GI	-5	\N	\N	\N	\N	\N
+LR-09@23514:default_issue_code__lr09	12	G%	0	\N	\N	\N	\N	\N
+LR-09@23514:default_issue_code__lr09	13	A B	0	\N	\N	\N	\N	\N
+LR-09@23514:default_issue_code__lr09	14		0	\N	\N	\N	\N	\N
+LR-14@22P02:-	15	GI	0	\N		\N	\N	\N
+@issue_status_vocab	project_id	code
+-	1	1
+-	1	2
+-	1	3
+-	2	1
+-	2	\N
+@issue	id	uuid	name	status	state	seq_num	proj_seq_num	lessons_learned	reported_on	created	modified	synced_at	description	notes	small_code	mid_code	big_ref	project_id
+-	1	00000001-0000-4000-8000-000000000001	Issue 1	1	1	1	1	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 1 text	\N	\N	\N	\N	1
+-	2	\N	\N	\N	0	2	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N	\N	1
+-	3	A1B2C3D4-E5F6-4A7B-8C9D-0E1F2A3B4C5D	Issue 3	1	-6	3	3	No	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	tab\	here, back\\slash	\N	\N	\N	\N	2
+-	4	00000004-0000-4000-8000-000000000004	Issue 4	\N	-3	4	4	Yes	1000-01-01	1000-01-01 00:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 4 text	\N	-32768	16777215	-9223372036854775808	3
+-	5	00000005-0000-4000-8000-000000000005	Issue 5	1	1	5	5	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	line one\
+line two	mediumtext notes	\N	\N	\N	1
+LR-01@22008:-	10	0000000a-0000-4000-8000-00000000000a	Issue 10	1	1	10	10	Yes	0000-00-00	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 10 text	\N	\N	\N	\N	1
+LR-01@22008:-	11	0000000b-0000-4000-8000-00000000000b	Issue 11	1	1	11	11	Yes	2024-03-01	2020-00-10 00:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 11 text	\N	\N	\N	\N	1
+LR-01@22008:-	12	0000000c-0000-4000-8000-00000000000c	Issue 12	1	1	12	12	Yes	2024-03-01	2024-03-01 10:00:00	0000-00-00 00:00:00	2024-03-01 10:00:00.123456	Issue 12 text	\N	\N	\N	\N	1
+LR-02	13	0000000d-0000-4000-8000-00000000000d	Issue 13	9	1	13	13	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 13 text	\N	\N	\N	\N	1
+LR-02	14	0000000e-0000-4000-8000-00000000000e	Issue 14	5	1	14	14	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 14 text	\N	\N	\N	\N	2
+LR-04	15	0000000f-0000-4000-8000-00000000000f	b?c	1	1	15	15	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 15 text	\N	\N	\N	\N	1
+LR-05	16	c0ffee00-0000-4000-8000-00000000abcd	Issue 16	1	1	16	16	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 16 text	\N	\N	\N	\N	1
+LR-05	17	C0FFEE00-0000-4000-8000-00000000ABCD	Issue 17	1	1	17	17	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 17 text	\N	\N	\N	\N	1
+LR-06	18	00000012-0000-4000-8000-000000000012	Valve	1	1	18	18	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 18 text	\N	\N	\N	\N	1
+LR-06	19	00000013-0000-4000-8000-000000000013	VALVE	1	1	19	19	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 19 text	\N	\N	\N	\N	1
+LR-07@23503:project_id__lr07	20	00000014-0000-4000-8000-000000000014	Issue 20	\N	1	20	20	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 20 text	\N	\N	\N	\N	99
+LR-11@23514:state__lr11	21	00000015-0000-4000-8000-000000000015	Issue 21	1	7	21	21	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 21 text	\N	\N	\N	\N	1
+LR-11@23514:state__lr11	22	00000016-0000-4000-8000-000000000016	Issue 22	1	-5	22	22	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 22 text	\N	\N	\N	\N	1
+LR-12@23514:uuid__lr12	23	not-a-uuid	Issue 23	1	1	23	23	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 23 text	\N	\N	\N	\N	1
+LR-12@23514:uuid__lr12	24	0f8fad5b-d9cb-469f-a165-70867728950g	Issue 24	1	1	24	24	Yes	2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 24 text	\N	\N	\N	\N	1
+LR-14@22P02:-	25	00000019-0000-4000-8000-000000000019	Issue 25	1	1	25	25		2024-03-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 25 text	\N	\N	\N	\N	1
+LR-15@23514:reported_on__date	26	0000001a-0000-4000-8000-00000000001a	Issue 26	1	1	26	26	Yes	0202-05-01	2024-03-01 10:00:00	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 26 text	\N	\N	\N	\N	1
+LR-15@23514:created__date	27	0000001b-0000-4000-8000-00000000001b	Issue 27	1	1	27	27	Yes	2024-03-01	0999-12-31 23:59:59	2024-03-01 10:00:00	2024-03-01 10:00:00.123456	Issue 27 text	\N	\N	\N	\N	1
+@issue_followers	issue_id	user_id
+-	1	100
+-	2	100
+-	3	101
+LR-07@23503:issue_id__lr07	999	100
+@legacy_codes	id	code	label
+-	1	xy	abc
+-	2	\N	def
+-	3	\N	ghi
+LR-05	4	ab	aaa
+LR-05	5	AB	bbb
+LR-05,LR-08	6	cd	ccc
+LR-05,LR-08	7	cd 	ddd
+@jobs	id	status	output	input	created_at
+-	1	pending	\N	\N	2024-01-01 00:00:00
+-	9223372036854775807	completed	done	{}	\N
+LR-10@23514:id__lr10	9223372036854775808	pending	\N	\N	\N
+LR-01@22008:-	3	processing	\N	\N	0000-00-00 00:00:00
+LR-14@22P02:-	4		\N	\N	\N
+@webhook_events	id	url	status	payload	attempts	event_type
+-	1	https://hooks.test/a	pending	{"a": 1}	0	issue.created
+-	2	https://hooks.test/b	held	\N	255	issue.updated
+LR-10@23514:id__lr10	18446744073709551615	https://hooks.test/c	delivering	\N	1	issue.deleted
+@settings	id	k	v
+-	1	time_zone	"UTC"
+@tokens	id	secret
+-	01HZX5V6Q7R8S9T0V1W2X3Y4Z5	\N

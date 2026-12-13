@@ -1,0 +1,17 @@
+QM-12 (G2-DAG-PG row G2-28′; G2-DESIGN §4.3): the legacy audit loses its `OR (pred) IS NULL`
+term, i.e. compiler/legacy.rkt counts only F verdicts and a U row passes. Killed by Part L of
+checks/check-postgres.sh: the seeded U row (issue#9: status 5 in project 2, whose vocab holds a
+NULL code, so `status IN (1, NULL)` is U) is no longer counted, LR-02's count drops from 2 to 1.
+Applied in a scratch copy by check-postgres.sh. tcb-report's mutant for compiler/legacy.rkt.
+
+--- a/compiler/legacy.rkt
++++ b/compiler/legacy.rkt
+@@ -403,7 +403,7 @@
+     [else 'U]))
+ 
+ ;; the audit counts every verdict but T (`NOT (pred) OR (pred) IS NULL`, G2-DESIGN §4.2)
+-(define (violator? v) (not (eq? v 'T)))
++(define (violator? v) (eq? v 'F))
+ 
+ (define (k3-and3 vs) (cond [(memq 'F vs) 'F] [(memq 'U vs) 'U] [else 'T]))
+ 

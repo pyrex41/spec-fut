@@ -1,0 +1,16 @@
+LR-M (G2-DAG-PG row G2-28′; G2-DESIGN §6 mutant table): the decoder policy `refuse` is treated
+as `map` (compiler/codec-ref.rkt apply-decode-policy returns kind mapped). Killed by Part L of
+checks/check-postgres.sh: every violator of a refuse entry (e.g. LR-11's issue#16) must have the
+decoder outcome refuse and gets mapped. Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/codec-ref.rkt
++++ b/compiler/codec-ref.rkt
+@@ -683,7 +683,7 @@
+   (if (eq? verdict 'T)
+       (dres 'keep row #f)
+       (case policy
+-        [(refuse) (dres 'refuse row #t)]
++        [(refuse) (dres 'mapped row #t)]
+         [(quarantine) (dres 'drop #f #t)]
+         [(map) (unless (procedure? map-fn) (codec-fail 'bad_policy "map policy without a map function"))
+                (dres 'mapped (map-fn row) #t)]
