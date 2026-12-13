@@ -380,8 +380,9 @@
           # fileFilter and the raco list (its tests read the contract and the q-import fixture); its
           # harness (untrusted), contract and seed (out) and QM-12 are here for tcb-report's existence test.
           ./checks/legacy-audit.rkt ./checks/legacy/contract.json ./checks/legacy/seed.tsv ./checks/mutants/QM-12.patch
-          # G2-23′: sql-classes.rktd's mutant (its differential is check-postgres.sh), for the same test.
-          ./checks/mutants/SC-1.patch
+          # G2-23′: sql-classes.rktd's mutant (its differential is check-postgres.sh), and the strict
+          # corpus with its harness (classified untrusted / out), for the same test.
+          ./checks/mutants/SC-1.patch ./checks/qstrict.rkt ./checks/qstrict/schema.json ./checks/qstrict/corpus.json
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt

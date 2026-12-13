@@ -585,6 +585,9 @@ untrusted checks/pg-typed-diff.rkt
 untrusted checks/legacy-audit.rkt
 out checks/legacy/contract.json
 out checks/legacy/seed.tsv
+untrusted checks/qstrict.rkt
+out checks/qstrict/schema.json
+out checks/qstrict/corpus.json
 untrusted checks/q-ni-project.rkt
 out checks/q-ni-project.schema.json
 out checks/q-ni-project.queries.json
