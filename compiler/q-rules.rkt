@@ -220,8 +220,9 @@
        (term 'dml-div-ok #t)))
 
 ;; Rule:Unsigned-Arith-Proved (QM-33). MySQL raises 1690, an expression error and not a column
-;; CHECK, when unsigned or BIGINT arithmetic leaves its range (PG gives 22003 or a __range CHECK
-;; instead). Each add/sub in an assign value whose target column, or any column under it, is
+;; CHECK, when unsigned or BIGINT arithmetic leaves its range. PG computes add/sub exactly (q-render
+;; casts every operand to numeric, as q-interp adds exactly), so it fails only at the assignment:
+;; 22003 from the column's type, or 23514 from its __range CHECK. Each add/sub in an assign value whose target column, or any column under it, is
 ;; unsigned or 64-bit carries two obligations for every row the WHERE selects, when its value is
 ;; not NULL: it lies inside the target column's range, and inside its own MySQL arithmetic type
 ;; (BIGINT UNSIGNED [0, 2^64-1] when an operand is unsigned, else BIGINT; so an unsigned operand

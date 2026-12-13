@@ -23,6 +23,8 @@
     {"name": "due", "type": "date", "nullable": true},
     {"name": "seen_at", "type": "timestamp", "nullable": true},
     {"name": "big", "type": "bigint", "nullable": true},
+    {"name": "small", "type": "smallint", "nullable": true},
+    {"name": "num", "type": "int", "nullable": true},
     {"name": "note", "type": "text", "nullable": true}
    ],
    "charset": "utf8mb3",

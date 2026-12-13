@@ -622,8 +622,12 @@
       ['null "NULL"]
       [(? exact-integer? n) (render-sql-lit n 'pg)]
       [(list (app op-sym 'lit) (? string? v)) (lit tb c v)]
+      ;; exact, as q-interp's dml-eval: PG computes int2/int4/int8 add/sub in the operand type and
+      ;; raises 22003 when that overflows, so every operand is cast to numeric; only the assignment
+      ;; to the column applies a range (its type, 22003, or its __range CHECK). PGA-1 drops the cast.
       [(list (app op-sym (and o (or 'add 'sub))) a b)
-       (format "(~a ~a ~a)" (expr tb c a) (if (eq? o 'add) "+" "-") (expr tb c b))]
+       (format "(CAST(~a AS numeric) ~a CAST(~a AS numeric))"
+               (expr tb c a) (if (eq? o 'add) "+" "-") (expr tb c b))]
       [(? string? r) (begin (dcol-in tb r) (pg-ident! r "column name"))]
       [_ (error 'q-render "no PostgreSQL rendering for DML expression ~s" e)]))
   (define sql
@@ -755,4 +759,15 @@
   (check-equal? (assoc "proj_seq_num" (map cdr (filter (lambda (r) (equal? (car r) "issue")) m)))
                 '("proj_seq_num" "bigint" "int8" "-" "64" "0" "-" "YES"))
   ;; no identifier longer than 63 bytes is silently truncated
-  (check-exn #rx"at most 63 bytes" (lambda () (pg-ident! (make-string 64 #\a) "x"))))
+  (check-exn #rx"at most 63 bytes" (lambda () (pg-ident! (make-string 64 #\a) "x")))
+  ;; add/sub is exact on PG, as in q-interp: every operand is cast to numeric (PGA-1 drops it)
+  (let ()
+    (local-require (only-in "q-interp.rkt" dcol dtable))
+    (define ds (list (dtable "t" (list (dcol "id" '(int 32 #f) #f #f) (dcol "a" '(int 16 #f) #t #f)
+                                       (dcol "b" '(int 64 #f) #t #f))
+                             '("id") '() '())))
+    (define-values (sql ps)
+      (render-pg-dml ds '(update "t" (where (= "id" 1)) (assign ("b" (sub (add "a" "a") 1))))))
+    (check-equal? sql (string-append "UPDATE \"t\" SET \"b\" = (CAST((CAST(\"a\" AS numeric) + CAST(\"a\" AS numeric))"
+                                     " AS numeric) - CAST(1 AS numeric)) WHERE (\"id\" = 1)"))
+    (check-equal? ps '())))

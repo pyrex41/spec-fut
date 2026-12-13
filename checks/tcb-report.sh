@@ -280,13 +280,13 @@
 # G2-23′ (G2-DAG-PG row G2-23′): DML error classes with post-state on PG. Trusted-q growth is
 # q-interp.rkt's concrete DML (q-dml: insert/update with set-valued SqlErr over the strict-mode
 # preconditions, statement atomicity, key and FK checks; q-tx: fail / continue transactions, A6),
-# the meaning the strict corpus compares PG against (+207 code lines, 1427 -> 1634, within the 25%
+# the meaning the strict corpus compares PG against (+209 code lines, 1427 -> 1636, within the 25%
 # ratchet and TCB-Q <= 2000). compiler/sql-classes.rktd (class -> MySQL codes, PG SQLSTATE and
 # constraint suffix) is `checked`: differential checks/check-postgres.sh (the strict corpus
 # checks/qstrict and the env rows against PG's condition names), mutant checks/mutants/SC-1.patch.
 # q-render.rkt (checked, unchanged row) gains the __bmp/__date CHECKs, named keys, DML rendering
-# and the savepoint transaction script, with new mutants QM-06 and QM-40p killed by the same
-# differential. q-rules.rkt (support-q) gains no-div-in-dml (QM-32) and unsigned-arith-proved
+# and the savepoint transaction script (add/sub operands cast to numeric, exact as q-interp), with
+# new mutants QM-06, QM-40p and PGA-1 killed by the same differential. q-rules.rkt (support-q) gains no-div-in-dml (QM-32) and unsigned-arith-proved
 # (QM-33). checks/qstrict.rkt is an untrusted harness (like pg-typed-diff.rkt); the corpus
 # checks/qstrict/*.json is test input (`out`).
 #

@@ -7,7 +7,7 @@ check-postgres.sh.
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -659,8 +659,7 @@
+@@ -663,8 +663,7 @@
      (define-values (sql params) (render-pg-dml schema stmt))
      (define-values (catch pre ok err)
        (case mode

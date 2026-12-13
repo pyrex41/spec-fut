@@ -523,7 +523,7 @@
         # legacy audits over checks/legacy/seed.tsv equal the labels, the schema-enforced leg, and
         # QM-12, QM-12b, LR-M killed. G2-23′: the strict corpus (checks/qstrict: PG's error class in
         # classes(S), equal post-state, savepoints around `continue` statements, 25P02 after a failing
-        # one) and QM-06, QM-15, QM-40p, QM-AX, SC-1 killed. See checks/check-postgres.sh.
+        # one) and QM-06, QM-15, QM-40p, SC-1, PGA-1 killed. See checks/check-postgres.sh.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
@@ -537,7 +537,7 @@
           # G2-23′: the strict corpus, its untrusted harness, and the row's must-fail controls.
           ./checks/qstrict.rkt ./checks/qstrict/schema.json ./checks/qstrict/corpus.json
           ./checks/mutants/QM-06.patch ./checks/mutants/QM-15.patch ./checks/mutants/QM-40p.patch
-          ./checks/mutants/SC-1.patch
+          ./checks/mutants/SC-1.patch ./checks/mutants/PGA-1.patch
         ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.

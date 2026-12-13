@@ -333,7 +333,9 @@ echo "PASS strict corpus: $(grep -c '^CASE ' "$out/qstrict/expected.txt") cases 
 #   QM-15   q-interp models too-long as truncation: PG raises 22001 (and the case's class goes);
 #   QM-40p  q-render drops the savepoint of a `continue` statement: PG answers 25P02 to the next
 #           statement where q-interp continues (QM-40′);
-#   SC-1    compiler/sql-classes.rktd gives dup-key a wrong SQLSTATE: PG's 23505 is in no class.
+#   SC-1    compiler/sql-classes.rktd gives dup-key a wrong SQLSTATE: PG's 23505 is in no class;
+#   PGA-1   q-render renders add/sub without the numeric casts: PG adds in the operand type
+#           (int4 + int4 overflows, 22003) where q-interp adds exactly (case int_sum_exact).
 strict_mutant() { # ID PATCH TARGET SIGNATURE
   M="$out/m-$1"
   mkdir -p "$M"
@@ -355,10 +357,11 @@ strict_mutant QM-06 QM-06.patch compiler/q-render.rkt '[too_long_fail] STMT 1 er
 strict_mutant QM-15 QM-15.patch compiler/q-interp.rkt '[too_long_fail] STMT 1 ok | got: STMT 1 err 22001 -'
 strict_mutant QM-40p QM-40p.patch compiler/q-render.rkt '[dup_key_savepoint] STMT 3 ok | got: STMT 3 err 25P02 -'
 strict_mutant SC-1 SC-1.patch compiler/sql-classes.rktd 'got: STMT 2 err 23505 item_slot_unique (class #f)'
+strict_mutant PGA-1 PGA-1.patch compiler/q-render.rkt '[int_sum_exact] STMT 2 ok | got: STMT 2 err 22003 -'
 
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
-echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1)"
+echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1)"
 unset PGOPTIONS
 
 # ---------------------------------------------------------------------------

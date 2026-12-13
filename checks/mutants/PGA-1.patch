@@ -1,0 +1,18 @@
+PGA-1 (G2-DAG-PG row G2-23′; round-2 review blocker): q-render's render-pg-dml renders add/sub
+with no numeric cast on its operands, so PostgreSQL computes it in the operand type (int2 + int2
+is int2, int4 + int4 is int4) and raises 22003 where q-interp's dml-eval adds exactly. Killed by
+the strict corpus in checks/check-postgres.sh: case int_sum_exact (big = slot + slot at
+slot = 2^31-1, small + small at small = 32767, nested (slot + slot) - slot). Applied in a scratch
+copy by check-postgres.sh.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -626,7 +626,7 @@
+       ;; raises 22003 when that overflows, so every operand is cast to numeric; only the assignment
+       ;; to the column applies a range (its type, 22003, or its __range CHECK). PGA-1 drops the cast.
+       [(list (app op-sym (and o (or 'add 'sub))) a b)
+-       (format "(CAST(~a AS numeric) ~a CAST(~a AS numeric))"
++       (format "(~a ~a ~a)"
+                (expr tb c a) (if (eq? o 'add) "+" "-") (expr tb c b))]
+       [(? string? r) (begin (dcol-in tb r) (pg-ident! r "column name"))]
+       [_ (error 'q-render "no PostgreSQL rendering for DML expression ~s" e)]))
