@@ -1,0 +1,16 @@
+QM-33 (G2-DAG-PG row G2-23′; G2-DAG G2-23, Critic C14): the `unsigned-arith-proved` judgment
+disabled (compiler/q-rules.rkt: wide-int? never holds, so no add/sub is ever proved). Caught by the
+q-rules unit "QM-33 unproved unsigned or BIGINT arithmetic rejected by unsigned-arith-proved".
+Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-33).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -227,7 +227,7 @@
+ ;; gives NULL, never an error, so only non-NULL cells are quantified). The evaluation is q-interp's
+ ;; dml-eval and dml-where under Q-sym (one Q-IR semantics, QM-18).
+ (define (wide-int? t)
+-  (match t [(list 'int bits u?) (or u? (= bits 64))] [_ #f]))
++  (match t [(list 'int bits u?) (and #f (or u? (= bits 64)))] [_ #f]))
+ 
+ (define (int-range-of t)
+   (match t

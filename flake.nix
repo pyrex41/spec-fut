@@ -48,6 +48,9 @@
         # and q-import with its fixture, which q-compiler --pg-typed (typed PG DDL) and q-render's
         # unit tests read.
         ./compiler/q-render.rkt ./compiler/q-import.rkt ./compiler/test-fixtures/q-import-schema.json
+        # G2-23′: the SQL error-class table (checked; differential postgres, mutant SC-1), read by
+        # q-render.rkt (the SQLSTATEs a statement's savepoint catches).
+        ./compiler/sql-classes.rktd
       ] ++ qNiProject;
       # G2-27: the project non-interference fixture (FG-shaped, synthetic; lane rule) and its untrusted
       # harness. query runs it (check-query.sh step 2b), q-mutants uses it as QM-17's catcher, and
@@ -377,6 +380,8 @@
           # fileFilter and the raco list (its tests read the contract and the q-import fixture); its
           # harness (untrusted), contract and seed (out) and QM-12 are here for tcb-report's existence test.
           ./checks/legacy-audit.rkt ./checks/legacy/contract.json ./checks/legacy/seed.tsv ./checks/mutants/QM-12.patch
+          # G2-23′: sql-classes.rktd's mutant (its differential is check-postgres.sh), for the same test.
+          ./checks/mutants/SC-1.patch
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -496,7 +501,9 @@
         # (NOT IN ignores NULL members), killed on the NULL corpus in both domains,
         # and QM-27 / QM-28 (the no-zero-date-literal and derived-nullability is-null
         # bans), killed by the q-rules units. G2-21′ adds QM-29 (the no-int-slash judgment
-        # disabled), killed by the q-rules units. See checks/check-q-mutants.sh.
+        # disabled), killed by the q-rules units. G2-23′ adds QM-32 (no-div-in-dml disabled)
+        # and QM-33 (unsigned-arith-proved disabled), killed by the q-rules units.
+        # See checks/check-q-mutants.sh.
         q-mutants = check "q-mutants-check" (qcore ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./checks)
@@ -506,13 +513,16 @@
           ./checks/mutants/QM-17.patch
           ./checks/mutants/QM-01.patch ./checks/mutants/QM-02.patch ./checks/mutants/QM-27.patch ./checks/mutants/QM-28.patch
           ./checks/mutants/QM-29.patch
+          ./checks/mutants/QM-32.patch ./checks/mutants/QM-33.patch
         ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
         # G2-21′ (G2-DAG-PG row G2-21′): S0-pg set per session and asserted (a raw initdb session
         # must fail it), Q-conc == PostgreSQL 19 == SQLite on queries.json and the NULL corpus with
         # typed parameters, the typed round trip of the q-import fixture through q-render.rkt
         # (checked; this is its differential), and QM-10p (QM-10′) killed. G2-28′ adds Part L: the
         # legacy audits over checks/legacy/seed.tsv equal the labels, the schema-enforced leg, and
-        # QM-12, QM-12b, LR-M killed. See checks/check-postgres.sh.
+        # QM-12, QM-12b, LR-M killed. G2-23′: the strict corpus (checks/qstrict: PG's error class in
+        # classes(S), equal post-state, savepoints around `continue` statements, 25P02 after a failing
+        # one) and QM-06, QM-15, QM-40p, QM-AX, SC-1 killed. See checks/check-postgres.sh.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
@@ -523,6 +533,10 @@
           # differential), its harness, contract and seed, and QM-12, QM-12b, LR-M (scratch copies).
           ./compiler/legacy.rkt ./checks/legacy-audit.rkt ./checks/legacy/contract.json ./checks/legacy/seed.tsv
           ./checks/mutants/QM-12.patch ./checks/mutants/QM-12b.patch ./checks/mutants/LR-M.patch
+          # G2-23′: the strict corpus, its untrusted harness, and the row's must-fail controls.
+          ./checks/qstrict.rkt ./checks/qstrict/schema.json ./checks/qstrict/corpus.json
+          ./checks/mutants/QM-06.patch ./checks/mutants/QM-15.patch ./checks/mutants/QM-40p.patch
+          ./checks/mutants/SC-1.patch
         ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.

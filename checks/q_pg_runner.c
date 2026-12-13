@@ -125,7 +125,206 @@ static int cmp_str_ptr(const void *a, const void *b) {
   return strcmp(*sa, *sb);
 }
 
+/* Print a result's rows: cells joined by '|', SQL NULL as \N (G2-20), rows sorted by strcmp. */
+static void print_sorted_rows(PGresult *res) {
+  int nrows = PQntuples(res);
+  int ncols = PQnfields(res);
+  char **rows = nrows > 0 ? malloc((size_t)nrows * sizeof(char *)) : NULL;
+  if (nrows > 0 && !rows) die("out of memory");
+  for (int r = 0; r < nrows; r++) {
+    size_t bcap = 256, blen = 0;
+    char *rbuf = malloc(bcap);
+    if (!rbuf) die("out of memory");
+    rbuf[0] = '\0';
+    for (int c = 0; c < ncols; c++) {
+      const char *s = PQgetisnull(res, r, c) ? "\\N" : PQgetvalue(res, r, c);
+      size_t sl = strlen(s);
+      if (blen + sl + 2 > bcap) {
+        bcap = (blen + sl + 2) * 2;
+        rbuf = realloc(rbuf, bcap);
+        if (!rbuf) die("out of memory");
+      }
+      if (c > 0) rbuf[blen++] = '|';
+      memcpy(rbuf + blen, s, sl);
+      blen += sl;
+      rbuf[blen] = '\0';
+    }
+    rows[r] = rbuf;
+  }
+  if (nrows > 1) qsort(rows, (size_t)nrows, sizeof(char *), cmp_str_ptr);
+  for (int i = 0; i < nrows; i++) {
+    puts(rows[i]);
+    free(rows[i]);
+  }
+  free(rows);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * G2-23′: --tx mode, the strict corpus (checks/qstrict.rkt writes the script; q-render.rkt
+ * render-pg-tx renders its STMT lines). One TAB-separated directive per line:
+ *   CASE name                 print "CASE name"; a new case (not aborted)
+ *   EXEC sql                  run sql (autocommit); it must succeed
+ *   SEED sql n p1..pn         run sql with n untyped parameters (\N = NULL); it must succeed
+ *   BEGIN                     start the case's transaction
+ *   STMT i catch pre ok err sql n p1..pn
+ *                             skipped once the case is aborted. Run pre ("-" = none), then sql;
+ *                             on success print "STMT i ok" and run ok; on an error print
+ *                             "STMT i err SQLSTATE CONSTRAINT" (constraint "-" when none), then:
+ *                             SQLSTATE in the comma list catch -> run err and go on; otherwise
+ *                             the op fails: run "SELECT 1" and print "PROBE <its SQLSTATE or ok>"
+ *                             (in an aborted transaction PG answers 25P02), ROLLBACK, print
+ *                             "OUTCOME rollback i", and mark the case aborted
+ *   COMMIT                    unless aborted: COMMIT, print "OUTCOME commit" (or
+ *                             "OUTCOME rollback-at-commit" when PG answers ROLLBACK)
+ *   DUMP table sql            print "TABLE table" and sql's rows (print_sorted_rows)
+ *   END                       print "END"
+ * Parameters are bound with no type (paramTypes NULL): the rendered CAST gives each its type. */
+static void exec_ok(PGconn *conn, const char *sql) {
+  PGresult *res = PQexec(conn, sql);
+  ExecStatusType st = PQresultStatus(res);
+  if (st != PGRES_COMMAND_OK && st != PGRES_TUPLES_OK) {
+    fprintf(stderr, "q_pg_runner --tx: %s failed: %s\n", sql, PQerrorMessage(conn));
+    exit(1);
+  }
+  PQclear(res);
+}
+
+static int split_tabs(char *line, char **toks, int max) {
+  int n = 0;
+  char *p = line;
+  while (p && n < max) {
+    toks[n++] = p;
+    char *tab = strchr(p, '\t');
+    if (tab) {
+      *tab = '\0';
+      p = tab + 1;
+    } else {
+      p = NULL;
+    }
+  }
+  if (p) die("too many fields on a script line");
+  return n;
+}
+
+static PGresult *exec_with_params(PGconn *conn, char **toks, int ntoks, int at) {
+  const char *vals[64];
+  if (ntoks < at + 2) die("malformed statement line");
+  int np = atoi(toks[at + 1]);
+  if (np < 0 || np > 64 || ntoks != at + 2 + np) die("statement parameter count mismatch");
+  for (int i = 0; i < np; i++) vals[i] = strcmp(toks[at + 2 + i], "\\N") == 0 ? NULL : toks[at + 2 + i];
+  return PQexecParams(conn, toks[at], np, NULL, np > 0 ? vals : NULL, NULL, NULL, 0);
+}
+
+static int in_list(const char *list, const char *st) {
+  size_t n = strlen(st);
+  const char *p = list;
+  if (strcmp(list, "-") == 0) return 0;
+  while (*p) {
+    const char *e = strchr(p, ',');
+    size_t len = e ? (size_t)(e - p) : strlen(p);
+    if (len == n && strncmp(p, st, n) == 0) return 1;
+    if (!e) break;
+    p = e + 1;
+  }
+  return 0;
+}
+
+static int run_tx(const char *conninfo, const char *script) {
+  PGconn *conn = PQconnectdb(conninfo);
+  if (PQstatus(conn) != CONNECTION_OK) {
+    fprintf(stderr, "PQconnectdb failed: %s\n", PQerrorMessage(conn));
+    PQfinish(conn);
+    return 1;
+  }
+  assert_s0_pg(conn);
+  FILE *f = fopen(script, "r");
+  if (!f) die("cannot open the --tx script");
+  static char line[65536];
+  int aborted = 0;
+  while (fgets(line, sizeof(line), f)) {
+    size_t nl = strcspn(line, "\r\n");
+    if (line[nl] == '\0' && !feof(f)) die("script line too long");
+    line[nl] = '\0';
+    if (line[0] == '\0') continue;
+    char *toks[80];
+    int n = split_tabs(line, toks, 80);
+    const char *d = toks[0];
+    if (strcmp(d, "CASE") == 0 && n == 2) {
+      printf("CASE %s\n", toks[1]);
+      aborted = 0;
+    } else if (strcmp(d, "EXEC") == 0 && n == 2) {
+      exec_ok(conn, toks[1]);
+    } else if (strcmp(d, "SEED") == 0) {
+      PGresult *res = exec_with_params(conn, toks, n, 1);
+      if (PQresultStatus(res) != PGRES_COMMAND_OK) {
+        fprintf(stderr, "q_pg_runner --tx: seed failed: %s\nSQL: %s\n", PQerrorMessage(conn), toks[1]);
+        exit(1);
+      }
+      PQclear(res);
+    } else if (strcmp(d, "BEGIN") == 0 && n == 1) {
+      exec_ok(conn, "BEGIN");
+    } else if (strcmp(d, "STMT") == 0) {
+      if (n < 8) die("malformed STMT line");
+      if (aborted) continue;
+      const char *i = toks[1], *catch = toks[2], *pre = toks[3], *ok = toks[4], *err = toks[5];
+      if (strcmp(pre, "-") != 0) exec_ok(conn, pre);
+      PGresult *res = exec_with_params(conn, toks, n, 6);
+      ExecStatusType st = PQresultStatus(res);
+      if (st == PGRES_COMMAND_OK || st == PGRES_TUPLES_OK) {
+        printf("STMT %s ok\n", i);
+        PQclear(res);
+        if (strcmp(ok, "-") != 0) exec_ok(conn, ok);
+      } else {
+        const char *state = PQresultErrorField(res, PG_DIAG_SQLSTATE);
+        const char *con = PQresultErrorField(res, PG_DIAG_CONSTRAINT_NAME);
+        char sbuf[8];
+        snprintf(sbuf, sizeof(sbuf), "%s", state ? state : "?????");
+        printf("STMT %s err %s %s\n", i, sbuf, con ? con : "-");
+        PQclear(res);
+        if (in_list(catch, sbuf)) {
+          if (strcmp(err, "-") != 0) exec_ok(conn, err);
+        } else {
+          PGresult *pr = PQexec(conn, "SELECT 1");
+          const char *ps = PQresultStatus(pr) == PGRES_TUPLES_OK ? "ok" : PQresultErrorField(pr, PG_DIAG_SQLSTATE);
+          printf("PROBE %s\n", ps ? ps : "?????");
+          PQclear(pr);
+          exec_ok(conn, "ROLLBACK");
+          printf("OUTCOME rollback %s\n", i);
+          aborted = 1;
+        }
+      }
+    } else if (strcmp(d, "COMMIT") == 0 && n == 1) {
+      if (!aborted) {
+        PGresult *res = PQexec(conn, "COMMIT");
+        if (PQresultStatus(res) != PGRES_COMMAND_OK) {
+          fprintf(stderr, "q_pg_runner --tx: COMMIT failed: %s\n", PQerrorMessage(conn));
+          exit(1);
+        }
+        printf("OUTCOME %s\n", strcmp(PQcmdStatus(res), "COMMIT") == 0 ? "commit" : "rollback-at-commit");
+        PQclear(res);
+      }
+    } else if (strcmp(d, "DUMP") == 0 && n == 3) {
+      PGresult *res = PQexec(conn, toks[2]);
+      if (PQresultStatus(res) != PGRES_TUPLES_OK) {
+        fprintf(stderr, "q_pg_runner --tx: dump failed: %s\n", PQerrorMessage(conn));
+        exit(1);
+      }
+      printf("TABLE %s\n", toks[1]);
+      print_sorted_rows(res);
+      PQclear(res);
+    } else if (strcmp(d, "END") == 0 && n == 1) {
+      puts("END");
+    } else {
+      die("unknown --tx script line");
+    }
+  }
+  fclose(f);
+  PQfinish(conn);
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 4 && strcmp(argv[1], "--tx") == 0) return run_tx(argv[2], argv[3]);
   if (argc != 4) {
     fprintf(stderr, "usage: %s <conninfo> <queries_pg.sql> <plan-file>\n", argv[0]);
     return 2;

@@ -282,9 +282,83 @@ legacy_mutant QM-12b compiler/legacy.rkt 'MISMATCH LR-12 count expected 2 got 3'
 legacy_mutant LR-M compiler/codec-ref.rkt 'MISMATCH LR-11 outcome issue#16: expected refuse got mapped'
 echo "PASS Part L: legacy audits equal the labels for LR-01..12, LR-14, LR-15; schema-enforced leg; QM-12, QM-12b, LR-M killed"
 
+# ---------------------------------------------------------------------------
+# G2-23′ strict corpus (checks/qstrict; G2-DAG-PG row G2-23′): DML error classes with post-state.
+# checks/qstrict.rkt (untrusted harness) renders, from checks/qstrict/{schema,corpus}.json:
+#   schema.sql    q-render typed DDL (__range, __bmp, __date CHECKs) + named PK/UNIQUE/FK;
+#   env.sql       every (class, SQLSTATE) of compiler/sql-classes.rktd raised and caught by its PG
+#                 condition name (env rows deadlock/lock-wait-timeout/statement-timeout included);
+#   script.tsv    per case: reset, seed, BEGIN, the transaction through q-render render-pg-tx
+#                 (SAVEPOINT / RELEASE / ROLLBACK TO around each `continue` statement), COMMIT, dump;
+#   expected.txt  q-interp q-tx under Q-conc: per statement ok or SqlErr(S); "PROBE 25P02" and a
+#                 full rollback after a statement that fails the op (A6); the post-state;
+#   coverage.txt  cases whose declared class is in no statement's S (must be empty).
+# q_pg_runner --tx runs the script (SQLSTATE and constraint name per error); `compare` requires
+# PG's class in classes(S) and every other line equal (outcome, probe, post-state rows).
+# strict_run ROOT DB DIR returns 0 (equal), 1 (a MISMATCH printed) or 2 (harness).
+# ---------------------------------------------------------------------------
+strict_run() {
+  root=$1 db=$2 d=$3 rc=0
+  mkdir -p "$d"
+  (cd "$root" && racket checks/qstrict.rkt render "$SRC/checks/qstrict/schema.json" "$SRC/checks/qstrict/corpus.json" "$d") \
+    > "$d/render.out" 2>&1 || { cat "$d/render.out"; return 2; }
+  cat "$d/render.out"
+  if [ -s "$d/coverage.txt" ]; then cat "$d/coverage.txt"; rc=1; fi
+  psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $db;" || return 2
+  psql -X -q -v ON_ERROR_STOP=1 -d "$db" -f "$d/schema.sql" > "$d/load.log" 2>&1 || { cat "$d/load.log"; return 2; }
+  if ! psql -X -q -v ON_ERROR_STOP=1 -d "$db" -f "$d/env.sql" > "$d/env.log" 2>&1; then
+    echo "MISMATCH env: $(grep -m1 ERROR "$d/env.log")"; rc=1
+  fi
+  "$out/q-pg" --tx "host=$pgsock port=5432 dbname=$db" "$d/script.tsv" > "$d/pg.out" 2> "$d/pg.err" ||
+    { cat "$d/pg.err"; return 2; }
+  crc=0
+  (cd "$root" && racket checks/qstrict.rkt compare "$d/expected.txt" "$d/pg.out") > "$d/compare.out" 2>&1 || crc=$?
+  cat "$d/compare.out"
+  [ $crc -eq 0 ] || { [ $crc -eq 1 ] && rc=1; } || return 2
+  return $rc
+}
+src=0
+strict_run "$SRC" qstrict "$out/qstrict" > "$out/qstrict.out" 2>&1 || src=$?
+cat "$out/qstrict.out"
+[ $src -eq 0 ] || { echo "FAIL postgres: strict corpus (rc=$src)" >&2; exit 1; }
+grep -q '^PROBE 25P02$' "$out/qstrict/pg.out" ||
+  { echo "FAIL postgres: no fail-mode case shows 25P02 on the next statement" >&2; exit 1; }
+grep -q '^STMT [0-9]* err ' "$out/qstrict/pg.out" ||
+  { echo "FAIL postgres: the strict corpus raised no error" >&2; exit 1; }
+echo "PASS strict corpus: $(grep -c '^CASE ' "$out/qstrict/expected.txt") cases equal (PG class in classes(S), equal post-state); $(grep -c '^DO ' "$out/qstrict/env.sql") class SQLSTATEs caught by PG condition name"
+
+# The must-fail controls of the row, each in a scratch copy (patch -F0, exactly its one target
+# file), each killed by the strict corpus with its own signature:
+#   QM-06   q-render casts a literal to varchar(n): PG truncates silently, q-interp says too-long;
+#   QM-15   q-interp models too-long as truncation: PG raises 22001 (and the case's class goes);
+#   QM-40p  q-render drops the savepoint of a `continue` statement: PG answers 25P02 to the next
+#           statement where q-interp continues (QM-40′);
+#   SC-1    compiler/sql-classes.rktd gives dup-key a wrong SQLSTATE: PG's 23505 is in no class.
+strict_mutant() { # ID PATCH TARGET SIGNATURE
+  M="$out/m-$1"
+  mkdir -p "$M"
+  cp -R compiler checks specs "$M/"
+  chmod -R u+w "$M"
+  (cd "$M" && patch -p1 -F0 -N -s < "$SRC/checks/mutants/$2") || { echo "FAIL postgres: $2 does not apply" >&2; exit 1; }
+  [ "$(diff -rq "$SRC/compiler" "$M/compiler"; diff -rq "$SRC/checks" "$M/checks")" = "Files $SRC/$3 and $M/$3 differ" ] ||
+    { echo "FAIL postgres: $2 changed more than $3" >&2; exit 1; }
+  mrc=0
+  strict_run "$M" "qs_$(printf '%s' "$1" | tr 'A-Z-' 'a-z_')" "$M/qs" > "$M/run.out" 2>&1 || mrc=$?
+  grep -E '^(MISMATCH|qstrict)' "$M/run.out" | head -8 | sed "s/^/  $1: /"
+  if [ $mrc -eq 1 ] && grep -Fq -- "$4" "$M/run.out"; then
+    echo "KILLED $1: strict corpus red ($(grep -c '^MISMATCH' "$M/run.out") mismatch line(s))"
+  else
+    echo "FAIL postgres: NOT KILLED $1 (rc=$mrc; signature '$4')" >&2; exit 1
+  fi
+}
+strict_mutant QM-06 QM-06.patch compiler/q-render.rkt '[too_long_fail] STMT 1 err too-long | got: STMT 1 ok'
+strict_mutant QM-15 QM-15.patch compiler/q-interp.rkt '[too_long_fail] STMT 1 ok | got: STMT 1 err 22001 -'
+strict_mutant QM-40p QM-40p.patch compiler/q-render.rkt '[dup_key_savepoint] STMT 3 ok | got: STMT 3 err 25P02 -'
+strict_mutant SC-1 SC-1.patch compiler/sql-classes.rktd 'got: STMT 2 err 23505 item_slot_unique (class #f)'
+
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
-echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy)"
+echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1)"
 unset PGOPTIONS
 
 # ---------------------------------------------------------------------------

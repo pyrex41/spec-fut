@@ -24,22 +24,51 @@
 ;;   char(n), varchar(n) -> varchar(n); tinytext, text, mediumtext, longtext -> text
 ;;   enum         CREATE TYPE <table>__<col>__enum AS ENUM (labels in declaration order)
 ;;   date -> date; datetime(fsp) -> timestamp(fsp); timestamp(fsp) -> timestamptz(fsp); json -> jsonb
-;; plus NOT NULL. Keys, defaults and identity are not rendered here (G2-22b′ unique keys over `__k`,
-;; G2-39′ identity; G3 migration). Collation keys are G2-22b′.
+;; plus NOT NULL. G2-23′ adds CONSTRAINT <col>__bmp CHECK (no character above U+FFFF) on every
+;; utf8mb3 varchar/text column (MySQL 1366, class bad-string) and CONSTRAINT <col>__date CHECK (the
+;; MySQL TIMESTAMP range, UTC) on every timestamp column (1292, class bad-date). Defaults and
+;; identity are not rendered here (G2-39′ identity; G3 migration). Collation keys are G2-22b′.
+;;
+;; Strict DML (G2-23′; G2-DAG-PG row G2-23′; semantics q-interp.rkt q-dml / q-tx):
+;;   render-pg-keys     named PRIMARY KEY, UNIQUE and FOREIGN KEY constraints of a dtable schema, as
+;;                      ALTER TABLE statements (int, decimal and date keys; text keys need the
+;;                      `__k` column of G2-22b′ and are refused)
+;;   render-pg-dml      one insert/update statement: every literal is a parameter cast to the
+;;                      column's PostgreSQL type WITHOUT a length or precision (CAST($n AS varchar),
+;;                      never varchar(n), which truncates silently: QM-06), so the assignment to
+;;                      the column applies PG's own length, rounding and range rules
+;;   render-pg-tx       a transaction script for checks/q_pg_runner.c --tx: around each statement
+;;                      marked `continue` (the op continues after an error: a swallow, or an on arm
+;;                      that is neither fail nor abort) SAVEPOINT before, RELEASE on success, and
+;;                      ROLLBACK TO + RELEASE when the error's SQLSTATE is a statement class of
+;;                      compiler/sql-classes.rktd; any other error, and any error of a `fail`
+;;                      statement, rolls the transaction back (A6, E-7). Without the savepoint the
+;;                      next statement would get 25P02 (QM-40′).
+;;   sql-class-table, pg-error-class   compiler/sql-classes.rktd, read and validated; the class of a
+;;                      PG error (SQLSTATE, constraint name), or #f.
 (require racket/match
          racket/string
          racket/list
+         racket/runtime-path
          "q-schema.rkt"
          (only-in "q-interp.rkt" op-sym assert-concrete-ast! col-index-and-spec join-output-cols
-                  resolve-join-col resolve-single-col parse-project-item)
+                  resolve-join-col resolve-single-col parse-project-item
+                  dcol-name dcol-type dtable-name dtable-cols dtable-primary dtable-uniques dtable-fks)
          (only-in "q-core.rkt" normalize-params infer-q-schema)
-         (only-in "q-import.rkt" imp-table-name imp-table-cols imp-col-name imp-col-type imp-col-nullable?)
+         (only-in "q-import.rkt" imp-table-name imp-table-cols imp-col-name imp-col-type imp-col-nullable?
+                  imp-col-charset)
          (prefix-in store: "store-schema.rkt"))
 
 (provide render-sql-ddl
          render-sql-query
          render-pg-typed-ddl
-         pg-typed-columns)
+         pg-typed-columns
+         render-pg-keys
+         render-pg-dml
+         render-pg-tx
+         sql-class-table
+         pg-error-class
+         stmt-class-sqlstates)
 
 (define q-hi (sub1 (expt 2 63)))
 (define q-lo (- (expt 2 63)))
@@ -445,6 +474,19 @@
     [(list 'json) (values "jsonb" '("jsonb" "jsonb" #f #f #f #f) #f)]
     [_ (error 'q-render "~a.~a: no PostgreSQL rendering for ~s" tname (imp-col-name c) t)]))
 
+;; G2-23′: the bad-string and bad-date CHECKs (suffixes as in compiler/sql-classes.rktd).
+(define (strict-checks c q)
+  (define cname (imp-col-name c))
+  (match (imp-col-type c)
+    [(list 'text (or "varchar" "tinytext" "text" "mediumtext" "longtext") _)
+     #:when (equal? (imp-col-charset c) "utf8mb3")
+     (format " CONSTRAINT ~a CHECK (~a !~~ '[\\U00010000-\\U0010FFFF]')"
+             (pg-ident! (format "~a__bmp" cname) "bmp constraint name") q)]
+    [(list 'timestamp _)
+     (format " CONSTRAINT ~a CHECK (~a BETWEEN '1970-01-01 00:00:01+00' AND '2038-01-19 03:14:07.999999+00')"
+             (pg-ident! (format "~a__date" cname) "date constraint name") q)]
+    [_ ""]))
+
 ;; tables: q-import imp-tables; raw-type: (table-name column-name) -> the source MySQL type string.
 (define (render-pg-typed-ddl tables raw-type)
   (define types
@@ -468,7 +510,8 @@
              [(cdr range) (format " CONSTRAINT ~a CHECK (~a BETWEEN ~a AND ~a)"
                                   (pg-ident! (range-name cname) "range constraint name") q (car range) (cdr range))]
              [else (format " CONSTRAINT ~a CHECK (~a >= ~a)"
-                           (pg-ident! (range-name cname) "range constraint name") q (car range))]))))
+                           (pg-ident! (range-name cname) "range constraint name") q (car range))])
+           (strict-checks c q))))
       (format "CREATE TABLE ~a (\n~a\n);\n" (pg-ident! tname "table name") (string-join defs ",\n"))))
   (string-append (apply string-append types) (apply string-append tbls)))
 
@@ -481,6 +524,148 @@
     (append (list tname (imp-col-name c))
             (for/list ([f facts]) (if f (~a f) "-"))
             (list (if (imp-col-nullable? c) "YES" "NO")))))
+
+;; ---------------------------------------------------------------------------
+;; Strict DML on PostgreSQL (G2-23′)
+;; ---------------------------------------------------------------------------
+(define-runtime-path sql-classes-path "sql-classes.rktd")
+
+;; ((class kind (mysql ...) ((sqlstate suffix) ...)) ...), validated: classes unique, kinds stmt/env,
+;; SQLSTATEs five characters, and no (SQLSTATE, suffix) pair under two classes.
+(define sql-class-table
+  (let ([t (call-with-input-file sql-classes-path read)])
+    (unless (and (list? t)
+                 (andmap (lambda (r)
+                           (match r
+                             [(list (? symbol?) (or 'stmt 'env) (list (? exact-integer?) ...)
+                                    (list (list (? string? st) (or #f (? string?))) ..1))
+                              (andmap (lambda (x) (= (string-length x) 5)) st)]
+                             [_ #f]))
+                         t)
+                 (= (length t) (length (remove-duplicates (map car t))))
+                 (let ([ps (append-map cadddr t)]) (= (length ps) (length (remove-duplicates ps)))))
+      (error 'q-render "malformed compiler/sql-classes.rktd"))
+    t))
+
+(define stmt-class-sqlstates
+  (remove-duplicates (for*/list ([r sql-class-table] #:when (eq? (cadr r) 'stmt) [p (cadddr r)]) (car p))))
+
+;; the class of a PG error, or #f when none or more than one entry matches
+(define (pg-error-class sqlstate conname)
+  (define hits
+    (remove-duplicates
+     (for*/list ([r sql-class-table] [p (cadddr r)]
+                 #:when (and (equal? (car p) sqlstate)
+                             (or (not (cadr p)) (and (string? conname) (string-suffix? conname (cadr p))))))
+       (car r))))
+  (and (= (length hits) 1) (car hits)))
+
+;; the PostgreSQL type a literal is cast to: the column's type with no length, precision or scale
+(define (pg-cast-type t)
+  (match t
+    [(list 'int bits u?) (let ([ty (cadr (assoc (list bits u?) pg-int-types))])
+                           (if (string-prefix? ty "numeric") "numeric" ty))]
+    [(list 'decimal _ _ _) "numeric"]
+    [(list 'text "varchar" _) "varchar"]
+    [(list 'text (or "tinytext" "text" "mediumtext" "longtext") _) "text"]
+    [(list 'date) "date"]
+    [(list 'datetime _) "timestamp"]
+    [(list 'timestamp _) "timestamptz"]
+    [_ (error 'q-render "no strict DML rendering for a ~s column" t)]))
+
+(define (dtable-in schema t)
+  (or (findf (lambda (tb) (equal? (dtable-name tb) t)) schema)
+      (error 'q-render "unknown table ~s" t)))
+(define (dcol-in tb c)
+  (or (findf (lambda (x) (equal? (dcol-name x) c)) (dtable-cols tb))
+      (error 'q-render "~a: unknown column ~s" (dtable-name tb) c)))
+(define (no-text-key! tb cols)
+  (for ([c cols] #:when (eq? (car (dcol-type (dcol-in tb c))) 'text))
+    (error 'q-render "~a: key column ~a is text (collation keys are G2-22b′)" (dtable-name tb) c)))
+(define (ident-list cs) (string-join (for/list ([c cs]) (pg-ident! c "column name")) ", "))
+
+(define (render-pg-keys schema)
+  (string-append*
+   (for/list ([tb schema])
+     (define t (pg-ident! (dtable-name tb) "table name"))
+     (string-append
+      (if (null? (dtable-primary tb))
+          ""
+          (begin (no-text-key! tb (dtable-primary tb))
+                 (format "ALTER TABLE ~a ADD CONSTRAINT ~a PRIMARY KEY (~a);\n" t
+                         (pg-ident! (format "~a__pk" (dtable-name tb)) "key name") (ident-list (dtable-primary tb)))))
+      (string-append*
+       (for/list ([u (dtable-uniques tb)])
+         (no-text-key! tb (cdr u))
+         (format "ALTER TABLE ~a ADD CONSTRAINT ~a UNIQUE (~a);\n" t (pg-ident! (car u) "key name") (ident-list (cdr u)))))
+      (string-append*
+       (for/list ([fk (dtable-fks tb)])
+         (match-define (list name cols rt rcols) fk)
+         (no-text-key! tb cols)
+         (format "ALTER TABLE ~a ADD CONSTRAINT ~a FOREIGN KEY (~a) REFERENCES ~a (~a);\n" t
+                 (pg-ident! name "key name") (ident-list cols) (pg-ident! rt "table name") (ident-list rcols))))))))
+
+;; stmt -> (values sql params); params are strings or 'null, bound untyped (the cast types them).
+(define (render-pg-dml schema stmt)
+  (define params '())
+  (define (param! v)
+    (when (and (string? v) (regexp-match? #rx"[\t\n\r]" v))
+      (error 'q-render "a literal with a tab or newline: ~s" v))
+    (set! params (append params (list v)))
+    (format "$~a" (length params)))
+  (define (lit tb c v)
+    (if (or (string? v) (eq? v 'null))
+        (format "CAST(~a AS ~a)" (param! v) (pg-cast-type (dcol-type (dcol-in tb c))))
+        (error 'q-render "~a.~a: a literal must be a string or null, got ~s" (dtable-name tb) c v)))
+  (define (expr tb c e)
+    (match e
+      ['null "NULL"]
+      [(? exact-integer? n) (render-sql-lit n 'pg)]
+      [(list (app op-sym 'lit) (? string? v)) (lit tb c v)]
+      [(list (app op-sym (and o (or 'add 'sub))) a b)
+       (format "(~a ~a ~a)" (expr tb c a) (if (eq? o 'add) "+" "-") (expr tb c b))]
+      [(? string? r) (begin (dcol-in tb r) (pg-ident! r "column name"))]
+      [_ (error 'q-render "no PostgreSQL rendering for DML expression ~s" e)]))
+  (define sql
+    (match stmt
+      [(list (app op-sym 'insert) t (? list? cs) (? list? vss))
+       (define tb (dtable-in schema t))
+       (format "INSERT INTO ~a (~a) VALUES ~a" (pg-ident! t "table name") (ident-list cs)
+               (string-join (for/list ([vs vss])
+                              (format "(~a)" (string-join (for/list ([c cs] [v vs]) (lit tb c v)) ", ")))
+                            ", "))]
+      [(list (app op-sym 'update) t (list (app op-sym 'where) pred) (list* (app op-sym 'assign) as))
+       (define tb (dtable-in schema t))
+       (format "UPDATE ~a SET ~a WHERE ~a" (pg-ident! t "table name")
+               (string-join (for/list ([a as])
+                              (match-define (list c e) a)
+                              (format "~a = ~a" (pg-ident! c "column name") (expr tb c e)))
+                            ", ")
+               (render-sql-expr pred (hash) 'pg
+                                (lambda (ref)
+                                  (define c (match ref [(? string? s) s] [(list (app op-sym 'col) (? string? s)) s]))
+                                  (dcol-in tb c)
+                                  (pg-ident! c "column name"))))]
+      [_ (error 'q-render "unknown DML statement ~s" stmt)]))
+  (values sql params))
+
+;; prog: ((fail|continue STMT) ...) -> one line per statement for q_pg_runner --tx:
+;;   STMT <i> <catch> <pre> <ok> <err> <sql> <nparams> <param>...   (TAB-separated; "-" = none,
+;;   a NULL parameter is \N). The runner runs pre, then sql; on success ok; on an error whose
+;;   SQLSTATE is in catch, err, and goes on; on any other error it rolls the transaction back.
+(define (render-pg-tx schema prog)
+  (for/list ([step prog] [i (in-naturals 1)])
+    (match-define (list (app op-sym mode) stmt) step)
+    (define-values (sql params) (render-pg-dml schema stmt))
+    (define-values (catch pre ok err)
+      (case mode
+        [(continue) (values (string-join stmt-class-sqlstates ",") "SAVEPOINT q_sp" "RELEASE SAVEPOINT q_sp"
+                            "ROLLBACK TO SAVEPOINT q_sp; RELEASE SAVEPOINT q_sp")]
+        [(fail) (values "-" "-" "-" "-")]
+        [else (error 'q-render "unknown statement mode ~s" mode)]))
+    (string-join (append (list "STMT" (~a i) catch pre ok err sql (~a (length params)))
+                         (for/list ([p params]) (if (eq? p 'null) "\\N" p)))
+                 "\t")))
 
 ;; ---------------------------------------------------------------------------
 ;; Unit Tests (the rendering tests moved from q-core.rkt with the renderer)
@@ -553,9 +738,11 @@
   (check-equal? (col-def "project" "completion") "double precision")
   (check-equal? (col-def "project" "ratio") "real")
   (check-equal? (col-def "issue" "uuid") "varchar(36)")
-  (check-equal? (col-def "issue" "notes") "text")
+  ;; G2-23′: utf8mb3 text carries the bad-string CHECK, timestamp the MySQL TIMESTAMP range (bad-date)
+  (check-equal? (col-def "issue" "notes") "text CONSTRAINT \"notes__bmp\" CHECK (\"notes\" !~ '[\\U00010000-\\U0010FFFF]')")
   (check-equal? (col-def "issue" "created") "timestamp(0)")
-  (check-equal? (col-def "issue" "modified") "timestamptz(0)")
+  (check-equal? (col-def "issue" "modified")
+                "timestamptz(0) CONSTRAINT \"modified__date\" CHECK (\"modified\" BETWEEN '1970-01-01 00:00:01+00' AND '2038-01-19 03:14:07.999999+00')")
   (check-equal? (col-def "issue" "synced_at") "timestamp(6)")
   (check-equal? (col-def "webhook_events" "payload") "jsonb")
   (check-equal? (col-def "jobs" "status") "\"jobs__status__enum\" NOT NULL")

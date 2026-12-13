@@ -1,0 +1,32 @@
+{
+ "source": "synthetic strict-corpus schema for G2-23′ (checks/qstrict); FG-shaped, not the v3 schema (lane rule, G2-DAG §0.8). q-import format; keys are declared in corpus.json",
+ "tables": {
+  "parent": {
+   "columns": [
+    {"name": "id", "type": "int", "nullable": false},
+    {"name": "title", "type": "varchar(8)", "nullable": true}
+   ],
+   "charset": "utf8mb3",
+   "collation": null
+  },
+  "item": {
+   "columns": [
+    {"name": "id", "type": "int", "nullable": false},
+    {"name": "parent_id", "type": "int", "nullable": true},
+    {"name": "slot", "type": "int", "nullable": true},
+    {"name": "qty", "type": "int unsigned", "nullable": false},
+    {"name": "level", "type": "tinyint", "nullable": true},
+    {"name": "name", "type": "varchar(5)", "nullable": true},
+    {"name": "label", "type": "varchar(5)", "nullable": true, "charset": "utf8mb4", "collation": "utf8mb4_unicode_ci"},
+    {"name": "amount", "type": "decimal(5,1)", "nullable": true},
+    {"name": "credit", "type": "decimal(5,1) unsigned", "nullable": true},
+    {"name": "due", "type": "date", "nullable": true},
+    {"name": "seen_at", "type": "timestamp", "nullable": true},
+    {"name": "big", "type": "bigint", "nullable": true},
+    {"name": "note", "type": "text", "nullable": true}
+   ],
+   "charset": "utf8mb3",
+   "collation": null
+  }
+ }
+}

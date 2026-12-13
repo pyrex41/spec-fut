@@ -6,7 +6,9 @@
          "diagnostics.rkt"
          "vc-scope.rkt"
          "q-schema.rkt"
-         (only-in "q-interp.rkt" op-sym resolve-single-col resolve-join-col)
+         (only-in "q-interp.rkt" op-sym resolve-single-col resolve-join-col
+                  dml-eval dml-where dtable-name dtable-cols dcol-name dcol-type)
+         (only-in "q-dom.rkt" make-Q-sym)
          "q-core.rkt")
 
 (provide schema-check
@@ -18,7 +20,10 @@
          check-query
          q-rules
          derive-query
-         check-query-policy)
+         check-query-policy
+         no-div-in-dml
+         unsigned-arith-proved
+         check-dml-policy)
 
 (define fixed-scopes '("public" "analytics" "admin"))
 
@@ -177,8 +182,115 @@
 (define (check-query-policy scope ast schema params)
   (term-value (expect (derive-query #t (list 'check-query scope ast schema params) 32) 'q-verified)))
 
+;; ---------------------------------------------------------------------------
+;; DML judgments (G2-23′; G2-DESIGN §3.6 "1365, 1690 statically excluded", §6.2; Critic C14).
+;; Statements are q-interp.rkt's q-dml forms over a dtable schema. Insert cells are literals, so
+;; only an update's WHERE and assign values are expressions.
+;; ---------------------------------------------------------------------------
+(define (reject-dml rule stmt msg)
+  (parameterize ([current-stage "dml-sequent"] [current-rule rule] [current-expr (~s stmt)])
+    (raise-diagnostic msg)))
+
+(define (dml-exprs stmt)
+  (match stmt
+    [(list (app op-sym 'update) _ (list _ pred) (list* _ as))
+     (cons pred (for/list ([a as]) (if (and (list? a) (= (length a) 2)) (cadr a) a)))]
+    [_ '()]))
+
+;; f on every compound expression node, outside (lit "...")
+(define (walk-exprs f x)
+  (match x
+    [(list (app op-sym 'lit) _) (void)]
+    [(? list?) (f x) (for ([y x]) (walk-exprs f y))]
+    [_ (void)]))
+
+;; Rule:No-Div-In-DML (QM-32). Division by zero in a DML expression is an evaluation error (MySQL
+;; 1365 under ERROR_FOR_DIVISION_BY_ZERO, PG 22012) that no column CHECK models, so the class is
+;; made unreachable: a division form (/ div mod %) in an update's WHERE or assign values is rejected.
+(define (div-form? x) (and (pair? x) (memq (op-sym (car x)) '(/ div mod %)) #t))
+
+(define-rule (no-div-in-dml G recur) (list 'no-div-in-dml stmt) ()
+  => (begin
+       (for ([e (dml-exprs stmt)])
+         (walk-exprs (lambda (x)
+                       (when (div-form? x)
+                         (reject-dml "no-div-in-dml" stmt
+                                     (format "division in a DML expression: ~s (MySQL 1365; DML has no division)" x))))
+                     e))
+       (term 'dml-div-ok #t)))
+
+;; Rule:Unsigned-Arith-Proved (QM-33). MySQL raises 1690, an expression error and not a column
+;; CHECK, when unsigned or BIGINT arithmetic leaves its range (PG gives 22003 or a __range CHECK
+;; instead). So each add/sub in an assign value whose target column, or a column operand, is
+;; unsigned or 64-bit must be proved inside the target column's range for every row the WHERE
+;; selects: Rosette/Z3 over one symbolic row, each int column ranging over its type (a NULL operand
+;; gives NULL, never an error, so only non-NULL cells are quantified). The evaluation is q-interp's
+;; dml-eval and dml-where under Q-sym (one Q-IR semantics, QM-18).
+(define (wide-int? t)
+  (match t [(list 'int bits u?) (or u? (= bits 64))] [_ #f]))
+
+(define (int-range-of t)
+  (match t
+    [(list 'int bits #t) (values 0 (sub1 (expt 2 bits)))]
+    [(list 'int bits #f) (values (- (expt 2 (sub1 bits))) (sub1 (expt 2 (sub1 bits))))]))
+
+(define (prove-in-range! stmt tb pred node target)
+  (unless (and (pair? target) (eq? (car target) 'int))
+    (reject-dml "unsigned-arith-proved" stmt (format "arithmetic ~s into a non-integer column" node)))
+  (define-values (lo hi) (int-range-of target))
+  (define-values (row dom)
+    (for/lists (r d) ([c (dtable-cols tb)])
+      (match (dcol-type c)
+        [(list 'int _ _)
+         (define-symbolic* v integer?)
+         (define-values (l h) (int-range-of (dcol-type c)))
+         (values v (&& (<= l v) (<= v h)))]
+        [_ (values 'null #t)])))
+  (define D (make-Q-sym 0))
+  (define result
+    (fresh-vc
+     (verify (begin (assume (apply && dom))
+                    (assume (dml-where D tb pred row))
+                    (let ([v (dml-eval tb node row)])
+                      (assert (&& (<= lo v) (<= v hi))))))))
+  (unless (unsat? result)
+    (reject-dml "unsigned-arith-proved" stmt
+                (format "~s is not proved inside [~a, ~a] under the WHERE (MySQL 1690)" node lo hi))))
+
+(define-rule (unsigned-arith-proved G recur) (list 'unsigned-arith-proved stmt schema) ()
+  => (begin
+       (match stmt
+         [(list (app op-sym 'update) t (list _ pred) (list* _ as))
+          (define tb (findf (lambda (x) (equal? (dtable-name x) t)) schema))
+          (unless tb (reject-dml "unsigned-arith-proved" stmt (format "unknown table ~s" t)))
+          (define (col-type c)
+            (let ([d (and (string? c) (findf (lambda (x) (equal? (dcol-name x) c)) (dtable-cols tb)))])
+              (and d (dcol-type d))))
+          (for ([a as])
+            (match-define (list c e) a)
+            (define target (col-type c))
+            (walk-exprs (lambda (x)
+                          (match x
+                            [(list (app op-sym (or 'add 'sub)) l r)
+                             (when (or (wide-int? target) (wide-int? (col-type l)) (wide-int? (col-type r)))
+                               (prove-in-range! stmt tb pred x target))]
+                            [_ (void)]))
+                        e))]
+         [_ (void)])
+       (term 'dml-arith-ok #t)))
+
+(define-rule (check-dml G recur) (list 'check-dml stmt schema)
+  ([_d <- G (list 'no-div-in-dml stmt) 'dml-div-ok]
+   [_a <- G (list 'unsigned-arith-proved stmt schema) 'dml-arith-ok])
+  => (term 'dml-verified #t))
+
+(define derive-dml (make-judgment (list check-dml no-div-in-dml unsigned-arith-proved)))
+
+(define (check-dml-policy stmt schema)
+  (term-value (expect (derive-dml #t (list 'check-dml stmt schema) 8) 'dml-verified)))
+
 (module+ test
-  (require rackunit racket/runtime-path)
+  (require rackunit racket/runtime-path (only-in "q-interp.rkt" dtable dcol))
   (define-runtime-path schema-path "../specs/q-schema.json")
   (define s (load-q-schema schema-path))
   (define tparams '(("tenant_id" "int")))
@@ -349,4 +461,33 @@
     (check-equal? (rule-of "admin" '(project ("id") (filter (> "/" 1) (filter (= ("/" "owner" 3) 0) (scan "items")))))
                   "no-int-slash"))
   (test-case "QM-29 twin: a query with no `/` form is not this rule's"
-    (check-equal? (rule-of "admin" '(filter (= "score" 2) (scan "items"))) 'pass)))
+    (check-equal? (rule-of "admin" '(filter (= "score" 2) (scan "items"))) 'pass))
+
+  ;; 13. G2-23′ DML judgments over a dtable schema (q-interp.rkt): qty int unsigned, big bigint.
+  (define dsch
+    (list (dtable "item" (list (dcol "id" '(int 32 #f) #f #f) (dcol "qty" '(int 32 #t) #f #f)
+                               (dcol "level" '(int 8 #f) #t #f) (dcol "big" '(int 64 #f) #t #f))
+                  '("id") '() '())))
+  (define (dml-rule-of stmt)
+    (with-handlers ([exn:diagnostic? (lambda (e) (hash-ref (exn:diagnostic-payload e) 'rule))])
+      (check-dml-policy stmt dsch)
+      'pass))
+  ;; QM-32: a division form in an update's assign value or WHERE is rejected by no-div-in-dml
+  ;; (not by no-int-slash, which judges queries; `div` and `mod` are no query rule's).
+  (test-case "QM-32 division in a DML expression rejected by no-div-in-dml"
+    (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("level" (div "level" 2))))) "no-div-in-dml")
+    (check-equal? (dml-rule-of '(update "item" (where (= (mod "id" 2) 0)) (assign ("level" 1)))) "no-div-in-dml")
+    (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("qty" (/ "qty" 2))))) "no-div-in-dml"))
+  (test-case "QM-32 twin: a DML statement with no division is not this rule's"
+    (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("level" (add "level" 1))))) 'pass)
+    (check-equal? (dml-rule-of '(insert "item" ("id" "qty") (("1" "div")))) 'pass))
+  ;; QM-33: unsigned or BIGINT arithmetic the WHERE does not bound is rejected.
+  (test-case "QM-33 unproved unsigned or BIGINT arithmetic rejected by unsigned-arith-proved"
+    (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("qty" (sub "qty" 1))))) "unsigned-arith-proved")
+    (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("big" (add "big" 1))))) "unsigned-arith-proved")
+    (check-equal? (dml-rule-of '(update "item" (where (< "qty" 10)) (assign ("level" (add "qty" 200))))) "unsigned-arith-proved"))
+  (test-case "QM-33 twin: arithmetic the WHERE bounds is accepted"
+    (check-equal? (dml-rule-of '(update "item" (where (>= "qty" 1)) (assign ("qty" (sub "qty" 1))))) 'pass)
+    (check-equal? (dml-rule-of '(update "item" (where (and (= "id" 1) (< "qty" 100))) (assign ("qty" (add "qty" 1))))) 'pass)
+    (check-equal? (dml-rule-of '(update "item" (where (< "big" 0)) (assign ("big" (add "big" 1))))) 'pass)
+    (check-equal? (dml-rule-of '(update "item" (where (< "qty" 10)) (assign ("level" (add "qty" 100))))) 'pass)))

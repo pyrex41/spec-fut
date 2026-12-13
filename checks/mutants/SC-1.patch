@@ -1,0 +1,17 @@
+SC-1 (G2-DAG-PG row G2-23′, must-fail control 5): a class table row with a wrong SQLSTATE
+(compiler/sql-classes.rktd: dup-key given 23P01, exclusion_violation, instead of 23505). Killed by
+the strict corpus in checks/check-postgres.sh: PG's 23505 on the dup-key rows maps to no class
+(not in classes(S)), and the statement's savepoint no longer catches it, so the transaction rolls
+back and the post-state differs. Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/sql-classes.rktd
++++ b/compiler/sql-classes.rktd
+@@ -15,7 +15,7 @@
+  (not-null          stmt (1048 1364) (("23502" #f)))
+  (out-of-range      stmt (1264)      (("22003" #f) ("23514" "__range")))
+  (bad-date          stmt (1292)      (("22007" #f) ("22008" #f) ("23514" "__date")))
+- (dup-key           stmt (1062)      (("23505" #f)))
++ (dup-key           stmt (1062)      (("23P01" #f)))
+  (fk-missing        stmt (1452)      (("23503" #f)))
+  (bad-string        stmt (1366)      (("23514" "__bmp")))
+  (bad-param         stmt (1525)      (("22P02" #f)))

@@ -1,0 +1,17 @@
+QM-15 (G2-DAG-PG row G2-23′; G2-DESIGN §6.4): too-long modelled as silent truncation
+(compiler/q-interp.rkt dml-coerce, varchar: a value past n characters is cut to n instead of
+SqlErr(too-long)). Killed by the strict corpus in checks/check-postgres.sh: PG raises 22001 where
+q-interp now says ok (case too_long_fail), and the cases declaring too-long lose it from S.
+Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -506,7 +506,7 @@
+             [(equal? kind "varchar")
+              (cond [(<= (string-length v) n) v]
+                    [(regexp-match? #px"^ *$" (substring v n)) (substring v 0 n)]
+-                   [else #f])]
++                   [else (substring v 0 n)])]
+             [(assoc kind text-byte-limits)
+              (if (<= (bytes-length (string->bytes/utf-8 v)) (cdr (assoc kind text-byte-limits))) v
+                  (refuse "~a: ~a past its byte limit is not modelled on PG" who kind))]

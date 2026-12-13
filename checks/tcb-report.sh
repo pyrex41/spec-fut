@@ -277,6 +277,18 @@
 # QM-12b and LR-M are killed there too). Its 3VL runs in q-interp (q-dom run-q-conc); its keys are
 # q-coll's coll-key. checks/legacy-audit.rkt is `untrusted`; the contract and seed are `out`.
 # TCB-K and TCB-Q do not move.
+# G2-23′ (G2-DAG-PG row G2-23′): DML error classes with post-state on PG. Trusted-q growth is
+# q-interp.rkt's concrete DML (q-dml: insert/update with set-valued SqlErr over the strict-mode
+# preconditions, statement atomicity, key and FK checks; q-tx: fail / continue transactions, A6),
+# the meaning the strict corpus compares PG against (+207 code lines, 1427 -> 1634, within the 25%
+# ratchet and TCB-Q <= 2000). compiler/sql-classes.rktd (class -> MySQL codes, PG SQLSTATE and
+# constraint suffix) is `checked`: differential checks/check-postgres.sh (the strict corpus
+# checks/qstrict and the env rows against PG's condition names), mutant checks/mutants/SC-1.patch.
+# q-render.rkt (checked, unchanged row) gains the __bmp/__date CHECKs, named keys, DML rendering
+# and the savepoint transaction script, with new mutants QM-06 and QM-40p killed by the same
+# differential. q-rules.rkt (support-q) gains no-div-in-dml (QM-32) and unsigned-arith-proved
+# (QM-33). checks/qstrict.rkt is an untrusted harness (like pg-typed-diff.rkt); the corpus
+# checks/qstrict/*.json is test input (`out`).
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
@@ -392,6 +404,7 @@ checked lang/shen/sir-eval/machine.shen compiler/lang/g2s-kx.rkt checks/mutants/
 checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
 checked compiler/q-render.rkt checks/check-postgres.sh checks/mutants/QM-10p.patch
 checked compiler/legacy.rkt checks/check-postgres.sh checks/mutants/QM-12.patch
+checked compiler/sql-classes.rktd checks/check-postgres.sh checks/mutants/SC-1.patch
 support compiler/sequent.rkt 59
 support compiler/kir-rules.rkt 40
 support compiler/protocol-rules.rkt 41

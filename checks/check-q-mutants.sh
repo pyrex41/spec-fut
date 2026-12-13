@@ -57,7 +57,8 @@
 # q-interp.rkt, must be killed by nsym and nconc; QM-27 (no-zero-date-literal
 # disabled, q-rules.rkt) and QM-28 (left-join NULL-extension not derived, so the
 # is-null ban reads a base column, q-core.rkt) by the q-rules units. G2-21′: QM-29
-# (no-int-slash disabled, q-rules.rkt) by the q-rules units.
+# (no-int-slash disabled, q-rules.rkt) by the q-rules units. G2-23′: QM-32 (no-div-in-dml
+# disabled) and QM-33 (unsigned-arith-proved disabled), q-rules.rkt, by the q-rules units.
 # QM-00 (`and` as `or` in q-interp.rkt) must be killed in BOTH domains: qc_sym
 # (Q-sym) and conc (Q-conc) fire independently. (The `query` check's unit tests,
 # step 1, also fail on it, in q-core.rkt tests 1 and 5; the check owner's
@@ -237,6 +238,11 @@ one() {
     # G2-21′: the no-int-slash judgment disabled (q-rules.rkt); the `/` query falls to typing.
     patched_tree QM-29 QM-29.patch
     RULES_SIG=QM-29 verdict QM-29 "$T" rules -- qc_sym conc gate nsym nconc;;
+  QM-32|QM-33)
+    # G2-23′: the DML judgments no-div-in-dml (QM-32) and unsigned-arith-proved (QM-33) disabled
+    # (q-rules.rkt); no query is a DML statement, so every query property must hold.
+    patched_tree "$id" "$id.patch"
+    RULES_SIG=$id verdict "$id" "$T" rules -- qc_sym conc gate nsym nconc;;
   QM-28)
     # The typing mutant also makes q-compiler reject checks/qnull's anti_join, so
     # nsym is not a must-hold here.
@@ -307,7 +313,7 @@ echo "base SQLite answers (NULL corpus): $(grep -c '^CASE ' "$W/nsqlite.out") ca
 
 overall=0
 summary=""
-for id in base QM-00 QM-18 QM-17 QM-01 QM-02 QM-27 QM-28 QM-29 qnoop; do
+for id in base QM-00 QM-18 QM-17 QM-01 QM-02 QM-27 QM-28 QM-29 QM-32 QM-33 qnoop; do
   echo "== $id"
   t0=$(date +%s)
   rc=0
@@ -330,6 +336,6 @@ for id in base QM-00 QM-18 QM-17 QM-01 QM-02 QM-27 QM-28 QM-29 qnoop; do
 $line (${secs}s)"
 done
 echo "== q-mutants summary$summary"
-if [ $overall -eq 0 ]; then echo "PASS q-mutants: QM-00 killed in both domains (Q-sym and Q-conc), QM-18 killed by the single-semantics gate, QM-17 killed by project non-interference (ni), QM-01 and QM-02 killed on the NULL corpus in both domains, QM-27, QM-28 and QM-29 killed by the q-rules units; qnoop not killed"
+if [ $overall -eq 0 ]; then echo "PASS q-mutants: QM-00 killed in both domains (Q-sym and Q-conc), QM-18 killed by the single-semantics gate, QM-17 killed by project non-interference (ni), QM-01 and QM-02 killed on the NULL corpus in both domains, QM-27, QM-28, QM-29, QM-32 and QM-33 killed by the q-rules units; qnoop not killed"
 else echo "FAIL q-mutants"; fi
 exit $overall

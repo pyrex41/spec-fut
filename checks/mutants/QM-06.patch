@@ -1,0 +1,17 @@
+QM-06 (G2-DAG-PG row G2-23′; G2-DESIGN §3.6 "never CAST(... AS varchar(n)) in PG", §6.4): the strict
+DML renderer casts a varchar literal to varchar(n) (compiler/q-render.rkt pg-cast-type), and an
+explicit cast to varchar(n) truncates silently. Killed by the strict corpus in
+checks/check-postgres.sh: PG stores 'abcde' where q-interp gives SqlErr(too-long) (case
+too_long_fail). Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -566,7 +566,7 @@
+     [(list 'int bits u?) (let ([ty (cadr (assoc (list bits u?) pg-int-types))])
+                            (if (string-prefix? ty "numeric") "numeric" ty))]
+     [(list 'decimal _ _ _) "numeric"]
+-    [(list 'text "varchar" _) "varchar"]
++    [(list 'text "varchar" n) (format "varchar(~a)" n)]
+     [(list 'text (or "tinytext" "text" "mediumtext" "longtext") _) "text"]
+     [(list 'date) "date"]
+     [(list 'datetime _) "timestamp"]

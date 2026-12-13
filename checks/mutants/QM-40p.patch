@@ -1,0 +1,19 @@
+QM-40′ (G2-DAG-PG row G2-23′; Critic C5, A6, E-7): continuing after an error in a transaction
+with no savepoint is accepted (compiler/q-render.rkt render-pg-tx: a `continue` statement gets no
+SAVEPOINT / RELEASE / ROLLBACK TO). Killed by the strict corpus in checks/check-postgres.sh: after
+the dup-key of case dup_key_savepoint PG answers 25P02 to the next statement, where q-interp
+continues. File name QM-40p.patch (no prime in file names). Applied in a scratch copy by
+check-postgres.sh.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -659,8 +659,7 @@
+     (define-values (sql params) (render-pg-dml schema stmt))
+     (define-values (catch pre ok err)
+       (case mode
+-        [(continue) (values (string-join stmt-class-sqlstates ",") "SAVEPOINT q_sp" "RELEASE SAVEPOINT q_sp"
+-                            "ROLLBACK TO SAVEPOINT q_sp; RELEASE SAVEPOINT q_sp")]
++        [(continue) (values (string-join stmt-class-sqlstates ",") "-" "-" "-")]
+         [(fail) (values "-" "-" "-" "-")]
+         [else (error 'q-render "unknown statement mode ~s" mode)]))
+     (string-join (append (list "STMT" (~a i) catch pre ok err sql (~a (length params)))

@@ -1,0 +1,16 @@
+QM-32 (G2-DAG-PG row G2-23′; G2-DAG G2-23, Critic C14): the `no-div-in-dml` judgment disabled
+(compiler/q-rules.rkt: div-form? never holds). Caught by the q-rules unit "QM-32 division in a DML
+expression rejected by no-div-in-dml": the statements then pass. Run by checks/check-q-mutants.sh
+(catcher `rules`, signature QM-32).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -207,7 +207,7 @@
+ ;; Rule:No-Div-In-DML (QM-32). Division by zero in a DML expression is an evaluation error (MySQL
+ ;; 1365 under ERROR_FOR_DIVISION_BY_ZERO, PG 22012) that no column CHECK models, so the class is
+ ;; made unreachable: a division form (/ div mod %) in an update's WHERE or assign values is rejected.
+-(define (div-form? x) (and (pair? x) (memq (op-sym (car x)) '(/ div mod %)) #t))
++(define (div-form? x) (and #f (pair? x) (memq (op-sym (car x)) '(/ div mod %)) #t))
+ 
+ (define-rule (no-div-in-dml G recur) (list 'no-div-in-dml stmt) ()
+   => (begin

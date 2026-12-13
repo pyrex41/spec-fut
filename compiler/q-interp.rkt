@@ -71,7 +71,13 @@
          tuple-key=?
          tuple-equal?
          sql-null?
-         q-interp)
+         q-interp
+         (struct-out dcol)
+         (struct-out dtable)
+         dml-eval
+         dml-where
+         q-dml
+         q-tx)
 
 (current-bitwidth #f)
 
@@ -378,3 +384,274 @@
        (values (if support-only? all-rows (dedupe all-rows btypes)) bcols)]))
   (define-values (rows _cols) (go q db schema))
   rows)
+
+;; ---------------------------------------------------------------------------
+;; DML with strict-mode outcomes (G2-23′; G2-DAG-PG row G2-23′, G2-DESIGN §3.6, Critic C5)
+;; ---------------------------------------------------------------------------
+;; Concrete only in G2-23′: no Q-sym proof is stated over a DML statement yet (the op elaborator
+;; G2-34 and sir-eval G2S-06′a consume it). The WHERE predicate is eval-pred above, under the
+;; caller's domain; q-rules' unsigned-arith-proved runs dml-eval and dml-where under Q-sym.
+;; A table is a dtable of typed columns (dcol): type is q-import's type term ((int bits unsigned?),
+;; (decimal p s unsigned?), (text kind len), (date), (datetime fsp), (timestamp fsp), ...); keys are
+;; the primary key, named unique keys ((name . cols) ...) and named foreign keys
+;; ((name cols ref-table ref-cols) ...).
+;; A written value is a literal under the column type (DECIDE: emulated prepares inline literals):
+;; a string, SQL NULL, or an exact integer from arithmetic. Coercion gives the stored value or the
+;; set of violated classes (compiler/sql-classes.rktd, kind stmt):
+;;   NULL          not-null on a NOT NULL column; a column an insert does not list is NULL (no
+;;                 defaults before G2-39′; MySQL 1364 is class not-null, E-4)
+;;   int family    [+-]digits in the MySQL type's range, else out-of-range; no digit: bad-param
+;;   decimal(p,s)  [+-]digits[.digits], rounded half away from zero to s places, then |v| < 10^(p-s)
+;;                 and v >= 0 when unsigned, else out-of-range; no digit: bad-param
+;;   varchar(n)    at most n characters; longer is too-long unless every character past n is a
+;;                 space, which is cut (MySQL note 1265; PG's varchar rule); on utf8mb3 a character
+;;                 above U+FFFF is bad-string. Both may hold
+;;   *text         any length up to the kind's byte limit (past it: refused, PG text has none)
+;;   date          YYYY-MM-DD, a Gregorian date with year >= 1, else bad-date; datetime/timestamp
+;;                 YYYY-MM-DD HH:MM:SS, hour <= 23, and for timestamp the MySQL range
+;;                 1970-01-01 00:00:01 .. 2038-01-19 03:14:07 (UTC, S0), else bad-date; no digit:
+;;                 bad-date
+;; Anything else is REFUSED (raise), never given a meaning: latin1 text, char(n), bool, enum, float
+;; and json columns, and spellings the engines read differently (spaces, 'NaN', 'today', hour 24,
+;; second 60, exponents).
+;; A statement (q-dml) is atomic: SqlErr(S), S the classes violated over all its rows and columns
+;; (which one an engine reports is not modelled), and nothing written; else Ok and the new
+;; database. dup-key: two rows agree on every cell of the primary or a unique key, none NULL.
+;; fk-missing: a written row's foreign-key cells are all non-NULL and no parent row matches.
+;;   (insert T (C ...) ((V ...) ...))
+;;   (update T (where P) (assign (C E) ...))   E: (lit "s") | null | integer | column | (add E E)
+;;                                                | (sub E E); arithmetic on int-family values only
+;; An update may not assign a primary, unique or referenced column (the engines check uniqueness
+;; row by row, in an order neither defines): refused. Key columns of text type need collation
+;; keys (G2-22b′): refused.
+;; A transaction (q-tx) runs statements in order, each marked fail or continue (A6, E-7): after an
+;; SqlErr, `continue` (a swallow, or an on arm that is neither fail nor abort) keeps the statement
+;; post-state (the statement wrote nothing) and goes on; `fail` ends the op and rolls the whole
+;; transaction back.
+(struct dcol (name type nullable? charset) #:transparent)
+(struct dtable (name cols primary uniques fks) #:transparent)
+
+(define (refuse fmt . args)
+  (raise-user-error 'q-dml (apply format fmt args)))
+
+(define (dtable-of schema t)
+  (or (for/first ([tb schema] #:when (equal? (dtable-name tb) t)) tb)
+      (refuse "unknown table ~s" t)))
+
+(define (dcol-pos tb c)
+  (or (for/first ([x (dtable-cols tb)] [i (in-naturals)] #:when (equal? (dcol-name x) c)) i)
+      (refuse "~a: unknown column ~s" (dtable-name tb) c)))
+
+(define (dcol-of tb c) (list-ref (dtable-cols tb) (dcol-pos tb c)))
+
+(define (no-digit? s) (not (regexp-match? #px"[0-9]" s)))
+(define engine-words #px"(?i:nan|inf|epoch|now|today|tomorrow|yesterday|allballs)")
+
+(define (decimal-literal s)
+  (define m (regexp-match #px"^([+-]?)([0-9]*)(?:\\.([0-9]*))?$" s))
+  (and m (not (no-digit? s))
+       (let* ([ip (caddr m)] [fp (or (cadddr m) "")]
+              [mag (+ (if (equal? ip "") 0 (string->number ip 10))
+                      (if (equal? fp "") 0 (/ (string->number fp 10) (expt 10 (string-length fp)))))])
+         (if (equal? (cadr m) "-") (- mag) mag))))
+
+(define (round-half-away x s)
+  (define k (expt 10 s))
+  (define r (floor (+ (* (abs x) k) 1/2)))
+  (/ (if (negative? x) (- r) r) k))
+
+(define (leap? y) (and (zero? (modulo y 4)) (or (not (zero? (modulo y 100))) (zero? (modulo y 400)))))
+(define (ymd-ok? y m d)
+  (and (>= y 1) (<= 1 m 12)
+       (<= 1 d (case m [(2) (if (leap? y) 29 28)] [(4 6 9 11) 30] [else 31]))))
+
+(define text-byte-limits
+  '(("tinytext" . 255) ("text" . 65535) ("mediumtext" . 16777215) ("longtext" . 4294967295)))
+
+;; column, value -> (cons 'ok stored) | (cons 'err classes)
+(define (dml-coerce col v)
+  (define t (dcol-type col))
+  (define who (dcol-name col))
+  (define (err . cs) (cons 'err cs))
+  (define (lit!) (unless (string? v) (refuse "~a: a ~s value must be a literal string, got ~s" who t v)))
+  (define (spelling!) (refuse "~a: literal ~s is outside the modelled spellings for ~s" who v t))
+  (cond
+    [(sql-null? v) (if (dcol-nullable? col) (cons 'ok 'null) (err 'not-null))]
+    [(and (string? v) (not (eq? (car t) 'text)) (regexp-match? engine-words v)) (spelling!)]
+    [else
+     (match t
+       [(list 'int bits u?)
+        (define n (cond [(exact-integer? v) v]
+                        [(and (string? v) (regexp-match? #px"^[+-]?[0-9]+$" v)) (string->number v 10)]
+                        [(and (string? v) (no-digit? v)) #f]
+                        [else (spelling!)]))
+        (define lo (if u? 0 (- (expt 2 (sub1 bits)))))
+        (define hi (if u? (sub1 (expt 2 bits)) (sub1 (expt 2 (sub1 bits)))))
+        (cond [(not n) (err 'bad-param)] [(<= lo n hi) (cons 'ok n)] [else (err 'out-of-range)])]
+       [(list 'decimal p s u?)
+        (lit!)
+        (define x (decimal-literal v))
+        (cond [x (define r (round-half-away x s))
+                 (if (or (>= (abs r) (expt 10 (- p s))) (and u? (negative? r))) (err 'out-of-range) (cons 'ok r))]
+              [(no-digit? v) (err 'bad-param)]
+              [else (spelling!)])]
+       [(list 'text kind n)
+        (lit!)
+        (define cs (dcol-charset col))
+        (unless (member cs '("utf8mb3" "utf8mb4")) (refuse "~a: text writes on charset ~a are not modelled" who cs))
+        (when (regexp-match? #rx"\0" v) (refuse "~a: NUL in a text literal" who))
+        (define bad-string? (and (equal? cs "utf8mb3") (for/or ([ch (in-string v)]) (> (char->integer ch) #xFFFF))))
+        (define stored
+          (cond
+            [(equal? kind "varchar")
+             (cond [(<= (string-length v) n) v]
+                   [(regexp-match? #px"^ *$" (substring v n)) (substring v 0 n)]
+                   [else #f])]
+            [(assoc kind text-byte-limits)
+             (if (<= (bytes-length (string->bytes/utf-8 v)) (cdr (assoc kind text-byte-limits))) v
+                 (refuse "~a: ~a past its byte limit is not modelled on PG" who kind))]
+            [else (refuse "~a: ~a(n) writes are not modelled (MySQL CHAR strips trailing spaces)" who kind)]))
+        (define cls (append (if stored '() '(too-long)) (if bad-string? '(bad-string) '())))
+        (if (null? cls) (cons 'ok stored) (apply err cls))]
+       [(list 'date)
+        (lit!)
+        (define m (regexp-match #px"^([0-9]{4})-([0-9]{2})-([0-9]{2})$" v))
+        (cond [m (if (apply ymd-ok? (map string->number (cdr m))) (cons 'ok v) (err 'bad-date))]
+              [(no-digit? v) (err 'bad-date)]
+              [else (spelling!)])]
+       [(list (and k (or 'datetime 'timestamp)) _fsp)
+        (lit!)
+        (define m (regexp-match #px"^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$" v))
+        (cond
+          [m (match-define (list y mo d h mi sec) (map string->number (cdr m)))
+             (when (or (= h 24) (= sec 60)) (spelling!))
+             (if (and (ymd-ok? y mo d) (<= h 23) (<= mi 59) (<= sec 59)
+                      (or (eq? k 'datetime)
+                          (and (string<=? "1970-01-01 00:00:01" v) (string<=? v "2038-01-19 03:14:07"))))
+                 (cons 'ok v)
+                 (err 'bad-date))]
+          [(no-digit? v) (err 'bad-date)]
+          [else (spelling!)])]
+       [_ (refuse "~a: writes to a ~s column are not modelled" who t)])]))
+
+(define (key-cells tb row cols)
+  (for/list ([c cols])
+    (define i (dcol-pos tb c))
+    (when (eq? (car (dcol-type (list-ref (dtable-cols tb) i))) 'text)
+      (refuse "~a: key column ~a is text (collation keys are G2-22b′)" (dtable-name tb) c))
+    (list-ref row i)))
+
+(define (dup-key? tb rows)
+  (for/or ([k (cons (dtable-primary tb) (map cdr (dtable-uniques tb)))] #:when (pair? k))
+    (let loop ([seen '()] [rs rows])
+      (cond [(null? rs) #f]
+            [else (define ks (key-cells tb (car rs) k))
+                  (cond [(ormap sql-null? ks) (loop seen (cdr rs))]
+                        [(member ks seen) #t]
+                        [else (loop (cons ks seen) (cdr rs))])]))))
+
+;; db: the statement's post-state candidate (a parent may be the table itself)
+(define (fk-missing? schema db tb written)
+  (for*/or ([fk (dtable-fks tb)] [r written])
+    (match-define (list _name cols rt rcols) fk)
+    (define vals (key-cells tb r cols))
+    (define ptb (dtable-of schema rt))
+    (and (not (ormap sql-null? vals))
+         (not (for/or ([pr (hash-ref db rt '())]) (equal? (key-cells ptb pr rcols) vals))))))
+
+(define (referenced? schema t c)
+  (for*/or ([tb schema] [fk (dtable-fks tb)])
+    (and (equal? (caddr fk) t) (member c (cadddr fk)) #t)))
+
+;; E on the pre-row (works on Rosette integers too: q-rules' proof runs it under Q-sym)
+(define (dml-eval tb e row)
+  (define (int-operand x)
+    (when (and (string? x) (not (eq? (car (dcol-type (dcol-of tb x))) 'int)))
+      (refuse "~a: arithmetic on non-integer column ~a" (dtable-name tb) x))
+    (dml-eval tb x row))
+  (match e
+    ['null 'null]
+    [(? exact-integer? n) n]
+    [(list (app op-sym 'lit) (? string? s)) s]
+    [(list (app op-sym (and o (or 'add 'sub))) a b)
+     (define x (int-operand a))
+     (define y (int-operand b))
+     (cond [(or (sql-null? x) (sql-null? y)) 'null]
+           [(not (and (integer? x) (integer? y))) (refuse "arithmetic on a non-integer value in ~s" e)]
+           [(eq? o 'add) (+ x y)]
+           [else (- x y)])]
+    [(? string? c) (list-ref row (dcol-pos tb c))]
+    [_ (refuse "unknown DML expression ~s" e)]))
+
+;; P on a row: a D-bool, true when P is T (3VL; only T selects)
+(define (dml-where D tb pred row)
+  (define-values (ok _t)
+    (eval-pred D pred (hash)
+               (lambda (ref)
+                 (define c (match ref [(? string? s) s] [(list (app op-sym 'col) (? string? s)) s]
+                              [_ (refuse "unknown WHERE operand ~s" ref)]))
+                 (define i (dcol-pos tb c))
+                 (values (list-ref row i) (car (dcol-type (list-ref (dtable-cols tb) i)))))))
+  (car (->k3 ok)))
+
+(define (errs-of cells) (append* (for/list ([x cells] #:when (eq? (car x) 'err)) (cdr x))))
+
+;; -> (values 'ok db') | (values (cons 'err S) db), S a sorted list of classes
+(define (q-dml D schema db stmt)
+  (define (finish tb rows written errs)
+    (define post (hash-set db (dtable-name tb) rows))
+    (define S (sort (remove-duplicates
+                     (append errs
+                             (if (dup-key? tb rows) '(dup-key) '())
+                             (if (fk-missing? schema post tb written) '(fk-missing) '())))
+                    symbol<?))
+    (if (null? S) (values 'ok post) (values (cons 'err S) db)))
+  (match stmt
+    [(list (app op-sym 'insert) t (? list? cs) (? list? vss))
+     (define tb (dtable-of schema t))
+     (for ([c cs]) (dcol-pos tb c))
+     (unless (= (length cs) (length (remove-duplicates cs))) (refuse "~a: a column listed twice" t))
+     (define coerced
+       (for/list ([vs vss])
+         (unless (and (list? vs) (= (length vs) (length cs))) (refuse "~a: row ~s does not match ~s" t vs cs))
+         (for/list ([c (dtable-cols tb)])
+           (define i (index-of cs (dcol-name c)))
+           (dml-coerce c (if i (list-ref vs i) 'null)))))
+     (define good (for/list ([r coerced] #:when (null? (errs-of r))) (map cdr r)))
+     (finish tb (append (hash-ref db t '()) good) good (append-map errs-of coerced))]
+    [(list (app op-sym 'update) t (list (app op-sym 'where) pred) (list* (app op-sym 'assign) as))
+     (define tb (dtable-of schema t))
+     (define asg
+       (for/list ([a as])
+         (match a
+           [(list (? string? c) e)
+            (when (or (member c (dtable-primary tb)) (ormap (lambda (u) (member c (cdr u))) (dtable-uniques tb))
+                      (referenced? schema t c))
+              (refuse "~a: update of key or referenced column ~a" t c))
+            (cons (dcol-pos tb c) e)]
+           [_ (refuse "~a: bad assign ~s" t a)])))
+     (define new
+       (for/list ([r (hash-ref db t '())])
+         (and (dml-where D tb pred r)
+              (for/list ([v r] [c (dtable-cols tb)] [i (in-naturals)])
+                (define a (assv i asg))
+                (if a (dml-coerce c (dml-eval tb (cdr a) r)) (cons 'ok v))))))
+     (define ok-new (for/list ([n new]) (and n (null? (errs-of n)) (map cdr n))))
+     (finish tb
+             (for/list ([r (hash-ref db t '())] [n ok-new]) (or n r))
+             (filter values ok-new)
+             (append-map errs-of (filter values new)))]
+    [_ (refuse "unknown DML statement ~s" stmt)]))
+
+;; prog: ((fail|continue STMT) ...) -> (values trace outcome db'): trace is 'ok or (err . S) per
+;; executed statement; outcome 'commit, or (rollback i) with i the statement that failed the op.
+(define (q-tx D schema db prog)
+  (let loop ([ss prog] [i 1] [cur db] [trace '()])
+    (match ss
+      ['() (values (reverse trace) 'commit cur)]
+      [(cons (list (app op-sym (and mode (or 'fail 'continue))) stmt) rest)
+       (define-values (r post) (q-dml D schema cur stmt))
+       (cond [(eq? r 'ok) (loop rest (add1 i) post (cons r trace))]
+             [(eq? mode 'continue) (loop rest (add1 i) cur (cons r trace))]
+             [else (values (reverse (cons r trace)) (list 'rollback i) db)])]
+      [_ (refuse "malformed transaction step ~s" (car ss))])))
