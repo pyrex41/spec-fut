@@ -190,6 +190,7 @@
   (zero-date "no-zero-date-literal" "zero-date literal ~s (MySQL 1525 under S0)" no-schema "Q-IR reads a string as a column name and has no date literal; the Shen leg types a text literal against a date column as a type error whatever its value (QM-27)")
   (null-operand "no-is-null-on-not-null" "is-null / not-null operand must be a column: ~s" twin)
   (null-not-null "no-is-null-on-not-null" "is-null / not-null on NOT NULL column ~a (derived nullability)" twin)
+  (int-slash "no-int-slash" "integer `/` in a query: ~s (Q-IR has no `/`)" no-schema "the DSL bans div (g2s-table table-banned), so a DSL query has no integer `/`; the Q-IR judgment is pinned by QM-29 in q-rules (G2-21'), and PG would truncate where MySQL returns a decimal")
   (scope "scope" "unknown query scope: ~s" no-schema "a DSL query has no scope: the scope and context key are Q-IR policy inputs (G2-27); this suite runs at the fixed scope admin")
   (pii "no-pii-leak" "query in ~a scope leaks PII column(s): ~a" no-schema "the DSL has no pii column tag; Shen types no scope")
   (params-shape "schema-check" "q-core: params must be a list of [name, type] pairs" no-schema "Q-IR parameter list shape; a DSL params clause is a list by construction")
