@@ -243,13 +243,21 @@ for id in LR-01 LR-02 LR-03 LR-04 LR-05 LR-06 LR-07 LR-08 LR-09 LR-10 LR-11 LR-1
 done
 psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE fg_legacy;"
 psql -X -q -v ON_ERROR_STOP=1 -d fg_legacy -f "$L/schema_pg_typed.sql"
+# the typed DDL's own constraints (__range, and G2-23′'s __bmp / __date), taken from the catalog
+# before the legacy load, are not legacy constraints; the legacy set is what the load adds
+legacy_cons() {
+  psql -X -A -t -F '	' -v ON_ERROR_STOP=1 -d fg_legacy -c "SELECT conrelid::regclass::text, conname FROM pg_constraint
+    WHERE contype IN ('c', 'f', 'p') AND connamespace = 'public'::regnamespace" | LC_ALL=C sort
+}
+legacy_cons > "$L/constraints.typed"
 psql -X -q -v ON_ERROR_STOP=1 -d fg_legacy -f "$L/schema_pg_legacy.sql"
 psql -X -q -v ON_ERROR_STOP=1 -d fg_legacy -f "$L/pg-clean.sql" ||
   { echo "FAIL postgres: a clean legacy row is rejected under the legacy constraints" >&2; exit 1; }
 cut -f2,3 "$L/constraints_pg_legacy.tsv" | LC_ALL=C sort > "$L/constraints.rendered"
-psql -X -A -t -F '	' -v ON_ERROR_STOP=1 -d fg_legacy -c "SELECT conrelid::regclass::text, conname FROM pg_constraint
-  WHERE contype IN ('c', 'f', 'p') AND connamespace = 'public'::regnamespace AND conname NOT LIKE '%\_\_range'" |
-  LC_ALL=C sort > "$L/constraints.catalog"
+legacy_cons > "$L/constraints.all"
+LC_ALL=C comm -13 "$L/constraints.typed" "$L/constraints.all" > "$L/constraints.catalog"
+[ -z "$(LC_ALL=C comm -23 "$L/constraints.typed" "$L/constraints.all")" ] ||
+  { echo "FAIL postgres: the legacy load removed a typed-DDL constraint" >&2; exit 1; }
 typed_cmp legacy-constraints "$L/constraints.rendered" "$L/constraints.catalog" ||
   { echo "FAIL postgres: the catalog's legacy constraints differ from the rendered set" >&2; exit 1; }
 psql -X -q -A -t -v ON_ERROR_STOP=1 -d fg_legacy -f "$L/pg-probe.sql" > "$L/pg-probe.got"
