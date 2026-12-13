@@ -169,7 +169,10 @@
         # applies checks/mutants/M1.patch to kir-interp.rkt.
         ./specs/ledger.g2s.shen ./checks/oracle.rkt
         ./checks/golden/ledger-v1.sha256 ./checks/golden/ledger-v2.sha256 ./checks/mutants/M1.patch
-      ] ++ core ++ g2sKxMutants;
+        # G2S-10: suite l4 compiles both JSON specs (`core`), builds the posix C worker (`posix`) and
+        # erlc's the lowered module, each compared with sir-eval; M8 (lower-erl) is its Erlang-only control.
+        ./checks/mutants/M8.patch
+      ] ++ core ++ posix ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         # G2S-00: nix build .#shen -> bin/{shen-jit,shen-jit-stlib,thorn-run}, share/shen/kernel.
@@ -571,7 +574,10 @@
         # of specs/ledger.g2s.shen and sir-eval over its Shen-read S-IR, each byte-equal to
         # oracle-expected, the Shen leg twice) and its mutants SM-0, SM-0F, SM-1, EL-1 and the reverse M1,
         # each red on the leg it targets.
-        g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch ] [] ''
+        # G2S-10: suite l4 (L4: sir-eval over specs/ledger.g2s.shen vs the lowered C worker and Erlang
+        # module of ledger and ledger-v2 on the pinned input corpora, byte-equal) and its mutants M1 (both
+        # worker legs red) and M8 (the Erlang leg red, the C leg equal). erlang is on PATH for it.
+        g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch p.beam27Packages.erlang ] [] ''
           racket compiler/lang/g2s-kx.rkt
         '';
       });

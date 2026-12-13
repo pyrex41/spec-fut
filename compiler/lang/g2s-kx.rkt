@@ -58,6 +58,9 @@
 ;;             corpora, three legs per machine (see suite-l0): the JSON oracle's corpus equals the
 ;;             golden pins, k-step over dsl-read's typed core equals oracle-expected, and sir-eval
 ;;             (lang/shen/sir-eval/machine.shen) over the Shen reader's S-IR equals it, twice
+;;   l4        (G2S-10) L4 end to end: sir-eval over specs/ledger.g2s.shen against the lowered C worker
+;;             and Erlang module of ledger and ledger-v2 on the golden-pinned input corpora, byte-equal
+;;             (see suite-l4); the C7 step machine leg waits for G2S-07
 ;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red (and,
 ;;             where the entry lists them, print the named lines: the leg it must be caught on)
 ;;
@@ -908,6 +911,17 @@
   (define ok (parameterize ([current-output-port o] [current-error-port o] [current-directory (root)])
                (apply system* (racket-exe) (map (lambda (a) (if (path? a) (path->string a) a)) args))))
   (values ok (get-output-string o)))
+;; sir-eval (machine.shen) over the Shen reader's S-IR of SRC: one Shen run (through the bridge) for
+;; every (machine . dir) of DIRS, reading dir/oracle-input and writing dir/OUT. (values verdict who output)
+(define (sir-eval-leg gen src dirs out)
+  (define props (build-path gen "g2s-sir-props.shen"))
+  (call-with-output-file props #:exists 'truncate (lambda (o) (display (sir-props-text (read-table)) o)))
+  (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) '("int64.shen" "printer.shen" "forms.shen" "sir.shen"))
+                    (list "-l" (path->string (R "lang" "shen" "sir-eval" "machine.shen"))
+                          "-l" (path->string props) "-e" "(g2s.sir-begin)" "-l" (path->string src))
+                    (append* (for/list ([d dirs]) (list "-e" (format "(sir.l0-run ~a ~s ~s)" (car d) (path->string (build-path (cdr d) "oracle-input"))
+                                                                     (path->string (build-path (cdr d) out)))))))
+            #:timeout 1200))
 (define (suite-l0 gen)
   (define problems '())
   (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
@@ -938,16 +952,7 @@
       (unless (equal? kv "equal") (bad! "L0 ~a dsl-kstep-vs-oracle ~a" name kv))
       (cons name dir)))
   ;; (c) both machines in one Shen run, twice
-  (define props (build-path gen "g2s-sir-props.shen"))
-  (call-with-output-file props #:exists 'truncate (lambda (o) (display (sir-props-text (read-table)) o)))
-  (define (shen-leg k)
-    (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) '("int64.shen" "printer.shen" "forms.shen" "sir.shen"))
-                      (list "-l" (path->string (R "lang" "shen" "sir-eval" "machine.shen"))
-                            "-l" (path->string props) "-e" "(g2s.sir-begin)" "-l" (path->string src))
-                      (append* (for/list ([d dirs]) (list "-e" (format "(sir.l0-run ~a ~s ~s)" (car d) (path->string (build-path (cdr d) "oracle-input"))
-                                                   (path->string (build-path (cdr d) (format "shen-out-~a" k))))))))
-              #:timeout 1200))
-  (define legs (for/list ([k '(1 2)]) (call-with-values (lambda () (shen-leg k)) list)))
+  (define legs (for/list ([k '(1 2)]) (call-with-values (lambda () (sir-eval-leg gen src dirs (format "shen-out-~a" k))) list)))
   (for ([d dirs])
     (define name (car d))
     (define-values (v1 v2) (values (car (car legs)) (car (cadr legs))))
@@ -959,6 +964,105 @@
             [else (frames-cmp (build-path (cdr d) "oracle-expected") (out 1))]))
     (printf "L0 ~a shen-vs-oracle ~a\n" name sv)
     (unless (equal? sv "equal") (bad! "L0 ~a shen-vs-oracle ~a" name sv)))
+  (reverse problems))
+
+;; ---------------------------------------------------------------- L4 (G2S-10)
+;; L4 end to end (G2S-DESIGN §2.5): sir-eval against the lowered ledger workers. Per machine of
+;; specs/ledger.g2s.shen, on the seed-42 corpus (checks/oracle.rkt over the JSON spec writes
+;; oracle-input; its sha256 must be the golden pin):
+;;   c    compiler.rkt's kernel.c in the posix worker (worker_app.c + platform_posix.c, -O2), fed
+;;        oracle-input on stdin, exit 0
+;;   erl  the lowered module (erlc -Werror) replaying the frames through step/N, the arguments
+;;        shaped by abi/0's `in` widths (no literal arity)
+;; each byte-equal to sir-eval's output (one Shen run, G2S-R1). The target is sir-eval, not
+;; oracle-expected: kir-interp (M1) moves the oracle and both workers together, and only sir-eval is
+;; independent of the Racket front end. The legs run whatever the corpus pin says, so M1 is caught on
+;; them, not on the pin alone. Lines: "L4 <machine> corpus|c-worker-vs-sir-eval|erl-worker-vs-sir-eval ...".
+;; The C7 step machine leg waits for G2S-07.
+(define l4-machines '((ledger "specs/ledger.json" "ledger_ref" "ledger-v1.sha256")
+                      (ledger-v2 "specs/ledger-v2.json" "ledger_ref_v2" "ledger-v2.sha256")))
+(define l4-erl-replay #<<ERL
+try [Ms,In,Out]=init:get_plain_arguments(), M=list_to_atom(Ms),
+ #{in:=W}=M:abi(), true=erlang:function_exported(M,step,length(W)),
+ Take=fun T([],[],A)->lists:reverse(A); T([scalar|R],[X|Xs],A)->T(R,Xs,[X|A]);
+          T([N|R],Xs,A) when is_integer(N)->{H,Ys}=lists:split(N,Xs),T(R,Ys,[list_to_tuple(H)|A]) end,
+ Flat=fun(X) when is_tuple(X)->tuple_to_list(X); (X)->[X] end,
+ {ok,B}=file:read_file(In),
+ Rows=[begin Args=Take(W,[binary_to_integer(T)||T<-binary:split(L,<<" ">>,[global,trim_all])],[]),
+         lists:join(" ",[integer_to_list(I)||X<-tuple_to_list(apply(M,step,Args)),I<-Flat(X)]) end
+       || L<-binary:split(B,<<"\n">>,[global,trim_all])],
+ ok=file:write_file(Out,[[R,"\n"]||R<-Rows]), halt(0)
+catch C:E:S -> io:format(standard_error,"l4 erl replay: ~p:~p ~p~n",[C,E,S]), halt(1) end.
+ERL
+  )
+;; run EXE with ARGS in the tree root, stdin from IN (else empty), stdout to OUT (else captured with
+;; stderr): (values ok captured-text)
+(define (run-cmd exe args #:in [in #f] #:out [out #f])
+  (define err (open-output-string))
+  (define o (if out (open-output-file out #:exists 'truncate) err))
+  (define ok (parameterize ([current-directory (root)] [current-error-port err] [current-output-port o]
+                            [current-input-port (if in (open-input-file in) (open-input-bytes #""))])
+               (apply system* exe (map (lambda (a) (if (path? a) (path->string a) a)) args))))
+  (when out (close-output-port o))
+  (values ok (get-output-string err)))
+(define (suite-l4 gen)
+  (define problems '())
+  (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
+  (define src (R l0-source))
+  (printf "L4 source ~a sha256=~a\n" l0-source (file-sha src))
+  (define tools (for/hash ([t '("cc" "erlc" "erl")]) (values t (find-executable-path t))))
+  (for ([(t p) tools] #:unless p) (bad! "L4 ~a not on PATH" t))
+  (define built
+    (for/list ([m l4-machines])
+      (match-define (list name json mod pins) m)
+      (define dir (build-path gen (format "l4-~a" name)))
+      (define cdir (build-path dir "lowered"))
+      (make-directory* cdir)
+      (define-values (ok out) (racket-run (R "checks" "oracle.rkt") (R json) dir))
+      (define corpus
+        (cond [(not ok) (format "ERROR oracle.rkt: ~a" (tail-lines out 4))]
+              [(equal? (assoc "oracle-input" (golden-pins pins)) (cons "oracle-input" (file-sha (build-path dir "oracle-input")))) "pinned"]
+              [else "DIFFERENT from the pin"]))
+      (printf "L4 ~a corpus ~a (oracle-input vs checks/golden/~a)\n" name corpus pins)
+      (unless (equal? corpus "pinned") (bad! "L4 ~a corpus ~a" name corpus))
+      (define-values (cok cout) (racket-run (R "compiler" "compiler.rkt") "--module" mod (R json) cdir (R "specs" "ledger-policy.rkt")))
+      (unless cok (bad! "L4 ~a compile: ~a" name (tail-lines cout 6)))
+      (define worker (build-path cdir "worker"))
+      (define (leg exe args)
+        (cond [(not (and ok cok exe)) (values #f "not run (no corpus, compile or tool)")]
+              [else (run-cmd exe args)]))
+      (define-values (wok wmsg)
+        (leg (hash-ref tools "cc")
+             (list "-std=c99" "-Wall" "-Wextra" "-Werror" "-O2" (format "-I~a" cdir) (format "-I~a" (R "worker"))
+                   (R "worker" "worker_app.c") (R "worker" "platform_posix.c") "-o" worker)))
+      (define c-rc
+        (if wok (let-values ([(rok rmsg) (run-cmd worker '() #:in (build-path dir "oracle-input") #:out (build-path dir "c-out"))])
+                  (if rok "exit 0" (format "exit non-zero ~a" (tail-lines rmsg 3))))
+            (format "ERROR build: ~a" (tail-lines wmsg 4))))
+      (define-values (eok emsg) (leg (hash-ref tools "erlc") (list "-Werror" "-o" cdir (build-path cdir (string-append mod ".erl")))))
+      (define e-rc
+        (cond [(not eok) (format "ERROR erlc: ~a" (tail-lines emsg 4))]
+              [(not (hash-ref tools "erl")) "ERROR no erl"]
+              [else (let-values ([(rok rmsg) (run-cmd (hash-ref tools "erl")
+                                                      (list "-noshell" "-pa" cdir "-eval" l4-erl-replay "-extra" mod
+                                                            (build-path dir "oracle-input") (build-path dir "erl-out")))])
+                      (if rok "exit 0" (format "ERROR replay: ~a" (tail-lines rmsg 4))))]))
+      (list name dir (and ok (cons name dir)) c-rc e-rc)))
+  (define dirs (filter values (map caddr built)))
+  (define-values (v who sout) (if (null? dirs) (values 'error #f "no corpus") (sir-eval-leg gen src dirs "shen-out")))
+  (for ([b built])
+    (match-define (list name dir _ c-rc e-rc) b)
+    (for ([w (list (list "c-worker" "c-out" c-rc) (list "erl-worker" "erl-out" e-rc))])
+      (match-define (list label f rc) w)
+      (define res
+        (cond [(not (eq? v 'pass)) (format "~a shen leg ~a (G2S-R1)\n~a" (if (eq? v 'unknown) "UNKNOWN" "ERROR") v (tail-lines sout 6))]
+              [(not (file-exists? (build-path dir "shen-out"))) "ERROR no sir-eval output"]
+              [else (let ([c (frames-cmp (build-path dir "shen-out") (build-path dir f))])
+                      (cond [(not (equal? c "equal")) c]
+                            [(equal? rc "exit 0") c]
+                            [else (format "ERROR ~a" rc)]))]))
+      (printf "L4 ~a ~a-vs-sir-eval ~a\n" name label res)
+      (unless (equal? res "equal") (bad! "L4 ~a ~a-vs-sir-eval ~a" name label res))))
   (reverse problems))
 
 ;; ---------------------------------------------------------------- mutants
@@ -1000,7 +1104,12 @@
     ("SM-0F" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT first-frame=[01]$)")
     ("SM-1" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT)" "(?m:^L0 ledger dsl-kstep-vs-oracle equal$)")
     ("EL-1" l0 "(?m:^L0 ledger-v2 dsl-kstep-vs-oracle DIFFERENT)" "(?m:^L0 ledger-v2 shen-vs-oracle equal$)")
-    ("M1" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT)" "(?m:^L0 ledger golden DIFFERENT)")))
+    ("M1" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT)" "(?m:^L0 ledger golden DIFFERENT)")
+    ;; G2S-10: L4. M1 (kir-interp's <= as <) moves kernel.c and the .erl together: both worker legs
+    ;; differ from sir-eval. M8 (lower-erl prints le as <) is Erlang only: the erl leg differs, the C
+    ;; leg stays equal.
+    ("M1" l4 "(?m:^L4 ledger c-worker-vs-sir-eval DIFFERENT)" "(?m:^L4 ledger erl-worker-vs-sir-eval DIFFERENT)")
+    ("M8" l4 "(?m:^L4 ledger erl-worker-vs-sir-eval DIFFERENT)" "(?m:^L4 ledger c-worker-vs-sir-eval equal$)")))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
@@ -1008,7 +1117,7 @@
   (for/list ([m mutants]
              #:unless
              (let* ([dir (make-temporary-directory "g2s-mut-~a")]
-                    [_ (for ([d '("lang" "compiler" "checks" "specs")] #:when (directory-exists? (R d)))
+                    [_ (for ([d '("lang" "compiler" "checks" "specs" "worker")] #:when (directory-exists? (R d)))
                          (copy-directory/files (R d) (build-path dir d)))]
                     ;; the check's source is a read-only store path: make the copy writable
                     [_ (for ([f (in-directory dir)]) (file-or-directory-permissions f (if (directory-exists? f) #o755 #o644)))]
@@ -1048,7 +1157,7 @@
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir q c7 doc int64 text printer sound gread bridge core l0 mutants))
+  (define all '(version kx kir q c7 doc int64 text printer sound gread bridge core l0 l4 mutants))
   (define problems
     (append*
      (for/list ([s (if suite (list suite) all)])
@@ -1067,6 +1176,7 @@
          [(bridge) (suite-bridge gen)]
          [(core) (suite-core gen)]
          [(l0) (suite-l0 gen)]
+         [(l4) (suite-l4 gen)]
          [(mutants) (suite-mutants)]
          [else (list (format "unknown suite ~a" s))]))))
   (delete-directory/files gen)
