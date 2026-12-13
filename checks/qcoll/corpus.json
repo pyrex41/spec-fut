@@ -787,5 +787,342 @@
     ]
    ]
   ]
+ ],
+ "must_reject": [
+  {
+   "name": "reach_src_param_bin_join",
+   "from": "round-2 review (general+plan-alignment), at 314dfda",
+   "params": [
+    [
+     "p",
+     "text",
+     "abc"
+    ]
+   ],
+   "seed": {
+    "edges": [
+     [
+      1,
+      "abc",
+      "x"
+     ],
+     [
+      2,
+      "ABC",
+      "x"
+     ],
+     [
+      3,
+      "x",
+      "y"
+     ]
+    ]
+   },
+   "spec": [
+    "fixpoint",
+    "reach",
+    [
+     "project",
+     [
+      "src",
+      "dst"
+     ],
+     [
+      "scan",
+      "edges"
+     ]
+    ],
+    [
+     "project",
+     [
+      "src",
+      "r_dst"
+     ],
+     [
+      "join",
+      [
+       "filter",
+       [
+        "=",
+        "src",
+        [
+         "collate",
+         [
+          "param",
+          "p",
+          "text"
+         ],
+         "utf8mb3_bin"
+        ]
+       ],
+       [
+        "scan",
+        "reach"
+       ]
+      ],
+      [
+       "project",
+       [
+        "src",
+        "dst"
+       ],
+       [
+        "scan",
+        "edges"
+       ]
+      ],
+      [
+       "=",
+       [
+        "col",
+        "l",
+        "dst"
+       ],
+       [
+        "col",
+        "r",
+        "src"
+       ]
+      ]
+     ]
+    ]
+   ],
+   "rule": "coll-fixpoint-step",
+   "q_conc": [
+    [
+     "ABC",
+     "x"
+    ],
+    [
+     "x",
+     "y"
+    ]
+   ],
+   "pg": [
+    [
+     "ABC",
+     "x"
+    ],
+    [
+     "abc",
+     "y"
+    ],
+    [
+     "x",
+     "y"
+    ]
+   ],
+   "note": "rejected by q-rules (the q-rules unit CP-4 reads this entry and checks the rule and q_conc); q_conc is Q-conc on seed, pg the rendered SQL's result (raw recursive UNION, then GROUP BY key showing MIN(col COLLATE \"C\")), so the two differ"
+  },
+  {
+   "name": "reach_dst_param_bin_join",
+   "from": "round-2 review (test), at 314dfda",
+   "params": [
+    [
+     "p",
+     "text",
+     "abc"
+    ]
+   ],
+   "seed": {
+    "edges": [
+     [
+      1,
+      "a",
+      "abc"
+     ],
+     [
+      2,
+      "a",
+      "ABC "
+     ],
+     [
+      3,
+      "abc",
+      "z"
+     ]
+    ]
+   },
+   "spec": [
+    "fixpoint",
+    "reach",
+    [
+     "project",
+     [
+      "src",
+      "dst"
+     ],
+     [
+      "scan",
+      "edges"
+     ]
+    ],
+    [
+     "project",
+     [
+      "src",
+      "r_dst"
+     ],
+     [
+      "join",
+      [
+       "filter",
+       [
+        "=",
+        "dst",
+        [
+         "collate",
+         [
+          "param",
+          "p",
+          "text"
+         ],
+         "utf8mb3_bin"
+        ]
+       ],
+       [
+        "scan",
+        "reach"
+       ]
+      ],
+      [
+       "project",
+       [
+        "src",
+        "dst"
+       ],
+       [
+        "scan",
+        "edges"
+       ]
+      ],
+      [
+       "=",
+       [
+        "col",
+        "l",
+        "dst"
+       ],
+       [
+        "col",
+        "r",
+        "src"
+       ]
+      ]
+     ]
+    ]
+   ],
+   "rule": "coll-fixpoint-step",
+   "q_conc": [
+    [
+     "a",
+     "ABC "
+    ],
+    [
+     "abc",
+     "z"
+    ]
+   ],
+   "pg": [
+    [
+     "a",
+     "ABC "
+    ],
+    [
+     "a",
+     "z"
+    ],
+    [
+     "abc",
+     "z"
+    ]
+   ],
+   "note": "rejected by q-rules (the q-rules unit CP-4 reads this entry and checks the rule and q_conc); q_conc is Q-conc on seed, pg the rendered SQL's result (raw recursive UNION, then GROUP BY key showing MIN(col COLLATE \"C\")), so the two differ"
+  },
+  {
+   "name": "reach_swap_param_bin",
+   "from": "round-2 review (correctness-tcb), at 314dfda",
+   "params": [
+    [
+     "p",
+     "text",
+     "abc"
+    ]
+   ],
+   "seed": {
+    "edges": [
+     [
+      1,
+      "abc",
+      "x"
+     ],
+     [
+      2,
+      "ABC ",
+      "x"
+     ]
+    ]
+   },
+   "spec": [
+    "fixpoint",
+    "reach",
+    [
+     "project",
+     [
+      "src",
+      "dst"
+     ],
+     [
+      "scan",
+      "edges"
+     ]
+    ],
+    [
+     "project",
+     [
+      "dst",
+      "src"
+     ],
+     [
+      "filter",
+      [
+       "=",
+       "src",
+       [
+        "collate",
+        [
+         "param",
+         "p",
+         "text"
+        ],
+        "utf8mb3_bin"
+       ]
+      ],
+      [
+       "scan",
+       "reach"
+      ]
+     ]
+    ]
+   ],
+   "rule": "coll-fixpoint-step",
+   "q_conc": [
+    [
+     "ABC ",
+     "x"
+    ]
+   ],
+   "pg": [
+    [
+     "ABC ",
+     "x"
+    ],
+    [
+     "x",
+     "abc"
+    ]
+   ],
+   "note": "rejected by q-rules (the q-rules unit CP-4 reads this entry and checks the rule and q_conc); q_conc is Q-conc on seed, pg the rendered SQL's result (raw recursive UNION, then GROUP BY key showing MIN(col COLLATE \"C\")), so the two differ"
+  }
  ]
 }

@@ -1,0 +1,18 @@
+CP-4 (G2-22b′ round-2 review): coll-fixpoint-step narrowed back to the operands that wrap a column
+in their own collate (compiler/q-rules.rkt): a plainly referenced collated column is no longer checked
+against the comparison's collation, so a collate on a parameter or a plain-text column that sets a
+finer one in a fixpoint step passes. Caught by the q-rules unit "CP-4 a collate on a parameter or a
+plain-text column ..." (its units and the must_reject entries of checks/qcoll/corpus.json). Run by
+checks/check-q-mutants.sh (catcher `rules`, signature CP-4).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -266,7 +266,7 @@
+        (for ([u (coll-uses ast schema params)] #:when (and (eq? (car u) 'cmp) (caddr u)))
+          (define coll (cmp-coll (cadr u)))
+          (for ([o (cadr u)])
+-           (define c (case (car o) [(column) (cadr o)] [(explicit) (caddr o)] [else #f]))
++           (define c (case (car o) [(column) #f] [(explicit) (caddr o)] [else #f]))
+            (define own (and c (type-collation (q-col-type c))))
+            (when (and own (not (eq? own coll)))
+              (reject "coll-fixpoint-step" ast

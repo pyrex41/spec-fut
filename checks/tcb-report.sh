@@ -307,7 +307,8 @@
 # collation and domains, the text:<c> type), q-core.rkt (typing of collated text and `collate`),
 # q-interp.rkt (`collate`, the comparison's collation), q-dom.rkt (key_c per collation: Q-conc
 # coll-key, Q-sym an uninterpreted key), q-compiler.rkt (PG only for a collated schema). q-rules.rkt
-# (support-q) gains coll-explicit, opaque-store, ascii-required (QM-11p, QM-30, QM-31). q-render.rkt
+# (support-q) gains coll-explicit, opaque-store, ascii-required, coll-fixpoint-step (QM-11p, QM-30,
+# QM-31, CP-4). q-render.rkt
 # (checked) renders <col>__k, keys over it and key comparisons (QM-05, QM-44 on the corpus).
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:

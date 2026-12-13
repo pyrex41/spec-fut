@@ -516,10 +516,10 @@
        (define-values (step-sql _scols) (render-node step ext-schema))
        (define col-names (map q-col-name bcols))
        (add-cte! name col-names base-sql step-sql)
-       ;; G2-22b′: the recursive UNION dedupes raw values (PG cannot dedupe a CTE by key). Every
-       ;; comparison in the step is by key, and q-rules coll-fixpoint-step rejects a step that views a
-       ;; collated column under another collation, so the key classes reached are q-interp's and each
-       ;; class's per-column code point minimum is too; the result is one row per class showing it.
+       ;; G2-22b′: the recursive UNION dedupes raw values (PG cannot dedupe a CTE by key). Every step
+       ;; comparison is by key, and q-rules coll-fixpoint-step rejects a step comparing a collated column
+       ;; under any collation but its own (a collate on any operand), so the key classes reached are
+       ;; q-interp's, and so is each class's per-column code point minimum; one row per class shows it.
        (values (if (dedupe-on! bcols "a fixpoint over a collated column")
                    (format "SELECT ~a FROM ~a GROUP BY ~a"
                            (string-join (for/list ([n col-names] [c bcols]) (dedupe-show n c n)) ", ")

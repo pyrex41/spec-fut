@@ -244,19 +244,33 @@
                    (format "column ~a is compared or deduped under an `ascii` collation without the ascii domain" (q-col-name c)))))
        (term 'q-ascii-ok #t)))
 
+;; the collation a comparison (coll-uses 'cmp operands) runs at, as q-interp compare-type and q-render
+;; compare-coll choose it: an explicit (collate e c) on ANY operand (a column, a parameter, a literal),
+;; else a collated column operand's own, else #f (exact). coll-explicit rejects two different explicit
+;; collations, so the first one is the comparison's.
+(define (cmp-coll ops)
+  (or (for/first ([o ops] #:when (eq? (car o) 'explicit)) (cadr o))
+      (for/first ([o ops] #:when (and (eq? (car o) 'column) (cadr o) (type-collation (q-col-type (cadr o)))))
+        (type-collation (q-col-type (cadr o))))))
+
 ;; Rule:Coll-Fixpoint-Step (G2-22b′; key-class representative, q-interp class-rep). PostgreSQL's
 ;; recursive UNION keeps every raw member of a key class, q-interp's fixpoint one representative per
 ;; class per step. They reach the same classes, and the same per-column code point minimum, only if
-;; the step cannot tell members of a class apart, so inside a fixpoint step a collated column may not
-;; be compared under any collation but its own: `(collate e c')` with c' not e's collation is rejected.
+;; the step cannot tell members of a class apart. So inside a fixpoint step every comparison runs at
+;; the collation of each collated column it reads: for each in-step = != `in`, the comparison's
+;; collation (cmp-coll: an explicit collate on any operand, else the implicit one) must equal the own
+;; collation of every collated column operand, whether referenced plainly or under a collate. A collate
+;; on a parameter, a literal or a plain-text column that sets a finer collation is rejected too.
 (define-rule (coll-fixpoint-step G recur) (list 'coll-fixpoint-step ast schema params) ()
   => (begin
        (for ([u (coll-uses ast schema params)] #:when (and (eq? (car u) 'cmp) (caddr u)))
-         (for ([o (cadr u)] #:when (and (eq? (car o) 'explicit) (caddr o)))
-           (define own (type-collation (q-col-type (caddr o))))
-           (when (and own (not (eq? own (cadr o))))
+         (define coll (cmp-coll (cadr u)))
+         (for ([o (cadr u)])
+           (define c (case (car o) [(column) (cadr o)] [(explicit) (caddr o)] [else #f]))
+           (define own (and c (type-collation (q-col-type c))))
+           (when (and own (not (eq? own coll)))
              (reject "coll-fixpoint-step" ast
-                     (format "collated column ~a compared under ~a inside a fixpoint step" (q-col-name (caddr o)) (cadr o))))))
+                     (format "collated column ~a compared under ~a inside a fixpoint step" (q-col-name c) coll)))))
        (term 'q-coll-fixpoint-ok #t)))
 
 (define-rule (schema-check G recur) (list 'schema-check ast schema params) ()
@@ -477,7 +491,7 @@
   (term-value (expect (derive-dml #t (list 'check-dml stmt schema) 8) 'dml-verified)))
 
 (module+ test
-  (require rackunit racket/runtime-path (only-in "q-interp.rkt" dtable dcol q-dml))
+  (require rackunit racket/runtime-path json (only-in "q-interp.rkt" dtable dcol q-dml) (only-in "q-dom.rkt" run-q-conc))
   (define-runtime-path schema-path "../specs/q-schema.json")
   (define s (load-q-schema schema-path))
   (define tparams '(("tenant_id" "int")))
@@ -754,7 +768,53 @@
                                   (fixpoint "reach" (project ("src" "dst") (scan "edges"))
                                             (filter (= (collate "src" "utf8mb4_bin") (param "p" "text")) (scan "reach")))))
                   "coll-fixpoint-step"))
+  ;; CP-4 (round-2 review): the comparison's collation is set by a collate on ANY operand (q-interp
+  ;; compare-type), so a collate on a parameter or on a plain-text column views the plain collated
+  ;; column under it; the must_reject entries of checks/qcoll/corpus.json are the reviewers' queries
+  ;; and seeds, where Q-conc and the rendered SQL differ.
+  (define-runtime-path qcoll-corpus-path "../checks/qcoll/corpus.json")
+  (define pbin '(collate (param "p" "text") "utf8mb3_bin"))
+  (define reach-base '(project ("src" "dst") (scan "edges")))
+  (test-case "CP-4 a collate on a parameter or a plain-text column that sets another collation for a collated column in a fixpoint step is rejected by coll-fixpoint-step"
+    (check-equal? (crule `(fixpoint "reach" ,reach-base (project ("dst" "src") (filter (= "src" ,pbin) (scan "reach")))))
+                  "coll-fixpoint-step")
+    (check-equal? (crule `(fixpoint "reach" ,reach-base (project ("dst" "src") (filter (= ,pbin "src") (scan "reach")))))
+                  "coll-fixpoint-step")
+    ;; the `in` variant: q-core types an `in` member as a literal, parameter or NULL of the tested
+    ;; value's type, so a collate member is a type error (schema-check) before this rule; a collate on
+    ;; the tested column is this rule's
+    (check-equal? (crule `(fixpoint "reach" ,reach-base (filter (in "dst" (,pbin)) (scan "reach")))) "schema-check")
+    (check-equal? (crule `(fixpoint "reach" ,reach-base (filter (in (collate "dst" "utf8mb3_bin") ((param "p" "text"))) (scan "reach"))))
+                  "coll-fixpoint-step")
+    (check-equal? (crule (reach-step '(= (col "l" "dst") (collate (col "r" "src") "utf8mb3_bin")))) "coll-fixpoint-step")
+    (check-equal? (crule `(fixpoint "reach" ,reach-base
+                                    (project ("src" "dst") (join (scan "reach") (scan "words")
+                                                                 (= (col "l" "dst") (collate (col "r" "word") "utf8mb3_bin"))))))
+                  "coll-fixpoint-step"))
+  (test-case "CP-4 the must_reject entries of checks/qcoll/corpus.json are rejected by coll-fixpoint-step, and Q-conc differs from the rendered SQL on their seeds"
+    (define corpus (call-with-input-file qcoll-corpus-path read-json))
+    (check-equal? (length (hash-ref corpus 'must_reject)) 3)
+    (for ([m (hash-ref corpus 'must_reject)])
+      (define ps (hash-ref m 'params))
+      (check-equal? (with-handlers ([exn:diagnostic? (lambda (e) (hash-ref (exn:diagnostic-payload e) 'rule))])
+                      (check-query-policy "admin" (hash-ref m 'spec) cs (for/list ([p ps]) (list (car p) (cadr p))))
+                      'pass)
+                    (hash-ref m 'rule) (hash-ref m 'name))
+      (define seed (for/hash ([(t rows) (in-hash (hash-ref m 'seed))]) (values (symbol->string t) rows)))
+      (define (bag rows) (sort (map ~s rows) string<?))
+      (define got (run-q-conc (hash-ref m 'spec) seed cs (for/hash ([p ps]) (values (car p) (caddr p)))))
+      (check-equal? (bag got) (bag (hash-ref m 'q_conc)) (hash-ref m 'name))
+      (check-not-equal? (bag got) (bag (hash-ref m 'pg)) (hash-ref m 'name))))
   (test-case "coll-fixpoint-step twin: own collation in a step, or another collation outside any step, is accepted"
+    (check-equal? (crule `(fixpoint "reach" ,reach-base
+                                    (project ("dst" "src") (filter (= "src" (collate (param "p" "text") "utf8mb3_general_ci"))
+                                                                   (scan "reach")))))
+                  'pass)
+    (check-equal? (crule `(fixpoint "reach" ,reach-base
+                                    (project ("src" "dst") (join (scan "reach") (scan "words")
+                                                                 (= (col "l" "dst") (collate (col "r" "word") "utf8mb3_general_ci"))))))
+                  'pass)
+    (check-equal? (crule `(project ("id") (filter (= "src" ,pbin) (scan "edges")))) 'pass)
     (check-equal? (crule (reach-step '(= (col "l" "dst") (col "r" "src")))) 'pass)
     (check-equal? (crule (reach-step '(= (collate (col "l" "dst") "utf8mb3_general_ci") (col "r" "src")))) 'pass)
     (check-equal? (crule '(filter (= (collate "name" "utf8mb3_bin") (param "p" "text"))

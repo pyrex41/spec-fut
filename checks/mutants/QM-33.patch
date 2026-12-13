@@ -5,7 +5,7 @@ Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-33).
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -371,7 +371,7 @@
+@@ -385,7 +385,7 @@
  ;; a WHERE that selects no row of the domain (a proof under it would be vacuous). The evaluation
  ;; is q-interp's dml-eval and dml-where under Q-sym (one Q-IR semantics, QM-18).
  (define (wide-int? t)
