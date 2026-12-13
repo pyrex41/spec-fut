@@ -10,13 +10,15 @@
 #          functions (compiler/coll-pg.rkt, checked) against q-coll coll-key for all six collations
 #          over every code point PG text can hold in U+0001..U+FFFF and every corpus string, fail
 #          closed exactly where q-coll is; ordering agreement with coll-compare on no_ctl strings;
-#          the collation corpus checks/qcoll Q-conc == PostgreSQL; the dup-key cases (23505 on the
+#          the collation corpus checks/qcoll Q-conc == PostgreSQL, raw; the dup-key cases (23505 on the
 #          primary key over <col>__k exactly when q-interp's key_c says the keys are equal).
 #   mutants (each in a scratch copy, patch -F0, exactly its one target file):
 #     CP-1   one perturbed entry in the generated function -> the total cross-check is red at U+00E9;
 #     QM-03  the PAD axiom dropped in q-coll -> the corpus (name_eq) and the UNIQUE dup cases are red;
 #     QM-05  citext rendered for every key -> the corpus (name_eq) is red;
-#     QM-44  the fixpoint deduped by raw equality -> the recursive corpus case (reach) is red.
+#     QM-44  the fixpoint deduped by raw equality -> the recursive corpus case (reach) is red;
+#     CP-3   q-interp's class-rep disabled (a dedupe shows its first row, the SQL the code point
+#            minimum) -> the corpus case group_name_bin is red.
 # Exit 0 when the base is green and every mutant is killed with its signature; 1 otherwise.
 set -eu
 QPG=$1
@@ -50,7 +52,7 @@ cat "$D/base.out"
 grep -q '^total: utf8mb3_general_ci: 63487 code points with a key, 0 fail closed (of 63487)' "$D/base.out" ||
   fail "general_ci: not every one of the 63,487 representable BMP code points was checked"
 [ "$(grep -c '^order: .* 0 adjacent pairs out of coll-compare order$' "$D/base.out")" = 6 ] || fail "ordering not checked for the six collations"
-grep -q '^corpus: 52 cases compared modulo key_c' "$D/base.out" || fail "the collation corpus did not run its 52 cases"
+grep -q '^corpus: 57 cases compared raw$' "$D/base.out" || fail "the collation corpus did not run its 57 cases raw"
 grep -q '^dup: 5 cases (3 expect 23505), primary keys on the key column$' "$D/base.out" || fail "the dup-key cases did not run"
 echo "PASS collation legs: total cross-check, no_ctl ordering, corpus Q-conc == PostgreSQL, dup-key on __k ($(( $(date +%s) - t0 )) s)"
 
@@ -84,4 +86,6 @@ mutant QM-05 corpus && grep -q '^MISMATCH corpus name_eq ' "$D/QM-05.out" || fai
 echo "KILLED QM-05: citext rendered -> collation corpus red"
 mutant QM-44 corpus && grep -q '^MISMATCH corpus reach ' "$D/QM-44.out" || fail "NOT KILLED QM-44"
 echo "KILLED QM-44: fixpoint dedupe by raw equality -> recursive corpus case red"
-echo "PASS collation (G2-22b′): base green; CP-1, QM-03, QM-05 and QM-44 killed ($(( $(date +%s) - t0 )) s)"
+mutant CP-3 corpus && grep -q '^MISMATCH corpus group_name_bin p=abc: ' "$D/CP-3.out" || fail "NOT KILLED CP-3"
+echo "KILLED CP-3: key-class representative = first row -> corpus group_name_bin red"
+echo "PASS collation (G2-22b′): base green; CP-1, QM-03, QM-05, QM-44 and CP-3 killed ($(( $(date +%s) - t0 )) s)"

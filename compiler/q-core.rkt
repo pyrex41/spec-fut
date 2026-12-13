@@ -364,14 +364,18 @@
       (values name v)))
   (values env vars (all-and conds)))
 
-;; Bag (or support) equality of two Q-sym results, tuples compared by Q's key_c.
+;; Bag (or support) equality of two Q-sym results, tuples compared by Q's key_c. G2-22b′: a
+;; collated column is compared exactly (as plain text), not by its key: the representative a dedupe
+;; shows is deterministic (q-interp class-rep), so spec and opt must agree on it, as PG == Q-conc does.
+(define (exact-types types) (map (lambda (t) (if (type-collation t) 'text t)) types))
+
 (define (sum-mult Q rows target types)
   (for/fold ([acc 0]) ([r rows])
-    (+ acc (if (tuple-equal? Q (krow-tuple r) target types) (krow-mult r) 0))))
+    (+ acc (if (tuple-equal? Q (krow-tuple r) target (exact-types types)) (krow-mult r) 0))))
 
 (define (in-support? Q rows target types)
   (for/fold ([acc #f]) ([r rows])
-    (|| acc (&& (> (krow-mult r) 0) (tuple-equal? Q (krow-tuple r) target types)))))
+    (|| acc (&& (> (krow-mult r) 0) (tuple-equal? Q (krow-tuple r) target (exact-types types))))))
 
 (define (krel-bag-equal-prop Q r1 r2 types #:support-only? [support-only? #f])
   (if support-only?

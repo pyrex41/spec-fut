@@ -19,6 +19,7 @@
          coll-explicit
          opaque-store
          ascii-required
+         coll-fixpoint-step
          no-pii-leak
          context-isolation
          check-query
@@ -132,7 +133,8 @@
 
 ;; ---- G2-22b′ collation judgments (G2-DAG-PG row G2-22b′, erratum E-12; G2-DESIGN §1.3, §3.3) ----
 ;; coll-uses lists every place a query compares or dedupes text, with the derived columns:
-;;   (list 'cmp operands)  an = != or `in` in a filter or join ON; each operand is
+;;   (list 'cmp operands in-step?)  an = != or `in` in a filter or join ON (in-step?: inside a
+;;                         fixpoint step); each operand is
 ;;                         (list 'explicit coll col-or-#f) for (collate e c), (list 'column col) for a
 ;;                         column reference, or (list 'other) for a parameter, literal or NULL;
 ;;   (list 'dedupe cols)   distinct (every column), group-sum (its key columns), fixpoint (every column).
@@ -152,17 +154,19 @@
       [(list (app op-sym 'not) a) (walk a)]
       [_ '()])))
 
-(define (coll-uses ast schema params)
+(define (coll-uses ast schema params #:in-step [in-step? #f])
   (let walk ([node ast] [sch schema])
     (match node
       [(list (app op-sym 'filter) pred rel)
        (define cols (infer-q-schema rel sch params))
-       (append (pred-cmps pred (lambda (r) (let-values ([(_i c) (resolve-single-col r cols)]) c)))
+       (append (map (lambda (u) (append u (list in-step?)))
+                    (pred-cmps pred (lambda (r) (let-values ([(_i c) (resolve-single-col r cols)]) c))))
                (walk rel sch))]
       [(list (app op-sym (or 'join 'left-join)) l r on)
        (define lcols (infer-q-schema l sch params))
        (define rcols (infer-q-schema r sch params))
-       (append (pred-cmps on (lambda (x) (let-values ([(_s _i c) (resolve-join-col x lcols rcols)]) c)))
+       (append (map (lambda (u) (append u (list in-step?)))
+                    (pred-cmps on (lambda (x) (let-values ([(_s _i c) (resolve-join-col x lcols rcols)]) c))))
                (walk l sch) (walk r sch))]
       [(list (app op-sym 'distinct) rel)
        (cons (list 'dedupe (infer-q-schema rel sch params)) (walk rel sch))]
@@ -174,7 +178,8 @@
       [(list (app op-sym 'fixpoint) name base step)
        (define bcols (infer-q-schema base sch params))
        (cons (list 'dedupe (infer-q-schema node sch params))
-             (append (walk base sch) (walk step (schema-extend sch (q-table name bcols)))))]
+             (append (walk base sch)
+                     (coll-uses step (schema-extend sch (q-table name bcols)) params #:in-step #t)))]
       [_ '()])))
 
 ;; the collation a text column is compared under implicitly: its own, or 'exact for plain text
@@ -239,6 +244,21 @@
                    (format "column ~a is compared or deduped under an `ascii` collation without the ascii domain" (q-col-name c)))))
        (term 'q-ascii-ok #t)))
 
+;; Rule:Coll-Fixpoint-Step (G2-22b′; key-class representative, q-interp class-rep). PostgreSQL's
+;; recursive UNION keeps every raw member of a key class, q-interp's fixpoint one representative per
+;; class per step. They reach the same classes, and the same per-column code point minimum, only if
+;; the step cannot tell members of a class apart, so inside a fixpoint step a collated column may not
+;; be compared under any collation but its own: `(collate e c')` with c' not e's collation is rejected.
+(define-rule (coll-fixpoint-step G recur) (list 'coll-fixpoint-step ast schema params) ()
+  => (begin
+       (for ([u (coll-uses ast schema params)] #:when (and (eq? (car u) 'cmp) (caddr u)))
+         (for ([o (cadr u)] #:when (and (eq? (car o) 'explicit) (caddr o)))
+           (define own (type-collation (q-col-type (caddr o))))
+           (when (and own (not (eq? own (cadr o))))
+             (reject "coll-fixpoint-step" ast
+                     (format "collated column ~a compared under ~a inside a fixpoint step" (q-col-name (caddr o)) (cadr o))))))
+       (term 'q-coll-fixpoint-ok #t)))
+
 (define-rule (schema-check G recur) (list 'schema-check ast schema params) ()
   => (let ([cols (with-diagnostics "query-sequent" "schema-check" (~s ast)
                    (fresh-vc (infer-q-schema ast schema params)))])
@@ -288,12 +308,13 @@
    [_ce <- G (list 'coll-explicit ast schema params) 'q-coll-explicit-ok]
    [_os <- G (list 'opaque-store ast schema params) 'q-opaque-ok]
    [_ar <- G (list 'ascii-required ast schema params) 'q-ascii-ok]
+   [_cf <- G (list 'coll-fixpoint-step ast schema params) 'q-coll-fixpoint-ok]
    [_pii <- G (list 'no-pii-leak scope (term-value cols) ast schema) 'q-pii-ok]
    [_iso <- G (list 'context-isolation scope ast schema params) 'q-isolation-ok])
   => (term 'q-verified (term-value cols)))
 
 (define q-rules (list check-query no-zero-date-literal no-int-slash schema-check no-is-null-on-not-null
-                      coll-explicit opaque-store ascii-required no-pii-leak context-isolation))
+                      coll-explicit opaque-store ascii-required coll-fixpoint-step no-pii-leak context-isolation))
 (define derive-query (make-judgment q-rules))
 
 (define (check-query-policy scope ast schema params)
@@ -722,4 +743,20 @@
     (check-equal? (crule '(distinct (project ("y") (scan "u"))) us) 'pass)
     (check-equal? (crule '(filter (= (collate "y" "utf8mb4_unicode_ci") (param "p" "text")) (scan "u")) us) 'pass)
     (check-equal? (crule '(filter (= "email" (param "p" "text")) (scan "people"))) 'pass)
-    (check-equal? (crule '(project ("x") (scan "u")) us) 'pass)))
+    (check-equal? (crule '(project ("x") (scan "u")) us) 'pass))
+  ;; G2-22b′ key-class representative: inside a fixpoint step a collated column is compared under its
+  ;; own collation only (the must-reject case of checks/qcoll; its accepted twins are corpus cases)
+  (define (reach-step on) `(fixpoint "reach" (project ("src" "dst") (scan "edges"))
+                                     (project ("src" "r_dst") (join (scan "reach") (project ("src" "dst") (scan "edges")) ,on))))
+  (test-case "a collated column compared under another collation inside a fixpoint step is rejected by coll-fixpoint-step"
+    (check-equal? (crule (reach-step '(= (collate (col "l" "dst") "utf8mb3_bin") (col "r" "src")))) "coll-fixpoint-step")
+    (check-equal? (crule `(filter (= "src" (param "p" "text"))
+                                  (fixpoint "reach" (project ("src" "dst") (scan "edges"))
+                                            (filter (= (collate "src" "utf8mb4_bin") (param "p" "text")) (scan "reach")))))
+                  "coll-fixpoint-step"))
+  (test-case "coll-fixpoint-step twin: own collation in a step, or another collation outside any step, is accepted"
+    (check-equal? (crule (reach-step '(= (col "l" "dst") (col "r" "src")))) 'pass)
+    (check-equal? (crule (reach-step '(= (collate (col "l" "dst") "utf8mb3_general_ci") (col "r" "src")))) 'pass)
+    (check-equal? (crule '(filter (= (collate "name" "utf8mb3_bin") (param "p" "text"))
+                                  (group-sum ("name") "score" "total" (scan "people"))))
+                  'pass)))

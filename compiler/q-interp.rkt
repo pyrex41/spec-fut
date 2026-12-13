@@ -27,12 +27,23 @@
 ;;               (DISTINCT, GROUP BY keys, fixpoint) and every = != in goes
 ;;               through key_c; the type a comparison runs at is compare-type's.
 ;;   le_c        the order behind < <= > >= (int only today; the collation
-;;               order from G2-22).
+;;               order from G2-22). G2-22b′: at plain `text` it is code point
+;;               order (Q-conc string<=?, Q-sym integer <= on the encoding), used
+;;               only by class-rep below.
 ;;   contains_c  the restricted LIKE matcher. No Q-IR operator uses it before
 ;;               G2-26; both domains fill the slot with a procedure that fails.
 ;;   dedupe      DISTINCT and fixpoint dedupe, built on the domain's key_c:
 ;;               Q-sym keeps every row position (multiplicity 0 or 1), Q-conc
 ;;               keeps the first occurrence of each tuple and drops the rest.
+;;               G2-22b′: the kept row SHOWS class-rep, below (deterministic).
+;; Key-class representative (G2-22b′). When a dedupe (DISTINCT, GROUP BY keys,
+;; fixpoint) merges rows that are key_c-equal but not equal, the row it shows
+;; has, in every collated column, the code point minimum of that column over
+;; the live rows of its class (per column, so possibly no single source row);
+;; uncollated columns are equal across a class already. PG renders the same
+;; rule as MIN(col COLLATE "C") (UTF-8 byte order = code point order). Without
+;; a collated column class-rep is the row itself, so every uncollated term is
+;; unchanged.
 ;; Three-valued logic (G2-20; G2-DESIGN §3.2, DIALECT §2). SQL NULL is the value
 ;; 'null (JSON null) in both domains; in Q-sym a nullable column's cell is the
 ;; union (if is-null 'null v), and a NOT NULL column's cell is v alone, so specs
@@ -75,6 +86,7 @@
          all-and
          tuple-key=?
          tuple-equal?
+         class-rep
          sql-null?
          q-interp
          (struct-out dcol)
@@ -243,6 +255,19 @@
 (define (tuple-equal? D t1 t2 types)
   (tuple-key=? (qdom-key= D) t1 t2 types))
 
+;; the tuple row i of rows shows after a dedupe at types (see "Key-class representative" above)
+(define (class-rep le key= rows i types)
+  (define ti (krow-tuple (list-ref rows i)))
+  (if (not (ormap type-collation types))
+      ti
+      (for/fold ([acc ti]) ([rj rows])
+        (define tj (krow-tuple rj))
+        (define same? (&& (> (krow-mult rj) 0) (tuple-key=? key= tj ti types)))
+        (for/list ([a acc] [b tj] [t types])
+          (if (type-collation t)
+              (if (|| (! same?) (sql-null? a) (sql-null? b)) a (if (le a b 'text) a b))
+              a)))))
+
 ;; Predicate -> (values D-value type): a Kleene pair for a predicate, else a
 ;; value. The type is the left operand's, as the typing in q-core.rkt requires
 ;; both operands of = != < <= > >= (and an `in` and its members) to agree.
@@ -369,9 +394,12 @@
        (define key-types (map q-col-type key-specs))
        (define-values (sum-idx scol) (col-index-and-spec cols sum-col))
        (define (extract-key tup) (for/list ([i key-idxs]) (list-ref tup i)))
+       ;; G2-22b′: the group's shown key is class-rep over the live rows' keys
+       (define key-rows (for/list ([r rows]) (krow (extract-key (krow-tuple r)) (krow-mult r))))
        (define out-rows
          (for/list ([ri rows] [i (in-naturals)])
            (define ki (extract-key (krow-tuple ri)))
+           (define ki-rep (class-rep (qdom-le D) (qdom-key= D) key-rows i key-types))
            (define mi (krow-mult ri))
            (define seen?
              (for/fold ([acc #f]) ([j (in-range i)])
@@ -384,7 +412,7 @@
                (+ acc (if (tuple-equal? D rj-key ki key-types)
                           (* (krow-mult rj) (list-ref (krow-tuple rj) sum-idx))
                           0))))
-           (krow (append ki (list total))
+           (krow (append ki-rep (list total))
                  (if (&& (> mi 0) (! seen?)) 1 0))))
        (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
        (values out-rows (append key-specs (list (q-col alias 'int #t sum-tags #f #f '()))))]

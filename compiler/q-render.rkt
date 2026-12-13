@@ -37,9 +37,9 @@
 ;;   c__k text COLLATE "C" GENERATED ALWAYS AS (fg_key_<c>(c)) STORED
 ;; and a primary key on c moves to c__k; every other such column gets an index on c__k. =, != and
 ;; `in` compare keys (c__k on a base-table scan, fg_key_<c>(e) elsewhere, the parameter keyed too);
-;; DISTINCT, GROUP BY and a fixpoint's result dedupe by key (DISTINCT ON / GROUP BY on the key); the
-;; representative of a key class is unspecified (G2-DESIGN §3.5), so the differential compares
-;; deduped cells modulo key_c. Q-IR has no ORDER BY before G2-24′: ordering on c__k (COLLATE "C") is
+;; DISTINCT, GROUP BY and a fixpoint's result dedupe by key (GROUP BY on the key); a deduped
+;; collated column shows q-interp's class-rep, MIN(col COLLATE "C"), the code point minimum over the
+;; class, so the differential compares raw. Q-IR has no ORDER BY before G2-24′: ordering on c__k (COLLATE "C") is
 ;; for no_ctl text only, and the cross-check measures it. citext is never rendered (G2-DESIGN §3.3).
 ;; SQLite collation is unsupported: any collated column on the sqlite dialect is an error.
 ;;
@@ -298,6 +298,9 @@
 
   ;; DISTINCT ON / GROUP BY key expressions: a collated column's key, any other column itself
   (define (dedupe-key ref c) (if (coll-of c) (render-key (coll-of c) ref) ref))
+  ;; the value a deduped column shows: q-interp's class-rep, the code point minimum over the key class
+  ;; (UTF-8 byte order under "C" is code point order), for a collated column; any other column itself
+  (define (dedupe-show ref c name) (if (coll-of c) (format "MIN(~a COLLATE \"C\") AS ~a" ref name) ref))
   (define (dedupe-on! cols what)
     (and (ormap coll-of cols) (begin (no-sqlite-collation! dialect what) #t)))
 
@@ -461,13 +464,17 @@
        (define-values (sub-sql cols) (render-node rel cur-schema))
        (define alias (fresh-alias "d"))
        (define refs (for/list ([c cols]) (format "~a.~a" alias (q-col-name c))))
-       (values (format "SELECT DISTINCT ~a~a FROM (~a) AS ~a"
-                       (if (dedupe-on! cols "DISTINCT over a collated column")
-                           (format "ON (~a) " (string-join (map dedupe-key refs cols) ", "))
-                           "")
-                       (string-join refs ", ")
-                       sub-sql
-                       alias)
+       ;; G2-22b′: over a collated column, GROUP BY the keys and show class-rep
+       (values (if (dedupe-on! cols "DISTINCT over a collated column")
+                   (format "SELECT ~a FROM (~a) AS ~a GROUP BY ~a"
+                           (string-join (for/list ([r refs] [c cols]) (dedupe-show r c (q-col-name c))) ", ")
+                           sub-sql
+                           alias
+                           (string-join (map dedupe-key refs cols) ", "))
+                   (format "SELECT DISTINCT ~a FROM (~a) AS ~a"
+                           (string-join refs ", ")
+                           sub-sql
+                           alias))
                cols)]
       [(list (app op-sym 'group-sum) key-cols sum-col alias-name rel)
        (define-values (sub-sql cols) (render-node rel cur-schema))
@@ -481,9 +488,8 @@
        (define key-refs (for/list ([k key-cols]) (format "~a.~a" g-alias k)))
        (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
        (void (dedupe-on! key-specs "GROUP BY a collated column"))
-       ;; G2-22b′: a collated key groups by its key and shows one member of the class (MIN)
-       (define key-sels (for/list ([r key-refs] [c key-specs] [k key-cols])
-                          (if (coll-of c) (format "MIN(~a) AS ~a" r k) r)))
+       ;; G2-22b′: a collated key groups by its key and shows class-rep
+       (define key-sels (for/list ([r key-refs] [c key-specs] [k key-cols]) (dedupe-show r c k)))
        (values (format "SELECT ~a, CAST(SUM(~a.~a) AS ~a) AS ~a FROM (~a) AS ~a GROUP BY ~a"
                        (string-join key-sels ", ")
                        g-alias sum-col sum-cast alias-name
@@ -510,14 +516,16 @@
        (define-values (step-sql _scols) (render-node step ext-schema))
        (define col-names (map q-col-name bcols))
        (add-cte! name col-names base-sql step-sql)
-       ;; G2-22b′: the recursive UNION dedupes raw values (PG cannot dedupe a CTE by key); every
-       ;; comparison in the step is by key, so the key classes reached are q-interp's, and the result
-       ;; keeps one row per class (DISTINCT ON the keys).
-       (values (format "SELECT ~a~a FROM ~a"
-                       (if (dedupe-on! bcols "a fixpoint over a collated column")
-                           (format "DISTINCT ON (~a) " (string-join (map dedupe-key col-names bcols) ", "))
-                           "")
-                       (string-join col-names ", ") name)
+       ;; G2-22b′: the recursive UNION dedupes raw values (PG cannot dedupe a CTE by key). Every
+       ;; comparison in the step is by key, and q-rules coll-fixpoint-step rejects a step that views a
+       ;; collated column under another collation, so the key classes reached are q-interp's and each
+       ;; class's per-column code point minimum is too; the result is one row per class showing it.
+       (values (if (dedupe-on! bcols "a fixpoint over a collated column")
+                   (format "SELECT ~a FROM ~a GROUP BY ~a"
+                           (string-join (for/list ([n col-names] [c bcols]) (dedupe-show n c n)) ", ")
+                           name
+                           (string-join (map dedupe-key col-names bcols) ", "))
+                   (format "SELECT ~a FROM ~a" (string-join col-names ", ") name))
                bcols)]))
 
   (define-values (main-sql _out-cols) (render-node q schema))
@@ -1035,16 +1043,16 @@
   (check-regexp-match #rx"\\(nick__k IN \\(fg_key_utf8mb3_general_ci\\(\\$1\\), NULL\\)\\)"
                       (cq '(filter (in "nick" ((param "p" "text") null)) (scan "people"))))
   ;; DISTINCT, GROUP BY and a fixpoint dedupe by key; plain columns are unchanged
-  (check-regexp-match #rx"^SELECT DISTINCT ON \\(fg_key_utf8mb3_general_ci\\(_d0.name\\), _d0.id\\) _d0.name, _d0.id FROM"
+  (check-regexp-match #rx"^SELECT MIN\\(_d0.name COLLATE \"C\"\\) AS name, _d0.id FROM .* GROUP BY fg_key_utf8mb3_general_ci\\(_d0.name\\), _d0.id$"
                       (cq '(distinct (project ("name" "id") (scan "people"))) '()))
   (check-regexp-match #rx"^SELECT DISTINCT _d0.word FROM" (cq '(distinct (project ("word") (scan "words"))) '()))
-  (check-regexp-match #rx"^SELECT MIN\\(_g0.name\\) AS name, CAST\\(SUM\\(_g0.score\\) AS BIGINT\\) AS s FROM .* GROUP BY fg_key_utf8mb3_general_ci\\(_g0.name\\)$"
+  (check-regexp-match #rx"^SELECT MIN\\(_g0.name COLLATE \"C\"\\) AS name, CAST\\(SUM\\(_g0.score\\) AS BIGINT\\) AS s FROM .* GROUP BY fg_key_utf8mb3_general_ci\\(_g0.name\\)$"
                       (cq '(group-sum ("name") "score" "s" (scan "people")) '()))
   (define reach '(fixpoint "reach" (project ("src" "dst") (scan "edges"))
                            (project ("src" "r_dst") (join (scan "reach") (project ("src" "dst") (scan "edges"))
                                                           (= (col "l" "dst") (col "r" "src"))))))
   (define rsql (cq reach '()))
-  (check-regexp-match #rx"\nSELECT DISTINCT ON \\(fg_key_utf8mb3_general_ci\\(src\\), fg_key_utf8mb3_general_ci\\(dst\\)\\) src, dst FROM reach$" rsql)
+  (check-regexp-match #rx"\nSELECT MIN\\(src COLLATE \"C\"\\) AS src, MIN\\(dst COLLATE \"C\"\\) AS dst FROM reach GROUP BY fg_key_utf8mb3_general_ci\\(src\\), fg_key_utf8mb3_general_ci\\(dst\\)$" rsql)
   (check-regexp-match #rx"\\(fg_key_utf8mb3_general_ci\\(_l[0-9]+.dst\\) = fg_key_utf8mb3_general_ci\\(_r[0-9]+.src\\)\\)" rsql)
   (check-exn #rx"SQLite collation is unsupported"
              (lambda () (render-sql-query '(filter (= "name" (param "p" "text")) (scan "people")) cs '(("p" "text")) 'sqlite))))

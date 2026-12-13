@@ -675,6 +675,50 @@
      "àbd"
     ]
    ]
+  ],
+  [
+   "group_name_bin",
+   [
+    [
+     "p",
+     "text",
+     "abc"
+    ]
+   ]
+  ],
+  [
+   "group_name_bin",
+   [
+    [
+     "p",
+     "text",
+     "ABC "
+    ]
+   ]
+  ],
+  [
+   "distinct_name_bin",
+   [
+    [
+     "p",
+     "text",
+     "abc"
+    ]
+   ]
+  ],
+  [
+   "distinct_name_bin",
+   [
+    [
+     "p",
+     "text",
+     "ABC "
+    ]
+   ]
+  ],
+  [
+   "distinct_name_label",
+   []
   ]
  ],
  "dups": [

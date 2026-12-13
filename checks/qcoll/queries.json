@@ -718,6 +718,113 @@
      ]
     ]
    ]
+  },
+  {
+   "name": "group_name_bin",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "filter",
+    [
+     "=",
+     [
+      "collate",
+      "name",
+      "utf8mb3_bin"
+     ],
+     [
+      "param",
+      "p",
+      "text"
+     ]
+    ],
+    [
+     "group-sum",
+     [
+      "name"
+     ],
+     "score",
+     "total",
+     [
+      "scan",
+      "people"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "distinct_name_bin",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "filter",
+    [
+     "=",
+     [
+      "collate",
+      "name",
+      "utf8mb3_bin"
+     ],
+     [
+      "param",
+      "p",
+      "text"
+     ]
+    ],
+    [
+     "distinct",
+     [
+      "project",
+      [
+       "name"
+      ],
+      [
+       "scan",
+       "people"
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "distinct_name_label",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "distinct",
+    [
+     "project",
+     [
+      "name",
+      "label"
+     ],
+     [
+      "filter",
+      [
+       "in",
+       "id",
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       "scan",
+       "people"
+      ]
+     ]
+    ]
+   ]
   }
  ]
 }

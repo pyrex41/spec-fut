@@ -546,7 +546,7 @@
         # QM-38, QM-39p, LT-1, LK-X killed. See checks/check-postgres.sh.
         # G2-22b′: collation on PG (checks/check-pg-coll.sh): the total cross-check of coll-pg.rkt's
         # generated key functions (checked) against q-coll, no_ctl ordering, the collation corpus
-        # Q-conc == PostgreSQL, dup-key 23505 on <col>__k; CP-1, QM-03, QM-05 and QM-44 killed.
+        # Q-conc == PostgreSQL (raw), dup-key 23505 on <col>__k; CP-1, QM-03, QM-05, QM-44, CP-3 killed.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
@@ -566,9 +566,10 @@
           ./checks/mutants/QM-37p.patch ./checks/mutants/QM-38.patch ./checks/mutants/QM-39p.patch
           ./checks/mutants/LT-1.patch ./checks/mutants/LK-X.patch
           # G2-22b′: the collation legs (checks/check-pg-coll.sh, checks/pg-coll-diff.rkt) and their
-          # mutants CP-1 (coll-pg.rkt), QM-03 (q-coll.rkt), QM-05 (q-render.rkt), QM-44 (q-interp.rkt).
+          # mutants CP-1 (coll-pg.rkt), QM-03 (q-coll.rkt), QM-05 (q-render.rkt), QM-44 and CP-3 (q-interp.rkt).
           ./checks/check-pg-coll.sh ./checks/pg-coll-diff.rkt
           ./checks/mutants/CP-1.patch ./checks/mutants/QM-03.patch ./checks/mutants/QM-05.patch ./checks/mutants/QM-44.patch
+          ./checks/mutants/CP-3.patch
         ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.

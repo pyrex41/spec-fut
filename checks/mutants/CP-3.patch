@@ -1,0 +1,16 @@
+CP-3 (G2-DAG-PG row G2-22b′; key-class representative): q-interp's class-rep disabled, so a dedupe
+shows the first live row of a key class instead of its per-column code point minimum, while the SQL
+shows MIN(col COLLATE "C"). Caught by the collation corpus in checks/check-postgres.sh (group_name_bin:
+a utf8mb3_bin filter after GROUP BY name sees 'abc' in Q-conc, 'ABC ' in PostgreSQL).
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -252,7 +252,7 @@
+ ;; the tuple row i of rows shows after a dedupe at types (see "Key-class representative" above)
+ (define (class-rep le key= rows i types)
+   (define ti (krow-tuple (list-ref rows i)))
+-  (if (not (ormap type-collation types))
++  (if #t
+       ti
+       (for/fold ([acc ti]) ([rj rows])
+         (define tj (krow-tuple rj))

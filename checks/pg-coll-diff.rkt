@@ -184,25 +184,18 @@
        (printf "order: ~a: ~a strings (~a), ~a adjacent pairs out of coll-compare order\n"
                c (length ss) (if ascii? "ascii_alnum" "no_ctl") (length bad))])))
 
-;; ---- corpus -----------------------------------------------------------------------------------
-(define (dedupe-free? ast)
-  (let walk ([x ast])
-    (cond [(pair? x) (and (not (member (car x) '("distinct" "group-sum" "fixpoint" distinct group-sum fixpoint)))
-                          (andmap walk x))]
-          [else #t])))
+;; ---- corpus ----------------------------------------------------------------------------------
+;; Every case is compared raw: a dedupe shows q-interp's class-rep (the per-column code point minimum
+;; of the key class) and the SQL renders it as MIN(col COLLATE "C"), so nothing is left unspecified.
 (define (cell->string v) (cond [(eq? v 'null) "\\N"] [(boolean? v) (if v "t" "f")] [else (format "~a" v)]))
-(define (norm-cell col s)
-  (define c (type-collation (q-col-type col)))
-  (if (and c (not (memq 'opaque_store (q-col-domains col))) (not (string=? s "\\N")))
-      (let ([k (key-or-false c s)]) (if k (string-append "K:" (hex k)) (string-append "OUTSIDE:" s)))
-      s))
 (define (case-label ps)
   (if (null? ps) "none" (string-join (for/list ([p ps]) (format "~a=~a" (car p) (caddr p))) ",")))
 
 (define (leg-corpus)
   (psql-must-file (write-file "seed.sql" (seed-sql)) "seed the collation corpus")
   (define entries (hash-ref (call-with-input-file queries-path read-json) 'queries))
-  (define asts (for/hash ([e entries]) (values (hash-ref e 'name) (cons (or (hash-ref e 'opt #f) (elaborate-query-entry e schema))
+  ;; Q-conc runs the SPEC (elaborated), PostgreSQL the compiled (chosen) SQL
+  (define asts (for/hash ([e entries]) (values (hash-ref e 'name) (cons (elaborate-query-entry e schema)
                                                                          (hash-ref e 'params '())))))
   (write-file "plan.tsv"
               (string-append*
@@ -228,7 +221,6 @@
         [(cons "" rest) (loop rest acc)]
         [(cons l _) (fail "q_pg_runner output: unexpected line ~s" l)])))
   (unless (= (length got) (length cases)) (fail "q_pg_runner printed ~a cases, the plan has ~a" (length got) (length cases)))
-  (define nexact 0)
   (for ([tc cases] [g got])
     (define name (car tc))
     (define ps (cadr tc))
@@ -236,19 +228,13 @@
     (unless (string=? (car g) label) (fail "q_pg_runner case order: ~s, expected ~s" (car g) label))
     (define a (hash-ref asts name))
     (define ast (car a))
-    (define cols (infer-q-schema ast schema (cdr a)))
     (define exp-raw (for/list ([r (run-q-conc ast seed-db schema (for/hash ([p ps]) (values (car p) (caddr p))))])
                       (map cell->string r)))
     (define got-raw (for/list ([l (cdr g)]) (regexp-split #rx"[|]" l)))
-    (define (norm rows) (sort (for/list ([r rows]) (string-join (map norm-cell cols r) "|")) string<?))
     (define (raw rows) (sort (map (lambda (r) (string-join r "|")) rows) string<?))
-    (unless (equal? (norm exp-raw) (norm got-raw))
-      (mismatch "corpus ~a ~a: Q-conc ~s, PostgreSQL ~s (modulo key_c)" name (case-label ps) (norm exp-raw) (norm got-raw)))
-    (when (dedupe-free? ast)
-      (set! nexact (add1 nexact))
-      (unless (equal? (raw exp-raw) (raw got-raw))
-        (mismatch "corpus ~a ~a: Q-conc ~s, PostgreSQL ~s (raw)" name (case-label ps) (raw exp-raw) (raw got-raw)))))
-  (printf "corpus: ~a cases compared modulo key_c, ~a of them also raw\n" (length cases) nexact))
+    (unless (equal? (raw exp-raw) (raw got-raw))
+      (mismatch "corpus ~a ~a: Q-conc ~s, PostgreSQL ~s (raw)" name (case-label ps) (raw exp-raw) (raw got-raw))))
+  (printf "corpus: ~a cases compared raw\n" (length cases)))
 
 ;; ---- dup --------------------------------------------------------------------------------------
 (define (leg-dup)

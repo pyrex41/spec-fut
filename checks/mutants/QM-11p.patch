@@ -5,7 +5,7 @@ checks/check-q-mutants.sh (catcher `rules`, signature QM-11p).
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -194,7 +194,7 @@
+@@ -199,7 +199,7 @@
                                                 (implicit-coll (cadr o)))))
           (when (> (length explicit) 1)
             (reject "coll-explicit" ast (format "two explicit collations ~a in one comparison" explicit)))

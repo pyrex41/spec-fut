@@ -10,7 +10,7 @@ checks/check-q-mutants.sh, on the NULL corpus (checks/qnull):
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -280,7 +280,7 @@
+@@ -305,7 +305,7 @@
       (values (k3 (if (eq? o 'is-null) (sql-null? (k3->v va)) (! (sql-null? (k3->v va))))) 'bool)]
      [(list (app op-sym 'in) a (? list? ms))
       (define-values (va ta) (ev a))

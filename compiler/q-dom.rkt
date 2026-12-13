@@ -13,20 +13,25 @@
 ;;                      key function key_c : int -> int, one per collation per
 ;;                      domain instance (so not injective: a proof holds for
 ;;                      every key function, the concrete one included);
-;;          le_c        integer `<=`;
+;;          le_c        integer `<=` (at plain text: on the encoding, which a
+;;                      proof leaves free, so it covers code point order);
 ;;          dedupe      every row position kept, multiplicity 1 for the first
-;;                      live occurrence of a tuple (under key_c) and 0 after.
+;;                      live occurrence of a tuple (under key_c) and 0 after;
+;;                      the kept row shows q-interp's class-rep (G2-22b′).
 ;;  Q-conc  concrete host values; text cells are strings.
 ;;          fixpoint    iterates acc := dedupe(acc ++ step(acc)) from
-;;                      dedupe(base) until no row is added (Q-IR has no negation
+;;                      dedupe(base) until acc no longer changes (a class's
+;;                      representative can shrink with no row added) (Q-IR has no negation
 ;;                      or difference, so the step is monotone and this is the
 ;;                      least fixpoint on a finite database);
 ;;          key_c       `equal?` (exact, binary); at a collated text type
 ;;                      text:<c> (G2-22b′), `equal?` of q-coll's coll-key under
 ;;                      c (q-coll fails closed outside the collation's domain);
-;;          le_c        integer `<=`;
+;;          le_c        integer `<=`; at plain text, code point order (string<=?);
 ;;          dedupe      the first live occurrence of each tuple (under key_c),
-;;                      multiplicity 1; later and dead rows dropped.
+;;                      multiplicity 1, showing q-interp's class-rep (G2-22b′:
+;;                      per collated column the code point minimum over the
+;;                      class); later and dead rows dropped.
 ;;  contains_c is unused before G2-26 in both domains (the slot fails if called).
 ;;  G2-20: SQL NULL is 'null in both domains (a nullable Q-sym cell is the union
 ;;  (if is-null 'null v), built in q-core.rkt). key_c is never called on NULL:
@@ -67,7 +72,7 @@
         (define rj (list-ref rows j))
         (|| acc (&& (> (krow-mult rj) 0)
                     (tuple-key=? sym-key= (krow-tuple rj) ti types)))))
-    (krow ti (if (&& (> mi 0) (! seen?)) 1 0))))
+    (krow (class-rep int-le sym-key= rows i types) (if (&& (> mi 0) (! seen?)) 1 0))))
 
 (define ((sym-fixpoint depth) linear? base step dedupe)
   (if linear?
@@ -91,21 +96,23 @@
   (define c (type-collation type))
   (if c (equal? (coll-key c a) (coll-key c b)) (equal? a b)))
 
+(define (conc-le a b _type) (if (string? a) (string<=? a b) (<= a b)))
+
 (define (conc-dedupe rows types)
   (reverse
-   (for/fold ([out '()]) ([r rows] #:when (> (krow-mult r) 0))
+   (for/fold ([out '()]) ([r rows] [i (in-naturals)] #:when (> (krow-mult r) 0))
      (if (for/or ([o out]) (tuple-key=? conc-key= (krow-tuple o) (krow-tuple r) types))
          out
-         (cons (krow (krow-tuple r) 1) out)))))
+         (cons (krow (class-rep conc-le conc-key= rows i types) 1) out)))))
 
 (define (conc-fixpoint _linear? base step dedupe)
   (let loop ([acc (dedupe base)])
     (define next (dedupe (append acc (step acc))))
-    (if (= (length next) (length acc))
+    (if (equal? next acc)
         acc
         (loop next))))
 
-(define Q-conc (qdom conc-fixpoint conc-key= int-le no-contains conc-dedupe))
+(define Q-conc (qdom conc-fixpoint conc-key= conc-le no-contains conc-dedupe))
 
 (define (run-q-conc q db schema params-map)
   (define kdb
@@ -194,7 +201,14 @@
                     "words" '((1 "abc") (2 "ABC "))))
   (check-equal? (map cadr (run-q-conc '(filter (= "handle" (param "p" "text")) (scan "handles")) hdb cs (hash "p" "aBc  ")))
                 '(1 2 3))
-  (check-equal? (run-q-conc '(distinct (project ("handle") (scan "handles"))) hdb cs (hash)) '(("abc") ("abd")))
+  ;; a key class shows its code point minimum ("ABC " < "abc" < "Àbc"), not its first row (class-rep)
+  (check-equal? (run-q-conc '(distinct (project ("handle") (scan "handles"))) hdb cs (hash)) '(("ABC ") ("abd")))
+  (check-equal? (run-q-conc '(group-sum ("handle") "owner" "s" (scan "handles")) hdb cs (hash)) '(("ABC " 6) ("abd" 4)))
+  ;; ... so a finer collate after the dedupe sees the same member on every backend
+  (check-equal? (run-q-conc '(filter (= (collate "handle" "utf8mb3_bin") (param "p" "text"))
+                                     (group-sum ("handle") "owner" "s" (scan "handles")))
+                            hdb cs (hash "p" "abc"))
+                '())
   ;; plain text keeps exact equality
   (check-equal? (length (run-q-conc '(distinct (project ("word") (scan "words"))) hdb cs (hash))) 2)
   ;; an explicit collate compares under its collation: utf8mb3_bin keeps case, still PAD
