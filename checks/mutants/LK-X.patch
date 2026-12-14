@@ -6,7 +6,7 @@ where q-interp's outermost lifetime keeps it. Applied in a scratch copy by check
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -704,7 +704,7 @@
+@@ -886,7 +886,7 @@
     "  IF wait_ms < 1 THEN RAISE EXCEPTION 'q_lock: wait_ms must be >= 1'; END IF;\n"
     "  PERFORM set_config('lock_timeout', wait_ms || 'ms', true);\n"
     "  BEGIN\n"

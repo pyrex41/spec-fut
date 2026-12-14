@@ -6,7 +6,7 @@ scratch copy by check-postgres.sh.
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -709,7 +709,6 @@
+@@ -891,7 +891,6 @@
     "    PERFORM set_config('lock_timeout', saved, true);\n"
     "    RETURN 0;\n"
     "  END;\n"

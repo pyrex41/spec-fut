@@ -6,7 +6,7 @@ check-postgres.sh.
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -689,10 +689,10 @@
+@@ -739,10 +739,10 @@
         (define k (lock-key tpls name p))
         (define got (if (or (positive? (hash-ref held k 0)) (not (member k others))) 1 0))
         (next (list 'lock got) cur sps (if (= got 1) (hash-update held k add1 0) held))]
