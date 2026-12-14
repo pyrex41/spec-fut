@@ -1,0 +1,42 @@
+{
+ "extra_legacy": [
+  {"id": "LR-90", "kind": "row", "table": "issue", "policy": "refuse", "pred": ["<=", "state", 1],
+   "why": "G2-35′ fixture only: a second assumption sufficient for the same claims as LR-11 (LR-M3)"},
+  {"id": "LR-91", "kind": "row", "table": "issue", "policy": "refuse", "pred": [">=", "seq_num", 0],
+   "why": "G2-35′ fixture only: an assumption with a zero audit over checks/legacy/seed.tsv (audit-bound)"}
+ ],
+ "obligations": [
+  {"id": "OB-C5", "kind": "as-is", "bound": 2, "params": [],
+   "query": ["project", ["id", "state"], ["filter", ["=", "state", 1], ["scan", "issue"]]],
+   "claim": ["=", "state", 1], "candidates": ["LR-11"],
+   "expect": {"cited": [], "level": "PASS-bounded", "classes": {"LR-11": "in-sql"}, "evidence": {}}},
+  {"id": "OB-MAX-T", "kind": "target", "bound": 2, "params": [["p", "int"]],
+   "query": ["group", [], [], [["m", ["max", "state"]]], ["filter", ["=", "project_id", ["param", "p", "int"]], ["scan", "issue"]]],
+   "claim": ["or", ["is-null", "m"], ["<=", "m", 1]], "candidates": ["LR-11"],
+   "expect": {"cited": ["LR-11"], "level": "PASS-bounded", "classes": {"LR-11": "in-sql"}, "evidence": {"LR-11": "schema-enforced"}}},
+  {"id": "OB-MAX-A", "kind": "as-is", "bound": 2, "params": [["p", "int"]],
+   "query": ["group", [], [], [["m", ["max", "state"]]], ["filter", ["=", "project_id", ["param", "p", "int"]], ["scan", "issue"]]],
+   "claim": ["or", ["is-null", "m"], ["<=", "m", 1]], "candidates": ["LR-11"],
+   "expect": {"cited": ["LR-11"], "level": "UNKNOWN", "classes": {"LR-11": "in-sql"}, "evidence": {"LR-11": "UNKNOWN"}}},
+  {"id": "OB-M3", "kind": "as-is", "bound": 2, "params": [],
+   "query": ["project", ["id"], ["filter", ["=", "state", 5], ["scan", "issue"]]],
+   "claim": false, "candidates": ["LR-11", "LR-90"],
+   "expect": {"cited": ["LR-90"], "level": "UNKNOWN", "classes": {"LR-11": "in-sql", "LR-90": "in-sql"}, "evidence": {"LR-90": "UNKNOWN"}}},
+  {"id": "OB-SEQ", "kind": "as-is", "bound": 2, "params": [],
+   "query": ["project", ["id"], ["filter", ["<", "seq_num", 0], ["scan", "issue"]]],
+   "claim": false, "candidates": ["LR-91"],
+   "expect": {"cited": ["LR-91"], "level": "PASS-bounded", "classes": {"LR-91": "in-sql"}, "evidence": {"LR-91": "audit-bound"}}},
+  {"id": "OB-ROW", "kind": "as-is", "bound": 2, "params": [],
+   "query": ["project", ["id", "state"], ["scan", "issue"]],
+   "claim": ["<=", "state", 1], "candidates": ["LR-90"],
+   "expect": {"cited": ["LR-90"], "level": "PASS-bounded", "classes": {"LR-90": "row-local"}, "evidence": {"LR-90": "decode-guarded"}}},
+  {"id": "OB-BOOL", "kind": "target", "bound": 2, "params": [],
+   "query": ["project", ["id"], ["filter", ["=", "show_issue_lessons_learned", 2], ["scan", "project"]]],
+   "claim": false, "candidates": ["LR-03"],
+   "expect": {"cited": ["LR-03"], "level": "UNKNOWN", "classes": {"LR-03": "in-sql"}, "evidence": {"LR-03": "UNKNOWN"}}},
+  {"id": "OB-FAIL", "kind": "target", "bound": 2, "params": [],
+   "query": ["project", ["id"], ["filter", ["=", "state", 1], ["scan", "issue"]]],
+   "claim": false, "candidates": ["LR-11"],
+   "expect": {"cited": null, "level": "FAIL", "classes": {"LR-11": "in-sql"}, "evidence": {}}}
+ ]
+}

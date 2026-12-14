@@ -1,0 +1,17 @@
+LR-M2 (G2-DAG-PG row G2-35′; G2-DESIGN §4.5, Critic C1): an in-SQL use classified row-local.
+compiler/legacy.rkt's query-sql-uses stops counting a filter predicate's columns as uses, so an
+assumption a WHERE relies on looks enforced by the decoder. Killed by Part C of
+checks/check-postgres.sh: the hand label of checks/legacy/classify.json case filter-state (LR-11
+in-sql) mismatches. Applied in a scratch copy.
+
+--- a/compiler/legacy.rkt
++++ b/compiler/legacy.rkt
+@@ -666,7 +666,7 @@
+              (values cols (for/list ([c cols]) (list (cons t (q-col-name c)))))))]
+       [(list (app op-sym 'filter) pred rel)
+        (define-values (cols prov) (go rel ctes))
+-       (use! (expr-uses pred (lambda (r) (let-values ([(i _c) (resolve-single-col r cols)]) (list-ref prov i)))))
++       (void (expr-uses pred (lambda (r) (let-values ([(i _c) (resolve-single-col r cols)]) (list-ref prov i)))))
+        (values cols prov)]
+       [(list (app op-sym 'project) items rel)
+        (define-values (cols prov) (go rel ctes))

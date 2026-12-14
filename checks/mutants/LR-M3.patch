@@ -1,0 +1,21 @@
+LR-M3 (G2-DAG-PG row G2-35′; G2-DAG G2-35 [CRITIC-PATCH C1]): drop-one citation. compiler/legacy-cite.rkt
+keeps only the individually necessary candidates and records the full-set run as the final run, so an
+obligation that holds under A alone and under B alone cites nothing and is PASS-bounded with no audit.
+Killed by Part C of checks/check-postgres.sh: OB-M3 (LR-11 and LR-90, each sufficient) must cite
+exactly one (LR-90) and stay UNKNOWN. tcb-report's mutant for compiler/legacy-cite.rkt.
+
+--- a/compiler/legacy-cite.rkt
++++ b/compiler/legacy-cite.rkt
+@@ -180,10 +180,8 @@
+     [(not (eq? full 'valid)) (values full #f full)]
+     [else
+      (define cited
+-       (for/fold ([kept cands]) ([a cands])
+-         (define fewer (remove a kept))
+-         (if (eq? (valid? fewer) 'valid) fewer kept)))
+-     (values full cited (valid? cited))]))
++       (filter (lambda (a) (not (eq? (valid? (remove a cands)) 'valid))) cands))
++     (values full cited full)]))
+ 
+ ;; ---- evidence ------------------------------------------------------------------------
+ ;; constraints: ((lr table name kind) ...), the generated DDL's (constraints_pg_legacy.tsv);

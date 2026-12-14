@@ -1,0 +1,23 @@
+PGS-1 (G2-DAG-PG row G2-35′): a citation marked schema-enforced whose constraint is missing from the
+generated DDL. compiler/legacy-cite.rkt calls every in-SQL assumption of a target claim schema-enforced,
+naming the constraint by convention when the generated DDL has none. Killed by Part C of
+checks/check-postgres.sh: OB-BOOL's LR-03 (a type disposition, no named constraint) cites
+project.show_issue_lessons_learned__lr03, which the PostgreSQL catalog does not hold.
+
+--- a/compiler/legacy-cite.rkt
++++ b/compiler/legacy-cite.rkt
+@@ -194,9 +194,12 @@
+   (define audit-j (and a (hasheq 'count (car a) 'dataset_sha256 (cdr a) 'tenant db 'at at)))
+   (cond
+     [(eq? cls 'row-local) (hasheq 'status "decode-guarded" 'policy (lr-policy l))]
+-    [(and (equal? (obl-kind o) "target") (pair? mine))
++    [(and (equal? (obl-kind o) "target") #t)
+      (hasheq 'status "schema-enforced"
+-             'constraints (for/list ([r mine]) (list (cadr r) (caddr r))))]
++             'constraints (if (pair? mine)
++                              (for/list ([r mine]) (list (cadr r) (caddr r)))
++                              (for/list ([i (lr-insts l)])
++                                (list (lr-inst-table i) (format "~a__~a" (lr-inst-col i) (string-downcase (string-replace (lr-id l) "-" "")))))))]
+     [(and a (zero? (car a))) (hasheq 'status "audit-bound" 'audit audit-j)]
+     [a (hasheq 'status "UNKNOWN" 'audit audit-j)]
+     [else (hasheq 'status "UNKNOWN")]))

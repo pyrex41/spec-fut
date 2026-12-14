@@ -595,6 +595,152 @@
                          (string-append* (for/list ([r all]) (string-append (list-ref r 4) "\n"))))
           (map (lambda (r) (take r 4)) all)))
 
+;; ---- G2-35′: in-SQL vs row-local classification ---------------------------------
+;; (G2-DAG-PG row G2-35′; G2-DESIGN §4.5, Critic C1, C9.) Same `checked` row as the rest of this
+;; module, with a second differential and mutant: the hand-labelled fixture
+;; checks/legacy/classify.json, compared by checks/legacy-cite-diff.rkt in check-postgres.sh Part C,
+;; and checks/mutants/LR-M2.patch (a filter use classified row-local), killed there.
+;; A use of an assumption is in-SQL when one of its columns (or a parameter it refines) is read by a
+;; query operator other than a projection: filter, join or left-join ON, distinct, group-sum and
+;; group (keys, dependent columns, aggregated columns), fixpoint, order-by, limit, keyset. A
+;; projection only carries values to the decoded output, where decode guards see them. Columns are
+;; followed through renames and joins by their origins (table . column), resolved with q-interp's own
+;; column helpers. Inside a fixpoint every column of every table it scans is used (dedupe compares
+;; whole rows; fail closed). An assumption none of whose columns is read in SQL is row-local.
+(require racket/match
+         (only-in "q-interp.rkt" op-sym resolve-single-col parse-project-item join-output-cols
+                  resolve-join-col col-index-and-spec order-spec row-expand group-cols)
+         (only-in "q-schema.rkt" q-table-cols q-col-name schema-table))
+(provide legacy-q-schema query-sql-uses lr-columns classify-assumption)
+
+;; tinfos -> the q-schema the Q-IR obligations are typed against: int family -> int, ENUM -> enum
+;; (declaration order), every other type -> text (Q-sym's integer encoding); NULL as declared.
+(define (legacy-q-schema tis)
+  (parse-q-schema
+   (hasheq 'tables
+           (for/list ([n (sort (hash-keys tis) string<?)])
+             (define ti (hash-ref tis n))
+             (hasheq 'name n
+                     'columns (for/list ([c (tinfo-cols ti)])
+                                (define t (imp-col-type c))
+                                (define base (hasheq 'name (imp-col-name c) 'not_null (not (imp-col-nullable? c))))
+                                (case (car t)
+                                  [(int) (hash-set base 'type "int")]
+                                  [(enum) (hash-set (hash-set base 'type "enum") 'labels (cadr t))]
+                                  [else (hash-set base 'type "text")])))))))
+
+;; q: a Q-IR query; param-lrs: hash param name -> LR id (a parameter whose values an LR refines).
+;; Returns the origins read in SQL: (table . column) and (param . name), without duplicates.
+(define (query-sql-uses q qs param-lrs)
+  (define used '())
+  (define (use! os) (set! used (append os used)))
+  (define (pname n) (if (symbol? n) (symbol->string n) n))
+  ;; refs of an expression -> origins, through resolve (ref -> origin list)
+  (define (expr-uses e resolve)
+    (let walk ([e e])
+      (cond
+        [(or (boolean? e) (exact-integer? e) (eq? e 'null) (equal? e "null")) '()]
+        [(and (pair? e) (eq? (op-sym (car e)) 'param))
+         (if (hash-has-key? param-lrs (pname (cadr e))) (list (cons 'param (pname (cadr e)))) '())]
+        [(and (pair? e) (eq? (op-sym (car e)) 'collate)) (walk (cadr e))]
+        [(and (pair? e) (memq (op-sym (car e)) '(row< row>)))
+         (walk (row-expand (op-sym (car e)) (cadr e) (caddr e)))]
+        [(and (pair? e) (eq? (op-sym (car e)) 'in)) (append (walk (cadr e)) (append-map walk (caddr e)))]
+        [(and (pair? e) (memq (op-sym (car e)) '(not and or is-null not-null = != < <= > >= contains)))
+         (append-map walk (cdr e))]
+        [else (resolve e)])))
+  (define (all-origins prov) (apply append prov))
+  (define (scanned-tables n)
+    (let walk ([n n])
+      (cond [(and (pair? n) (eq? (op-sym (car n)) 'scan) (string? (cadr n))) (list (cadr n))]
+            [(pair? n) (append-map walk (filter pair? (cdr n)))]
+            [else '()])))
+  ;; go: node, ctes (name -> (cols . prov)) -> (values cols prov); prov per column: origin list
+  (define (go n ctes)
+    (match n
+      [(list (app op-sym 'scan) t)
+       (define cte (assoc t ctes))
+       (if cte
+           (values (cadr cte) (cddr cte))
+           (let ([cols (q-table-cols (schema-table qs t))])
+             (values cols (for/list ([c cols]) (list (cons t (q-col-name c)))))))]
+      [(list (app op-sym 'filter) pred rel)
+       (define-values (cols prov) (go rel ctes))
+       (use! (expr-uses pred (lambda (r) (let-values ([(i _c) (resolve-single-col r cols)]) (list-ref prov i)))))
+       (values cols prov)]
+      [(list (app op-sym 'project) items rel)
+       (define-values (cols prov) (go rel ctes))
+       (for/lists (cs ps) ([it items])
+         (define-values (i c) (parse-project-item it cols))
+         (values c (list-ref prov i)))]
+      [(list (app op-sym (or 'join 'left-join)) l r on)
+       (define-values (lc lp) (go l ctes))
+       (define-values (rc rp) (go r ctes))
+       (use! (expr-uses on (lambda (x) (let-values ([(side i _c) (resolve-join-col x lc rc)])
+                                         (list-ref (if (eq? side 'left) lp rp) i)))))
+       (values (join-output-cols lc rc) (append lp rp))]
+      [(list (app op-sym 'distinct) rel)
+       (define-values (cols prov) (go rel ctes))
+       (use! (all-origins prov))
+       (values cols prov)]
+      [(list (app op-sym 'group-sum) keys s alias rel)
+       (define-values (cols prov) (go rel ctes))
+       (define (p k) (let-values ([(i _c) (col-index-and-spec cols k)]) (list-ref prov i)))
+       (use! (append-map p (cons s keys)))
+       (values (append (for/list ([k keys]) (let-values ([(_i c) (col-index-and-spec cols k)]) c))
+                       (list (let-values ([(_i c) (col-index-and-spec cols s)]) c)))
+               (append (map p keys) (list (p s))))]
+      [(list (app op-sym 'group) keys deps aggs rel)
+       (define-values (cols prov) (go rel ctes))
+       (define (p k) (let-values ([(i _c) (col-index-and-spec cols k)]) (list-ref prov i)))
+       (define agg-prov (for/list ([a aggs]) (match a [(list _ (list _ c)) (p c)] [_ '()])))
+       (use! (append (append-map p keys) (append-map p deps) (apply append agg-prov)))
+       (values (group-cols keys deps aggs cols) (append (map p keys) (map p deps) agg-prov))]
+      [(list (app op-sym 'union-all) l r)
+       (define-values (lc lp) (go l ctes))
+       (define-values (_rc rp) (go r ctes))
+       (values lc (map append lp rp))]
+      [(list (app op-sym 'fixpoint) name base step)
+       (define-values (bc _bp) (go base ctes))
+       (define every (for*/list ([t (remove-duplicates (append (scanned-tables base) (scanned-tables step)))]
+                                 #:unless (or (equal? t name) (assoc t ctes))
+                                 [c (q-table-cols (schema-table qs t))])
+                       (cons t (q-col-name c))))
+       (use! every)
+       (values bc (for/list ([_c bc]) every))]
+      [(list (app op-sym 'order-by) keys rel) (ordered keys rel ctes)]
+      [(list (app op-sym 'limit) _n (list (app op-sym 'order-by) keys rel)) (ordered keys rel ctes)]
+      [(list (app op-sym 'keyset) keys _cur _n _probe rel) (ordered keys rel ctes)]
+      [_ (fail "query-sql-uses: no classification for ~s" n)]))
+  (define (ordered keys rel ctes)
+    (define-values (cols prov) (go rel ctes))
+    (use! (append-map (lambda (k) (list-ref prov (car k))) (order-spec keys cols)))
+    (values cols prov))
+  (go q '())
+  (remove-duplicates used))
+
+;; the (table . column) origins an LR entry speaks about
+(define (lr-columns tis l)
+  (remove-duplicates
+   (case (lr-kind l)
+     [(row) (for*/list ([i (lr-insts l)] [c (pred-cols (lr-inst-pred i))]) (cons (lr-inst-table i) c))]
+     [(unique) (for*/list ([k (lr-insts l)] [c (cdr k)]) (cons (car k) c))]
+     [(fk) (append* (for/list ([f (lr-insts l)]) (list (cons (car f) (cadr f)) (cons (caddr f) (cadddr f)))))]
+     [(variance)
+      (define-values (t ix _in) (apply values (lr-insts l)))
+      (define u (assoc ix (tinfo-unique (hash-ref tis t))))
+      (if u (for/list ([c (cdr u)]) (cons t c)) '())])))
+
+;; 'in-sql | 'row-local, for one LR against the SQL uses of one query; param-lrs as above
+(define (classify-assumption tis l uses param-lrs)
+  (define cols (lr-columns tis l))
+  (if (for/or ([o uses])
+        (if (eq? (car o) 'param)
+            (equal? (hash-ref param-lrs (cdr o) #f) (lr-id l))
+            (member o cols)))
+      'in-sql
+      'row-local))
+
 ;; ---- CLI ----------------------------------------------------------------------
 (module+ main
   (define (load schema sha db contract)
@@ -720,4 +866,18 @@
   (display-to-file (string-append (issue-row 5 "1" 1 "2024-13" 1) "\n") (build-path dir "issue.tsv") #:exists 'replace)
   (check-exn #rx"is not a date value"
              (lambda () (audit-dump tis (filter (lambda (l) (equal? (lr-id l) "LR-01")) lrs) (read-dump-dir dir tis))))
-  (delete-directory/files dir))
+  (delete-directory/files dir)
+
+  ;; G2-35′ classifier (the hand-labelled differential is checks/legacy/classify.json, Part C)
+  (define qs (legacy-q-schema tis))
+  (define (cls q id [pl (hash)])
+    (classify-assumption tis (findf (lambda (l) (equal? (lr-id l) id)) lrs) (query-sql-uses q qs pl) pl))
+  (check-equal? (cls '("project" ("id" "state") ("scan" "issue")) "LR-11") 'row-local)
+  (check-equal? (cls '("project" ("id") ("filter" ("=" "state" 1) ("scan" "issue"))) "LR-11") 'in-sql)
+  (check-equal? (cls '("filter" ("=" "st" 1) ("project" (("as" "state" "st")) ("scan" "issue"))) "LR-11") 'in-sql)
+  (check-equal? (cls '("group" ("project_id") () (("n" ("count"))) ("scan" "issue")) "LR-11") 'row-local)
+  (check-equal? (cls '("group" () () (("m" ("max" "state"))) ("scan" "issue")) "LR-11") 'in-sql)
+  (check-equal? (cls '("project" ("id") ("filter" ("contains" "name" ("param" "code" "text")) ("scan" "issue")))
+                     "LR-09" (hash "code" "LR-09"))
+                'in-sql)
+  (check-exn #rx"no classification" (lambda () (query-sql-uses '("bogus" ("scan" "issue")) qs (hash)))))

@@ -307,6 +307,50 @@ legacy_mutant LR-M compiler/codec-ref.rkt 'MISMATCH LR-11 outcome issue#16: expe
 echo "PASS Part L: legacy audits equal the labels for LR-01..12, LR-14, LR-15; schema-enforced leg; QM-12, QM-12b, LR-M killed"
 
 # ---------------------------------------------------------------------------
+# Part C (G2-35′; G2-DAG-PG row G2-35′, G2-DESIGN §4.5, Critic C1): audit-gated citation, through
+# compiler/legacy.rkt's classifier and compiler/legacy-cite.rkt (both checked; this is their
+# differential). checks/legacy-cite-diff.rkt (untrusted), over Part L's outputs in $L:
+#   (1) the in-SQL / row-local classification equals the hand labels of checks/legacy/classify.json;
+#   (2) cumulative citation with a final re-verify over checks/legacy/obligations.json (audits over
+#       Part L's seed dump): cited sets, levels, classes and evidence statuses equal its labels,
+#       written to $L/obligations.json;
+#   (3) PGS-1: every schema-enforced citation's constraint is in the PostgreSQL catalog
+#       ($L/constraints.catalog) and named by an outcome of the schema-enforced leg ($L/pg-probe.got).
+# LR-M2 (compiler/legacy.rkt), LR-M3 and PGS-1 (compiler/legacy-cite.rkt) are applied in scratch
+# copies as Part L's mutants are, and each must turn the diff red on its named line.
+# ---------------------------------------------------------------------------
+LCLS=checks/legacy/classify.json
+LOBL=checks/legacy/obligations.json
+crc=0
+racket checks/legacy-cite-diff.rkt "$F" "$FSHA" tenant "$LCON" "$LCLS" "$LOBL" "$L" > "$out/legacy-cite.out" 2>&1 || crc=$?
+cat "$out/legacy-cite.out"
+[ $crc -eq 0 ] || { echo "FAIL postgres: legacy citation (rc=$crc)" >&2; exit 1; }
+# must-fail: NAME TARGET-FILE EXPECTED-LINE
+cite_mutant() {
+  M="$out/cm-$1"
+  mkdir -p "$M/out"
+  cp -R compiler checks specs "$M/"
+  chmod -R u+w "$M"
+  (cd "$M" && patch -p1 -F0 -N -s < "$SRC/checks/mutants/$1.patch") || { echo "FAIL postgres: $1.patch does not apply" >&2; exit 1; }
+  [ "$(diff -rq "$SRC/compiler" "$M/compiler"; diff -rq "$SRC/checks" "$M/checks")" = "Files $SRC/$2 and $M/$2 differ" ] ||
+    { echo "FAIL postgres: $1.patch changed more than $2" >&2; exit 1; }
+  cp -R "$L/dump" "$M/out/dump"
+  cp "$L/constraints_pg_legacy.tsv" "$L/constraints.catalog" "$L/pg-probe.got" "$M/out/"
+  mrc=0
+  (cd "$M" && racket checks/legacy-cite-diff.rkt "$F" "$FSHA" tenant "$LCON" "$LCLS" "$LOBL" "$M/out") > "$M.log" 2>&1 || mrc=$?
+  if [ $mrc -eq 1 ] && grep -Fxq "$3" "$M.log"; then
+    echo "KILLED $1 ($(grep -c '^MISMATCH' "$M.log") mismatches): $3"
+  else
+    sed 's/^/  '"$1"': /' "$M.log" | head -20
+    echo "FAIL postgres: NOT KILLED $1 (rc=$mrc)" >&2; exit 1
+  fi
+}
+cite_mutant LR-M2 compiler/legacy.rkt 'MISMATCH classify filter-state LR-11: expected in-sql got row-local'
+cite_mutant LR-M3 compiler/legacy-cite.rkt 'MISMATCH cite OB-M3: cited expected ("LR-90") got ()'
+cite_mutant PGS-1 compiler/legacy-cite.rkt 'MISMATCH PGS-1 OB-BOOL LR-03: project.show_issue_lessons_learned__lr03 is not in the PG catalog'
+echo "PASS Part C: classifier equals the labels; cumulative citation re-verified with the cited set; PGS-1 validated; LR-M2, LR-M3, PGS-1 killed"
+
+# ---------------------------------------------------------------------------
 # G2-23′ strict corpus (checks/qstrict; G2-DAG-PG row G2-23′): DML error classes with post-state.
 # checks/qstrict.rkt (untrusted harness) renders, from checks/qstrict/{schema,corpus}.json:
 #   schema.sql    q-render typed DDL (__range, __bmp, __date CHECKs) + named PK/UNIQUE/FK;

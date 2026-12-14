@@ -292,6 +292,15 @@
 # QM-12b and LR-M are killed there too). Its 3VL runs in q-interp (q-dom run-q-conc); its keys are
 # q-coll's coll-key. checks/legacy-audit.rkt is `untrusted`; the contract and seed are `out`.
 # TCB-K and TCB-Q do not move.
+# G2-35′ (G2-DAG-PG row G2-35′; Critic C1, C3, C9): audit-gated citation. compiler/legacy.rkt
+# (checked, unchanged row) gains the in-SQL / row-local classifier, with a second differential (the
+# hand labels of checks/legacy/classify.json, check-postgres.sh Part C) and mutant LR-M2.
+# compiler/legacy-cite.rkt (cumulative minimisation re-verified with the cited set under q-interp's
+# Q-sym, evidence status schema-enforced / audit-bound / UNKNOWN, obligation levels) is `checked`: its
+# differential is check-postgres.sh Part C (checks/legacy/obligations.json's hand labels, and PGS-1
+# against the PostgreSQL catalog), its mutant checks/mutants/LR-M3.patch (drop-one citation; PGS-1 is
+# killed there too). checks/legacy-cite-diff.rkt is `untrusted`; the fixtures are `out`. TCB-K and
+# TCB-Q do not move.
 # G2-23′ (G2-DAG-PG row G2-23′): DML error classes with post-state on PG. Trusted-q growth is
 # q-interp.rkt's concrete DML (q-dml: insert/update with set-valued SqlErr over the strict-mode
 # preconditions, statement atomicity, key and FK checks; q-tx: fail / continue transactions, A6),
@@ -478,6 +487,7 @@ checked lang/shen/sir-eval/machine.shen compiler/lang/g2s-kx.rkt checks/mutants/
 checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
 checked compiler/q-render.rkt checks/check-postgres.sh checks/mutants/QM-10p.patch
 checked compiler/legacy.rkt checks/check-postgres.sh checks/mutants/QM-12.patch
+checked compiler/legacy-cite.rkt checks/check-postgres.sh checks/mutants/LR-M3.patch
 checked compiler/sql-classes.rktd checks/check-postgres.sh checks/mutants/SC-1.patch
 checked compiler/coll-pg.rkt checks/check-postgres.sh checks/mutants/CP-1.patch
 support compiler/sequent.rkt 59
@@ -662,6 +672,9 @@ untrusted checks/pg-typed-diff.rkt
 untrusted checks/legacy-audit.rkt
 out checks/legacy/contract.json
 out checks/legacy/seed.tsv
+untrusted checks/legacy-cite-diff.rkt
+out checks/legacy/classify.json
+out checks/legacy/obligations.json
 untrusted checks/qstrict.rkt
 out checks/qstrict/schema.json
 out checks/qstrict/corpus.json
