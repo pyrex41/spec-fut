@@ -1,0 +1,17 @@
+QM-37′ (G2-DAG-PG row G2-40′; A2, Critic C2): a busy lock is modelled as an SQL error
+(compiler/q-interp.rkt q-tx-locks: SqlErr(lock-wait-timeout) instead of the value 0). Killed by
+the lock corpus in checks/check-postgres.sh: in case busy_value PG's q_lock returns 0 and the
+transaction goes on. File name QM-37p.patch (no prime in file names). Applied in a scratch copy
+by check-postgres.sh.
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -688,7 +688,7 @@
+       [(cons (list (app op-sym 'lock) name p) _)
+        (define k (lock-key tpls name p))
+        (define got (if (or (positive? (hash-ref held k 0)) (not (member k others))) 1 0))
+-       (next (list 'lock got) cur sps (if (= got 1) (hash-update held k add1 0) held))]
++       (next (if (= got 1) (list 'lock 1) (list 'err 'lock-wait-timeout)) cur sps (if (= got 1) (hash-update held k add1 0) held))]
+       [(cons (list (app op-sym 'savepoint)) _) (next 'ok cur (cons cur sps) held)]
+       [(cons (list (app op-sym (and e (or 'release 'rollback-to)))) _)
+        (when (null? sps) (refuse "~a without an open op savepoint" e))

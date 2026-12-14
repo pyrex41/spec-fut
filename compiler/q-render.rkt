@@ -68,7 +68,7 @@
          render-pg-tx
          sql-class-table
          pg-error-class
-         stmt-class-sqlstates)
+         stmt-class-sqlstates pg-lock-key render-lock-ddl render-pg-op pg-lock-release-all)
 
 (define q-hi (sub1 (expt 2 63)))
 (define q-lo (- (expt 2 63)))
@@ -672,6 +672,65 @@
                  "\t")))
 
 ;; ---------------------------------------------------------------------------
+;; Locks (G2-40′; G2-DAG-PG row G2-40′; semantics q-interp.rkt q-tx-locks). PostgreSQL only:
+;; SQLite is declared unsupported (RATIFY OPEN 7), render-lock-ddl refuses it.
+;;   pg-lock-key T P      the advisory key of template id T and parameter P (SQL text): the two-int4
+;;                        form, never one int8 hash of a name (QM-39′).
+;;   render-lock-ddl D    for 'pg the function q_lock(t, p, wait_ms) -> 0 | 1: lock_timeout set
+;;                        LOCAL (set_config(.., true)) to the template's wait, a SESSION-level
+;;                        pg_advisory_lock in a PL/pgSQL block (a subtransaction): on success the
+;;                        block is released (the RELEASE path) and the result is 1; 55P03
+;;                        (lock_not_available) rolls the block back (the ROLLBACK TO path) and the
+;;                        result is 0, the transaction usable. The saved lock_timeout is restored
+;;                        on both paths (a LOCAL setting outlives the block's release).
+;;                        Session-level, not pg_advisory_xact_lock: on PostgreSQL 19 a ROLLBACK TO
+;;                        of an op savepoint frees an xact lock taken inside it, against q-interp's
+;;                        outermost lifetime (corpus case b); a session lock survives it, and
+;;                        COMMIT and ROLLBACK alike, so pg-lock-release-all runs after the outermost
+;;                        end on both paths (never before COMMIT: under READ COMMITTED an earlier
+;;                        release lets the next holder miss this transaction's writes).
+;;   render-pg-op S T P   P a q-tx-locks program over templates T: one q_pg_runner --tx line per step.
+;;                        A DML step is render-pg-tx's STMT line; (lock name p) is
+;;                        LOCK <i> SELECT q_lock($1, $2, $3) 3 <id> <p> <wait-ms>; (savepoint),
+;;                        (release), (rollback-to) are TX <i> <sql> on the op savepoint q_op.
+(define (pg-lock-key t p) (format "~a, ~a" t p))
+
+(define (render-lock-ddl d)
+  (unless (eq? d 'pg) (error 'q-render "lock: unsupported on ~a (RATIFY OPEN 7)" d))
+  (string-append
+   "CREATE FUNCTION q_lock(t int4, p int4, wait_ms int4) RETURNS int4 LANGUAGE plpgsql AS $q$\n"
+   "DECLARE saved text := current_setting('lock_timeout');\n"
+   "BEGIN\n"
+   "  IF wait_ms < 1 THEN RAISE EXCEPTION 'q_lock: wait_ms must be >= 1'; END IF;\n"
+   "  PERFORM set_config('lock_timeout', wait_ms || 'ms', true);\n"
+   "  BEGIN\n"
+   "    PERFORM pg_advisory_lock(" (pg-lock-key "t" "p") ");\n"
+   "  EXCEPTION WHEN lock_not_available THEN\n"
+   "    PERFORM set_config('lock_timeout', saved, true);\n"
+   "    RETURN 0;\n"
+   "  END;\n"
+   "  PERFORM set_config('lock_timeout', saved, true);\n"
+   "  RETURN 1;\n"
+   "END $q$;\n"))
+
+(define pg-lock-release-all "SELECT pg_advisory_unlock_all()")
+
+(define (render-pg-op schema tpls prog)
+  (for/list ([step prog] [i (in-naturals 1)])
+    (match step
+      [(list (app op-sym 'lock) name p)
+       (match-define (list _ id lo hi w)
+         (or (assoc name tpls) (error 'q-render "lock ~a: no template" name)))
+       (unless (and (exact-integer? p) (<= lo p hi) (<= (- (expt 2 31)) lo hi (sub1 (expt 2 31)))
+                    (<= (- (expt 2 31)) id (sub1 (expt 2 31))) (exact-positive-integer? w))
+         (error 'q-render "lock ~a ~s: outside the declared int4 template" name p))
+       (format "LOCK\t~a\tSELECT q_lock($1::int4, $2::int4, $3::int4)\t3\t~a\t~a\t~a" i id p w)]
+      [(list (app op-sym 'savepoint)) (format "TX\t~a\tSAVEPOINT q_op" i)]
+      [(list (app op-sym 'release)) (format "TX\t~a\tRELEASE SAVEPOINT q_op" i)]
+      [(list (app op-sym 'rollback-to)) (format "TX\t~a\tROLLBACK TO SAVEPOINT q_op; RELEASE SAVEPOINT q_op" i)]
+      [_ (regexp-replace #rx"^STMT\t1\t" (car (render-pg-tx schema (list step))) (format "STMT\t~a\t" i))])))
+
+;; ---------------------------------------------------------------------------
 ;; Unit Tests (the rendering tests moved from q-core.rkt with the renderer)
 ;; ---------------------------------------------------------------------------
 
@@ -771,3 +830,26 @@
     (check-equal? sql (string-append "UPDATE \"t\" SET \"b\" = (CAST((CAST(\"a\" AS numeric) + CAST(\"a\" AS numeric))"
                                      " AS numeric) - CAST(1 AS numeric)) WHERE (\"id\" = 1)"))
     (check-equal? ps '())))
+
+(module+ test
+  ;; G2-40′: the lock lowering. Two int4 keys; SQLite unsupported; the bounded wait and its restore
+  ;; on both paths; one runner line per step, numbered as q-tx-locks numbers them.
+  (check-equal? (pg-lock-key 1 7) "1, 7")
+  (check-exn #rx"unsupported on sqlite" (lambda () (render-lock-ddl 'sqlite)))
+  (require (only-in "q-interp.rkt" dcol dtable))
+  (define lddl (render-lock-ddl 'pg))
+  (check-regexp-match #rx"PERFORM pg_advisory_lock\\(t, p\\);" lddl)
+  (check-false (regexp-match? #rx"xact" lddl))
+  (check-equal? (length (regexp-match* #rx"set_config\\('lock_timeout', saved, true\\)" lddl)) 2)
+  (check-regexp-match #rx"EXCEPTION WHEN lock_not_available THEN" lddl)
+  (define lsch (list (dtable "t" (list (dcol "id" '(int 32 #f) #f #f)) '("id") '() '())))
+  (define tpls '(("seq" 1 0 100 200)))
+  (check-equal? (render-pg-op lsch tpls '((savepoint) (lock "seq" 7) (fail (insert "t" ("id") (("1")))) (release) (rollback-to)))
+                (list "TX\t1\tSAVEPOINT q_op"
+                      "LOCK\t2\tSELECT q_lock($1::int4, $2::int4, $3::int4)\t3\t1\t7\t200"
+                      "STMT\t3\t-\t-\t-\t-\tINSERT INTO \"t\" (\"id\") VALUES (CAST($1 AS integer))\t1\t1"
+                      "TX\t4\tRELEASE SAVEPOINT q_op"
+                      "TX\t5\tROLLBACK TO SAVEPOINT q_op; RELEASE SAVEPOINT q_op"))
+  (check-exn #rx"outside the declared int4 template" (lambda () (render-pg-op lsch tpls '((lock "seq" 101)))))
+  (check-exn #rx"outside the declared int4 template" (lambda () (render-pg-op lsch '(("seq" 1 0 100 0)) '((lock "seq" 1)))))
+  (check-exn #rx"no template" (lambda () (render-pg-op lsch tpls '((lock "x" 1))))))

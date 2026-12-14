@@ -23,6 +23,17 @@
 ;;                     a non-empty file)
 ;;     Exit 2 when a class of kind stmt has no case whose `class` it is (one row per class).
 ;;
+;;   racket checks/qstrict.rkt lock-render SCHEMA CORPUS S0-LOCK-TIMEOUT OUT-DIR   (G2-40′)
+;;     CORPUS checks/qlock/corpus.json: keys, seed, lock templates (name id lo hi wait-ms) and cases;
+;;     a case has `elsewhere` (keys session B holds for the whole case), `tx` (q-tx-locks steps) and
+;;     `probes` ([after-step, "held", name, param] by session B, [after-step, "lock_timeout"] in
+;;     this session). Writes schema.sql (as render, plus render-lock-ddl), script.tsv (B takes the
+;;     `elsewhere` keys; BEGIN; render-pg-op; COMMIT; AFTER pg-lock-release-all on both paths; then
+;;     for every key the case took a "held" probe and the session's advisory-lock count; B releases)
+;;     and expected.txt (q-interp q-tx-locks under Q-conc: LOCK i 0|1, TX i ok, STMT lines as
+;;     render, HELD from the lock counts after that step, LOCK_TIMEOUT = S0-LOCK-TIMEOUT; after the
+;;     outermost end every key is free and the count is 0: q-interp's outermost lifetime).
+;;
 ;;   racket checks/qstrict.rkt compare EXPECTED GOT
 ;;     Line by line: a runner line "STMT i err SQLSTATE CONSTRAINT" equals an expected
 ;;     "STMT i err S" when q-render's pg-error-class of (SQLSTATE, CONSTRAINT) is in S (PG's class
@@ -30,11 +41,11 @@
 ;;     MISMATCH line per difference; exit 0 when all cases are equal, 1 otherwise.
 (require racket/list racket/string racket/port racket/file racket/match json
          "../compiler/q-import.rkt"
-         (only-in "../compiler/q-interp.rkt" dcol dtable dtable-name dtable-cols dcol-type q-dml q-tx)
+         (only-in "../compiler/q-interp.rkt" dcol dtable dtable-name dtable-cols dcol-type q-dml q-tx q-tx-locks)
          (only-in "../compiler/q-dom.rkt" Q-conc)
          (only-in "../compiler/q-rules.rkt" check-dml-policy)
          (only-in "../compiler/q-render.rkt" render-pg-typed-ddl render-pg-keys render-pg-dml render-pg-tx
-                  sql-class-table pg-error-class))
+                  sql-class-table pg-error-class pg-lock-key render-lock-ddl render-pg-op pg-lock-release-all))
 
 (define (fail fmt . a) (eprintf "qstrict: ~a\n" (apply format fmt a)) (exit 2))
 
@@ -79,7 +90,7 @@
                    (string-join (for/list ([c (dtable-cols tb)] [v r]) (cell-text c v)) "|"))
                  string<?)))))
 
-(define (render schema-path corpus-path out)
+(define (strict-schema schema-path keys)   ; -> (values imported-tables dtable-schema raw-type)
   (define bs (call-with-input-file schema-path port->bytes))
   (define tables (import-schema-bytes bs (hex (sha256-bytes bs)) "tenant" #f))
   (define sj (with-input-from-bytes bs read-json))
@@ -87,8 +98,6 @@
     (hash-ref (findf (lambda (x) (equal? (hash-ref x 'name) c))
                      (hash-ref (hash-ref (hash-ref sj 'tables) (string->symbol t)) 'columns))
               'type))
-  (define cj (call-with-input-file corpus-path read-json))
-  (define keys (hash-ref cj 'keys))
   (define schema
     (for/list ([tb tables])
       (define t (imp-table-name tb))
@@ -103,6 +112,11 @@
               (hash-ref k 'primary)
               (for/list ([u (hash-ref k 'unique)]) (cons (car u) (cadr u)))
               (hash-ref k 'fks))))
+  (values tables schema raw-type))
+
+(define (render schema-path corpus-path out)
+  (define cj (call-with-input-file corpus-path read-json))
+  (define-values (tables schema raw-type) (strict-schema schema-path (hash-ref cj 'keys)))
   (define (rules! stmt)
     (with-handlers ([(lambda (e) #t) (lambda (e) (fail "statement ~s rejected: ~a" stmt (if (exn? e) (exn-message e) e)))])
       (check-dml-policy stmt schema)))
@@ -175,6 +189,105 @@
                          (car (car pc)) (cdr pc) (car r))))
   (printf "qstrict: ~a cases, ~a tables, every stmt class covered\n" (length (hash-ref cj 'cases)) (length schema)))
 
+(define (lock-render schema-path corpus-path s0-lt out)
+  (define cj (call-with-input-file corpus-path read-json))
+  (define-values (tables schema raw-type) (strict-schema schema-path (hash-ref cj 'keys)))
+  (define tpls (hash-ref cj 'templates))
+  (define (rules! stmt)
+    (with-handlers ([(lambda (e) #t) (lambda (e) (fail "statement ~s rejected: ~a" stmt (if (exn? e) (exn-message e) e)))])
+      (check-dml-policy stmt schema)))
+  (define seed (hash-ref cj 'seed))
+  (for-each rules! seed)
+  (define seed-db
+    (for/fold ([db (hash)]) ([s seed])
+      (define-values (r db2) (q-dml Q-conc schema db s))
+      (unless (eq? r 'ok) (fail "seed statement ~s gives ~s" s r))
+      db2))
+  (define all-tables (string-join (for/list ([tb schema]) (format "\"~a\"" (dtable-name tb))) ", "))
+  (define seed-lines
+    (for/list ([s seed])
+      (define-values (sql ps) (render-pg-dml schema s))
+      (string-join (append (list "SEED" sql (number->string (length ps)))
+                           (for/list ([p ps]) (if (eq? p 'null) "\\N" p)))
+                   "\t")))
+  (define (key-of name p)
+    (define t (or (assoc name tpls) (fail "no template ~a" name)))
+    (pg-lock-key (cadr t) p))
+  (define (held-sql k)
+    (format "SELECT CASE WHEN pg_try_advisory_lock(~a) THEN 'free' || left(pg_advisory_unlock(~a)::text, 0) ELSE 'held' END" k k))
+  (define advisory-sql "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()")
+  (define-values (expected script)
+    (for/lists (e s) ([c (hash-ref cj 'cases)])
+      (define name (hash-ref c 'name))
+      (define busy (hash-ref c 'elsewhere))
+      (define prog (for/list ([st (hash-ref c 'tx)])
+                     (when (member (car st) '("fail" "continue")) (rules! (cadr st)))
+                     st))
+      (define-values (trace outcome post held) (q-tx-locks Q-conc schema seed-db prog #:templates tpls #:elsewhere busy))
+      (define ok-steps (if (eq? outcome 'commit) (length trace) (sub1 (cadr outcome))))
+      (define probes (hash-ref c 'probes))
+      (define (probes-after i)
+        (for/list ([pr probes] #:when (equal? (car pr) i))
+          (unless (<= 1 i ok-steps) (fail "case ~a: a probe after step ~a, not an executed ok step" name i))
+          (match pr
+            [(list _ "held" n p)
+             (when (member (list n p) busy) (fail "case ~a: held probe on a key session B holds" name))
+             (define id (cadr (or (assoc n tpls) (fail "no template ~a" n))))
+             (list (format "QB\tHELD ~a ~a\t~a" n p (held-sql (key-of n p)))
+                   (format "HELD ~a ~a ~a" n p
+                           (if (positive? (hash-ref (list-ref held (sub1 i)) (cons id p) 0)) "held" "free")))]
+            [(list _ "lock_timeout")
+             (list (format "QA\tLOCK_TIMEOUT\tSELECT current_setting('lock_timeout')") (format "LOCK_TIMEOUT ~a" s0-lt))]
+            [_ (fail "case ~a: bad probe ~s" name pr)])))
+      (define taken                       ; (name param) of every key this session took
+        (remove-duplicates
+         (for/list ([st prog] [t trace] #:when (equal? t '(lock 1))) (list (cadr st) (caddr st)))))
+      (define step-lines (render-pg-op schema tpls prog))
+      (define (exp-step t i)
+        (match (list-ref prog (sub1 i))
+          [(list (or "savepoint" "release" "rollback-to")) (format "TX ~a ok" i)]
+          [_ (match t
+               ['ok (format "STMT ~a ok" i)]
+               [(list 'lock v) (format "LOCK ~a ~a" i v)]
+               [(cons 'err cs) (format "STMT ~a err ~a" i (string-join (map symbol->string cs) ","))])]))
+      (define end-probes
+        (append (for/list ([k taken])
+                  (list (format "QB\tHELD ~a ~a\t~a" (car k) (cadr k) (held-sql (key-of (car k) (cadr k))))
+                        (format "HELD ~a ~a free" (car k) (cadr k))))
+                (list (list (format "QA\tADVISORY\t~a" advisory-sql) "ADVISORY 0"))))
+      (values
+       (append
+        (list (format "CASE ~a" name))
+        (append* (for/list ([t trace] [i (in-naturals 1)])
+                   (cons (exp-step t i) (map cadr (probes-after i)))))
+        (match outcome
+          ['commit (list "OUTCOME commit")]
+          [(list 'rollback i) (list "PROBE 25P02" (format "OUTCOME rollback ~a" i))])
+        (map cadr end-probes)
+        (dump-lines schema post)
+        (list "END"))
+       (append
+        (list (format "CASE\t~a" name) (format "EXEC\tTRUNCATE ~a" all-tables))
+        seed-lines
+        (for/list ([b busy]) (format "B\tSELECT pg_advisory_lock(~a)" (key-of (car b) (cadr b))))
+        (list "BEGIN")
+        (append* (for/list ([l step-lines] [i (in-naturals 1)])
+                   (cons l (if (<= i ok-steps) (map car (probes-after i)) '()))))
+        (list "COMMIT" (format "AFTER\t~a" pg-lock-release-all))
+        (map car end-probes)
+        (list "B\tSELECT pg_advisory_unlock_all()")
+        (for/list ([tb schema]) (format "DUMP\t~a\tSELECT * FROM \"~a\"" (dtable-name tb) (dtable-name tb)))
+        (list "END")))))
+  (make-directory* out)
+  (define (write-lines f ls) (call-with-output-file (build-path out f) #:exists 'truncate
+                               (lambda (o) (for ([l ls]) (write-string l o) (newline o)))))
+  (call-with-output-file (build-path out "schema.sql") #:exists 'truncate
+    (lambda (o) (write-string (render-pg-typed-ddl tables raw-type) o) (write-string (render-pg-keys schema) o)
+                (write-string (render-lock-ddl 'pg) o)))
+  (write-lines "script.tsv" (append* script))
+  (write-lines "expected.txt" (append* expected))
+  (printf "qlock: ~a cases, ~a lock templates\n" (length (hash-ref cj 'cases)) (length tpls)))
+
 (define (blocks lines)                      ; "CASE name" ... "END" -> ((name line ...) ...)
   (let loop ([ls lines] [cur #f] [acc '()])
     (cond [(null? ls) (reverse (if cur (cons (reverse cur) acc) acc))]
@@ -218,4 +331,5 @@
   (match (current-command-line-arguments)
     [(vector "render" s c o) (render s c o)]
     [(vector "compare" e g) (compare e g)]
-    [_ (fail "usage: qstrict.rkt render SCHEMA CORPUS OUT-DIR | compare EXPECTED GOT")]))
+    [(vector "lock-render" s c lt o) (lock-render s c lt o)]
+    [_ (fail "usage: qstrict.rkt render SCHEMA CORPUS OUT-DIR | lock-render SCHEMA CORPUS S0-LOCK-TIMEOUT OUT-DIR | compare EXPECTED GOT")]))

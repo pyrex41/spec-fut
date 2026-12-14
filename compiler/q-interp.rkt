@@ -77,7 +77,7 @@
          dml-eval
          dml-where
          q-dml
-         q-tx)
+         q-tx q-tx-locks)
 
 (current-bitwidth #f)
 
@@ -649,12 +649,88 @@
 ;; prog: ((fail|continue STMT) ...) -> (values trace outcome db'): trace is 'ok or (err . S) per
 ;; executed statement; outcome 'commit, or (rollback i) with i the statement that failed the op.
 (define (q-tx D schema db prog)
-  (let loop ([ss prog] [i 1] [cur db] [trace '()])
+  (define-values (trace outcome post _held) (q-tx-locks D schema db prog))
+  (values trace outcome post))
+
+;; Locks (G2-40′; G2-DAG-PG row G2-40′; A2 as retargeted by E-6). A template is
+;; (name id lo hi wait-ms): id an int4 template id (distinct per template), [lo, hi] the declared
+;; int4 range of its parameter, wait-ms >= 1 the bounded wait. The key is (id . param): scope one
+;; database, never a hash of a name. (lock name param) is a value, never SqlErr: 1 when this session
+;; holds the key already (counted re-entry) or no other session holds it; 0 when another session
+;; holds it (busy: nothing aborts, the transaction goes on). NULL stays in the type
+;; ((option (int 0 1)), DSL-KERNEL) and no step produces it on the target. A lock lives to the end
+;; of the outermost transaction: an op savepoint's release or rollback-to keeps every count; COMMIT
+;; and ROLLBACK free them all, so after the outermost end no lock is held. Other sessions are an
+;; environment input, `elsewhere`: the (name param) keys they hold for the whole transaction.
+;; Op savepoints: (savepoint), (release), (rollback-to) nest; rollback-to restores the database
+;; of its savepoint; a `fail` statement inside one is refused (not modelled).
+(define (int4? x) (and (exact-integer? x) (<= (- (expt 2 31)) x (sub1 (expt 2 31)))))
+
+(define (lock-key tpls name p)
+  (match (assoc name tpls)
+    [(list _ (? int4? id) (? int4? lo) (? int4? hi) (? exact-positive-integer? w))
+     (unless (and (exact-integer? p) (<= lo p hi))
+       (refuse "lock ~a: parameter ~s outside its declared range [~a, ~a]" name p lo hi))
+     (cons id p)]
+    [_ (refuse "lock ~a: no template (name int4-id int4-lo int4-hi wait-ms>=1)" name)]))
+
+;; -> (values trace outcome db' held): trace per executed step ('ok, (err . S), (lock 0|1)), held
+;; the lock counts (a hash key -> n) after each executed step.
+(define (q-tx-locks D schema db prog #:templates [tpls '()] #:elsewhere [busy '()])
+  (define ids (map cadr tpls))
+  (unless (= (length ids) (length (remove-duplicates ids))) (refuse "two lock templates share an id"))
+  (define others (for/list ([b busy]) (lock-key tpls (car b) (cadr b))))
+  (let loop ([ss prog] [i 1] [cur db] [sps '()] [held (hash)] [trace '()] [hs '()])
+    (define (next r db2 sps2 held2) (loop (cdr ss) (add1 i) db2 sps2 held2 (cons r trace) (cons held2 hs)))
     (match ss
-      ['() (values (reverse trace) 'commit cur)]
-      [(cons (list (app op-sym (and mode (or 'fail 'continue))) stmt) rest)
+      ['() (unless (null? sps) (refuse "~a op savepoint(s) left open" (length sps)))
+           (values (reverse trace) 'commit cur (reverse hs))]
+      [(cons (list (app op-sym 'lock) name p) _)
+       (define k (lock-key tpls name p))
+       (define got (if (or (positive? (hash-ref held k 0)) (not (member k others))) 1 0))
+       (next (list 'lock got) cur sps (if (= got 1) (hash-update held k add1 0) held))]
+      [(cons (list (app op-sym 'savepoint)) _) (next 'ok cur (cons cur sps) held)]
+      [(cons (list (app op-sym (and e (or 'release 'rollback-to)))) _)
+       (when (null? sps) (refuse "~a without an open op savepoint" e))
+       (next 'ok (if (eq? e 'release) cur (car sps)) (cdr sps) held)]
+      [(cons (list (app op-sym (and mode (or 'fail 'continue))) stmt) _)
+       (when (and (eq? mode 'fail) (pair? sps)) (refuse "a fail statement inside an op savepoint"))
        (define-values (r post) (q-dml D schema cur stmt))
-       (cond [(eq? r 'ok) (loop rest (add1 i) post (cons r trace))]
-             [(eq? mode 'continue) (loop rest (add1 i) cur (cons r trace))]
-             [else (values (reverse (cons r trace)) (list 'rollback i) db)])]
+       (cond [(eq? r 'ok) (next r post sps held)]
+             [(eq? mode 'continue) (next r cur sps held)]
+             [else (values (reverse (cons r trace)) (list 'rollback i) db (reverse (cons held hs)))])]
       [_ (refuse "malformed transaction step ~s" (car ss))])))
+
+(module+ test
+  (require rackunit)
+  (define sch (list (dtable "t" (list (dcol "id" '(int 32 #f) #f #f)) '("id") '() '())))
+  (define tpls '(("seq" 1 0 100 200) ("other" 3 -5 5 200)))
+  (define (run prog [busy '()]) (call-with-values (lambda () (q-tx-locks #f sch (hash) prog #:templates tpls #:elsewhere busy)) list))
+  ;; busy -> 0, a value; the next statement runs; a free key and another template's same param -> 1
+  (match-define (list tr oc db hs) (run '((lock "seq" 7) (fail (insert "t" ("id") (("1")))) (lock "other" 1) (lock "seq" 1)) '(("seq" 7) ("other" 2))))
+  (check-equal? tr '((lock 0) ok (lock 1) (lock 1)))
+  (check-equal? oc 'commit)
+  (check-equal? (hash-ref (last hs) (cons 1 1)) 1)
+  (check-false (hash-ref (car hs) (cons 1 7) #f))
+  ;; counted re-entry, and op savepoints keep the lock (release and rollback-to); rollback-to restores data
+  (match-define (list tr2 _ db2 hs2)
+    (run '((savepoint) (lock "seq" 8) (lock "seq" 8) (release) (savepoint) (lock "seq" 9)
+           (continue (insert "t" ("id") (("2")))) (rollback-to))))
+  (check-equal? (hash-ref (list-ref hs2 3) (cons 1 8)) 2)
+  (check-equal? (hash-ref (last hs2) (cons 1 9)) 1)
+  (check-equal? (hash-ref db2 "t" '()) '())
+  ;; refusals: range, template, ids, unbalanced savepoints, fail inside an op savepoint
+  (check-exn #rx"outside its declared range" (lambda () (run '((lock "seq" 101)))))
+  (check-exn #rx"outside its declared range" (lambda () (run '((lock "other" -6)))))
+  (check-exn #rx"no template" (lambda () (run '((lock "nope" 1)))))
+  (check-exn #rx"no template" (lambda () (q-tx-locks #f sch (hash) '((lock "z" 1)) #:templates '(("z" 4 0 1 0)))))
+  (check-exn #rx"no template" (lambda () (q-tx-locks #f sch (hash) '((lock "z" 1)) #:templates `(("z" ,(expt 2 31) 0 1 5)))))
+  (check-exn #rx"share an id" (lambda () (q-tx-locks #f sch (hash) '() #:templates '(("a" 1 0 1 5) ("b" 1 0 1 5)))))
+  (check-exn #rx"left open" (lambda () (run '((savepoint)))))
+  (check-exn #rx"without an open" (lambda () (run '((release)))))
+  (check-exn #rx"inside an op savepoint" (lambda () (run '((savepoint) (fail (insert "t" ("id") (("3")))) (release)))))
+  ;; a failing statement ends the op: the trace stops there, the database is the original
+  (match-define (list tr3 oc3 db3 _) (run '((lock "seq" 5) (fail (insert "t" ("id") (("1") ("1")))) (lock "seq" 6))))
+  (check-equal? tr3 '((lock 1) (err dup-key)))
+  (check-equal? oc3 '(rollback 2))
+  (check-equal? db3 (hash)))

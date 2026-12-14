@@ -1,0 +1,17 @@
+LK-X (G2-DAG-PG row G2-40′: "the corpus decides" between a transaction-level and a
+session-level advisory lock): q_lock takes pg_advisory_xact_lock (compiler/q-render.rkt
+render-lock-ddl). Killed by the lock corpus in checks/check-postgres.sh: in case
+rollback_to_enclosing a ROLLBACK TO of a savepoint taken before the lock frees an xact lock,
+where q-interp's outermost lifetime keeps it. Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -704,7 +704,7 @@
+    "  IF wait_ms < 1 THEN RAISE EXCEPTION 'q_lock: wait_ms must be >= 1'; END IF;\n"
+    "  PERFORM set_config('lock_timeout', wait_ms || 'ms', true);\n"
+    "  BEGIN\n"
+-   "    PERFORM pg_advisory_lock(" (pg-lock-key "t" "p") ");\n"
++   "    PERFORM pg_advisory_xact_lock(" (pg-lock-key "t" "p") ");\n"
+    "  EXCEPTION WHEN lock_not_available THEN\n"
+    "    PERFORM set_config('lock_timeout', saved, true);\n"
+    "    RETURN 0;\n"

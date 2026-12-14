@@ -1,0 +1,21 @@
+QM-38 (G2-DAG-PG row G2-40′; A2): a lock is released at an op savepoint's end
+(compiler/q-interp.rkt q-tx-locks: RELEASE and ROLLBACK TO restore the lock counts of the
+savepoint). Killed by the lock corpus in checks/check-postgres.sh: in case savepoint_release PG
+still holds the key after the RELEASE (outermost lifetime). Applied in a scratch copy by
+check-postgres.sh.
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -689,10 +689,10 @@
+        (define k (lock-key tpls name p))
+        (define got (if (or (positive? (hash-ref held k 0)) (not (member k others))) 1 0))
+        (next (list 'lock got) cur sps (if (= got 1) (hash-update held k add1 0) held))]
+-      [(cons (list (app op-sym 'savepoint)) _) (next 'ok cur (cons cur sps) held)]
++      [(cons (list (app op-sym 'savepoint)) _) (next 'ok cur (cons (cons cur held) sps) held)]
+       [(cons (list (app op-sym (and e (or 'release 'rollback-to)))) _)
+        (when (null? sps) (refuse "~a without an open op savepoint" e))
+-       (next 'ok (if (eq? e 'release) cur (car sps)) (cdr sps) held)]
++       (next 'ok (if (eq? e 'release) cur (car (car sps))) (cdr sps) (cdr (car sps)))]
+       [(cons (list (app op-sym (and mode (or 'fail 'continue))) stmt) _)
+        (when (and (eq? mode 'fail) (pair? sps)) (refuse "a fail statement inside an op savepoint"))
+        (define-values (r post) (q-dml D schema cur stmt))

@@ -289,6 +289,15 @@
 # new mutants QM-06, QM-40p and PGA-1 killed by the same differential. q-rules.rkt (support-q) gains no-div-in-dml (QM-32) and unsigned-arith-proved
 # (QM-33). checks/qstrict.rkt is an untrusted harness (like pg-typed-diff.rkt); the corpus
 # checks/qstrict/*.json is test input (`out`).
+# G2-40′ (G2-DAG-PG row G2-40′): q-interp.rkt (trusted-q) gains q-tx-locks: `lock` as a value
+# (0 busy, 1 acquired or re-entered; NULL unreachable on the target), int4 template keys with a
+# declared range, the outermost lifetime with counted re-entry, op savepoints, other sessions as
+# an input; q-tx is its lock-free projection. q-render.rkt (checked, unchanged row) gains the
+# PostgreSQL lowering (q_lock: session-level pg_advisory_lock under a LOCAL lock_timeout, 55P03 ->
+# 0, the timeout restored on both paths; release after the outermost end; SQLite refused) with
+# mutants QM-39p, LT-1 and LK-X killed by the lock corpus in check-postgres.sh (QM-37p and QM-38
+# for q-interp too). checks/qstrict.rkt (untrusted) gains lock-render; checks/qlock/corpus.json is
+# test input (`out`).
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
@@ -588,6 +597,7 @@ out checks/legacy/seed.tsv
 untrusted checks/qstrict.rkt
 out checks/qstrict/schema.json
 out checks/qstrict/corpus.json
+out checks/qlock/corpus.json
 untrusted checks/q-ni-project.rkt
 out checks/q-ni-project.schema.json
 out checks/q-ni-project.queries.json

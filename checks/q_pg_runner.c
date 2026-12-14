@@ -178,6 +178,15 @@ static void print_sorted_rows(PGresult *res) {
  *                             "OUTCOME rollback-at-commit" when PG answers ROLLBACK)
  *   DUMP table sql            print "TABLE table" and sql's rows (print_sorted_rows)
  *   END                       print "END"
+ * G2-40′ (checks/qstrict.rkt lock-render; q-render.rkt render-pg-op), a second session B:
+ *   LOCK i sql n p1..pn       skipped once aborted. sql returns one cell (q_lock: 0 or 1): print
+ *                             "LOCK i <cell>"; on an error print "LOCK i err SQLSTATE -" and fail
+ *                             the op as a STMT error outside catch does (PROBE, ROLLBACK, OUTCOME)
+ *   TX i sql                  skipped once aborted; run sql (op savepoint), must succeed; "TX i ok"
+ *   B sql                     run sql on session B (autocommit, S0-pg asserted), must succeed
+ *   QB label sql              run sql on session B, print "label <its one cell>"
+ *   QA label sql              run sql on this session, print "label <its one cell>"
+ *   AFTER sql                 run sql on this session after the case's outcome (both paths)
  * Parameters are bound with no type (paramTypes NULL): the rendered CAST gives each its type. */
 static void exec_ok(PGconn *conn, const char *sql) {
   PGresult *res = PQexec(conn, sql);
@@ -229,6 +238,34 @@ static int in_list(const char *list, const char *st) {
   return 0;
 }
 
+static void print_cell(PGconn *conn, const char *label, const char *sql) {
+  PGresult *res = PQexec(conn, sql);
+  if (PQresultStatus(res) != PGRES_TUPLES_OK || PQntuples(res) != 1 || PQnfields(res) != 1) {
+    fprintf(stderr, "q_pg_runner --tx: %s: one cell expected: %s\n", sql, PQerrorMessage(conn));
+    exit(1);
+  }
+  printf("%s %s\n", label, PQgetisnull(res, 0, 0) ? "\\N" : PQgetvalue(res, 0, 0));
+  PQclear(res);
+}
+
+static void fail_op(PGconn *conn, const char *i) {
+  PGresult *pr = PQexec(conn, "SELECT 1");
+  const char *ps = PQresultStatus(pr) == PGRES_TUPLES_OK ? "ok" : PQresultErrorField(pr, PG_DIAG_SQLSTATE);
+  printf("PROBE %s\n", ps ? ps : "?????");
+  PQclear(pr);
+  exec_ok(conn, "ROLLBACK");
+  printf("OUTCOME rollback %s\n", i);
+}
+
+static PGconn *session_b(const char *conninfo, PGconn **b) {
+  if (!*b) {
+    *b = PQconnectdb(conninfo);
+    if (PQstatus(*b) != CONNECTION_OK) die("session B: PQconnectdb failed");
+    assert_s0_pg(*b);
+  }
+  return *b;
+}
+
 static int run_tx(const char *conninfo, const char *script) {
   PGconn *conn = PQconnectdb(conninfo);
   if (PQstatus(conn) != CONNECTION_OK) {
@@ -241,6 +278,7 @@ static int run_tx(const char *conninfo, const char *script) {
   if (!f) die("cannot open the --tx script");
   static char line[65536];
   int aborted = 0;
+  PGconn *b = NULL;
   while (fgets(line, sizeof(line), f)) {
     size_t nl = strcspn(line, "\r\n");
     if (line[nl] == '\0' && !feof(f)) die("script line too long");
@@ -312,6 +350,31 @@ static int run_tx(const char *conninfo, const char *script) {
       printf("TABLE %s\n", toks[1]);
       print_sorted_rows(res);
       PQclear(res);
+    } else if (strcmp(d, "LOCK") == 0 && n >= 4) {
+      if (aborted) continue;
+      PGresult *res = exec_with_params(conn, toks, n, 2);
+      if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) == 1 && PQnfields(res) == 1) {
+        printf("LOCK %s %s\n", toks[1], PQgetisnull(res, 0, 0) ? "\\N" : PQgetvalue(res, 0, 0));
+        PQclear(res);
+      } else {
+        const char *state = PQresultErrorField(res, PG_DIAG_SQLSTATE);
+        printf("LOCK %s err %s -\n", toks[1], state ? state : "?????");
+        PQclear(res);
+        fail_op(conn, toks[1]);
+        aborted = 1;
+      }
+    } else if (strcmp(d, "TX") == 0 && n == 3) {
+      if (aborted) continue;
+      exec_ok(conn, toks[2]);
+      printf("TX %s ok\n", toks[1]);
+    } else if (strcmp(d, "B") == 0 && n == 2) {
+      exec_ok(session_b(conninfo, &b), toks[1]);
+    } else if (strcmp(d, "QB") == 0 && n == 3) {
+      print_cell(session_b(conninfo, &b), toks[1], toks[2]);
+    } else if (strcmp(d, "QA") == 0 && n == 3) {
+      print_cell(conn, toks[1], toks[2]);
+    } else if (strcmp(d, "AFTER") == 0 && n == 2) {
+      exec_ok(conn, toks[1]);
     } else if (strcmp(d, "END") == 0 && n == 1) {
       puts("END");
     } else {
@@ -319,6 +382,7 @@ static int run_tx(const char *conninfo, const char *script) {
     }
   }
   fclose(f);
+  if (b) PQfinish(b);
   PQfinish(conn);
   return 0;
 }

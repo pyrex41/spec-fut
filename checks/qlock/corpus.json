@@ -1,0 +1,42 @@
+{
+ "source": "G2-40′ lock corpus (G2-DAG-PG row G2-40′): q-interp q-tx-locks under Q-conc vs PostgreSQL 19 through q-render render-pg-op and q_lock (session-level advisory lock, two int4 keys). Schema: checks/qstrict/schema.json. Each case starts from the seed; `elsewhere` are the keys session B holds; probes run after the named step. Cases: (a) busy_value, (b) savepoint_release and rollback_to_enclosing, (c) reentry_commit and reentry_rollback, (d) the lock_timeout probes after the acquired and the busy path, (e) two_templates.",
+ "keys": {
+  "parent": {"primary": ["id"], "unique": [], "fks": []},
+  "item": {"primary": ["id"], "unique": [["item_slot_unique", ["slot"]]],
+           "fks": [["item_parent_fk", ["parent_id"], "parent", ["id"]]]}
+ },
+ "seed": [
+  ["insert", "parent", ["id", "title"], [["1", "p-one"]]],
+  ["insert", "item", ["id", "parent_id", "slot", "qty", "name"], [["1", "1", "10", "5", "alpha"]]]
+ ],
+ "templates": [["seq", 1, 0, 2147483647, 200], ["other", 3, -2147483648, 2147483647, 200]],
+ "cases": [
+  {"name": "busy_value", "elsewhere": [["seq", 7]],
+   "tx": [["lock", "seq", 7],
+          ["fail", ["insert", "item", ["id", "qty", "name"], [["2", "1", "b"]]]]],
+   "probes": [[1, "lock_timeout"], [2, "lock_timeout"]]},
+  {"name": "savepoint_release", "elsewhere": [],
+   "tx": [["savepoint"], ["lock", "seq", 8],
+          ["continue", ["insert", "item", ["id", "qty", "name"], [["3", "1", "c"]]]],
+          ["release"],
+          ["savepoint"], ["lock", "seq", 9],
+          ["continue", ["insert", "item", ["id", "qty", "name"], [["4", "1", "d"]]]],
+          ["rollback-to"],
+          ["fail", ["insert", "item", ["id", "qty", "name"], [["5", "1", "e"]]]]],
+   "probes": [[2, "held", "seq", 8], [4, "held", "seq", 8], [8, "held", "seq", 9], [8, "lock_timeout"]]},
+  {"name": "rollback_to_enclosing", "elsewhere": [],
+   "tx": [["savepoint"], ["savepoint"], ["lock", "seq", 10], ["release"], ["rollback-to"]],
+   "probes": [[4, "held", "seq", 10], [5, "held", "seq", 10]]},
+  {"name": "reentry_commit", "elsewhere": [],
+   "tx": [["lock", "seq", 11], ["lock", "seq", 11]],
+   "probes": [[1, "held", "seq", 11], [1, "lock_timeout"], [2, "held", "seq", 11]]},
+  {"name": "reentry_rollback", "elsewhere": [],
+   "tx": [["lock", "seq", 12], ["lock", "seq", 12],
+          ["fail", ["insert", "item", ["id", "qty", "name"], [["1", "1", "dup"]]]]],
+   "probes": [[2, "held", "seq", 12]]},
+  {"name": "two_templates", "elsewhere": [["seq", 13]],
+   "tx": [["lock", "other", 13],
+          ["fail", ["insert", "item", ["id", "qty", "name"], [["6", "1", "f"]]]]],
+   "probes": [[1, "held", "other", 13]]}
+ ]
+}

@@ -1,0 +1,16 @@
+LT-1 (G2-DAG-PG row G2-40′, control 4): lock_timeout is not restored on the acquired path
+(compiler/q-render.rkt render-lock-ddl: q_lock returns 1 with the LOCAL wait still set, which
+outlives the block's release). Killed by the lock corpus in checks/check-postgres.sh: in case
+reentry_commit lock_timeout after the lock is the template's 200ms, not S0-pg's. Applied in a
+scratch copy by check-postgres.sh.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -709,7 +709,6 @@
+    "    PERFORM set_config('lock_timeout', saved, true);\n"
+    "    RETURN 0;\n"
+    "  END;\n"
+-   "  PERFORM set_config('lock_timeout', saved, true);\n"
+    "  RETURN 1;\n"
+    "END $q$;\n"))
+ 

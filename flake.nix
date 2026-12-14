@@ -383,6 +383,8 @@
           # G2-23′: sql-classes.rktd's mutant (its differential is check-postgres.sh), and the strict
           # corpus with its harness (classified untrusted / out), for the same test.
           ./checks/mutants/SC-1.patch ./checks/qstrict.rkt ./checks/qstrict/schema.json ./checks/qstrict/corpus.json
+          # G2-40′: the lock corpus (classified out; its harness is qstrict.rkt lock-render).
+          ./checks/qlock/corpus.json
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -523,7 +525,9 @@
         # legacy audits over checks/legacy/seed.tsv equal the labels, the schema-enforced leg, and
         # QM-12, QM-12b, LR-M killed. G2-23′: the strict corpus (checks/qstrict: PG's error class in
         # classes(S), equal post-state, savepoints around `continue` statements, 25P02 after a failing
-        # one) and QM-06, QM-15, QM-40p, SC-1, PGA-1 killed. See checks/check-postgres.sh.
+        # one) and QM-06, QM-15, QM-40p, SC-1, PGA-1 killed. G2-40′: the lock corpus (checks/qlock:
+        # `lock` as a session-level advisory lock with value semantics, two sessions) and QM-37p,
+        # QM-38, QM-39p, LT-1, LK-X killed. See checks/check-postgres.sh.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
@@ -538,6 +542,10 @@
           ./checks/qstrict.rkt ./checks/qstrict/schema.json ./checks/qstrict/corpus.json
           ./checks/mutants/QM-06.patch ./checks/mutants/QM-15.patch ./checks/mutants/QM-40p.patch
           ./checks/mutants/SC-1.patch ./checks/mutants/PGA-1.patch
+          # G2-40′: the lock corpus (harness qstrict.rkt lock-render) and the row's must-fail controls.
+          ./checks/qlock/corpus.json
+          ./checks/mutants/QM-37p.patch ./checks/mutants/QM-38.patch ./checks/mutants/QM-39p.patch
+          ./checks/mutants/LT-1.patch ./checks/mutants/LK-X.patch
         ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.

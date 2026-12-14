@@ -367,9 +367,81 @@ strict_mutant QM-40p QM-40p.patch compiler/q-render.rkt '[dup_key_savepoint] STM
 strict_mutant SC-1 SC-1.patch compiler/sql-classes.rktd 'got: STMT 2 err 23505 item_slot_unique (class #f)'
 strict_mutant PGA-1 PGA-1.patch compiler/q-render.rkt '[int_sum_exact] STMT 2 ok | got: STMT 2 err 22003 -'
 
+# ---------------------------------------------------------------------------
+# G2-40′ lock corpus (checks/qlock; G2-DAG-PG row G2-40′): `lock` as a PostgreSQL advisory lock
+# with value semantics. checks/qstrict.rkt lock-render writes, from checks/qstrict/schema.json and
+# checks/qlock/corpus.json, schema.sql (+ q-render's q_lock function), script.tsv (session B holds
+# the case's `elsewhere` keys; BEGIN; render-pg-op; COMMIT; pg-lock-release-all after the outcome
+# on both paths; a "held" probe by B for every key taken and the session's advisory-lock count) and
+# expected.txt (q-interp q-tx-locks under Q-conc). The corpus decides the variant: session-level,
+# released after the outermost end (an xact lock is freed by ROLLBACK TO: LK-X below). Cases (a)
+# busy -> 0 with the next statement ok, (b) op savepoint RELEASE and a later ROLLBACK TO keep the
+# lock, (c) counted re-entry held to COMMIT / ROLLBACK then free, (d) lock_timeout equals S0-pg
+# after the acquired and the busy path, (e) two templates, one param, no contention; after every
+# case the session holds no advisory lock (a pooled connection returns clean).
+# lock_run ROOT DB DIR returns 0 (equal), 1 (a MISMATCH printed) or 2 (harness).
+# ---------------------------------------------------------------------------
+S0_LT=$(printf '%s\n' "$S0_PG_EXPECTED" | sed -n 's/^lock_timeout=//p')
+[ -n "$S0_LT" ] || { echo "FAIL postgres: no lock_timeout in S0_PG_EXPECTED" >&2; exit 1; }
+lock_run() {
+  root=$1 db=$2 d=$3 rc=0
+  mkdir -p "$d"
+  (cd "$root" && racket checks/qstrict.rkt lock-render "$SRC/checks/qstrict/schema.json" "$SRC/checks/qlock/corpus.json" "$S0_LT" "$d") \
+    > "$d/render.out" 2>&1 || { cat "$d/render.out"; return 2; }
+  cat "$d/render.out"
+  psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $db;" || return 2
+  psql -X -q -v ON_ERROR_STOP=1 -d "$db" -f "$d/schema.sql" > "$d/load.log" 2>&1 || { cat "$d/load.log"; return 2; }
+  "$out/q-pg" --tx "host=$pgsock port=5432 dbname=$db" "$d/script.tsv" > "$d/pg.out" 2> "$d/pg.err" ||
+    { cat "$d/pg.err"; return 2; }
+  crc=0
+  (cd "$root" && racket checks/qstrict.rkt compare "$d/expected.txt" "$d/pg.out") > "$d/compare.out" 2>&1 || crc=$?
+  cat "$d/compare.out"
+  [ $crc -eq 0 ] || { [ $crc -eq 1 ] && rc=1; } || return 2
+  return $rc
+}
+lrc=0
+lock_run "$SRC" qlock "$out/qlock" > "$out/qlock.out" 2>&1 || lrc=$?
+cat "$out/qlock.out"
+[ $lrc -eq 0 ] || { echo "FAIL postgres: lock corpus (rc=$lrc)" >&2; exit 1; }
+for want in '^LOCK 1 0$' '^HELD seq 10 held$' '^HELD seq 11 free$' '^OUTCOME rollback 3$' "^LOCK_TIMEOUT $S0_LT\$" '^ADVISORY 0$'; do
+  grep -q "$want" "$out/qlock/pg.out" || { echo "FAIL postgres: lock corpus shows no line /$want/" >&2; exit 1; }
+done
+echo "PASS lock corpus: $(grep -c '^CASE ' "$out/qlock/expected.txt") cases equal (busy 0 as a value, savepoint RELEASE / ROLLBACK TO keep the lock, re-entry to the outermost end, lock_timeout restored, no cross-template contention, no advisory lock left)"
+
+# The row's must-fail controls (scratch copies, patch -F0, exactly one target file), each killed by
+# the lock corpus with its own signature:
+#   QM-37p  q-interp models busy as SqlErr(lock-wait-timeout): PG's q_lock returns 0 (QM-37′);
+#   QM-38   q-interp frees the locks taken inside an op savepoint at its RELEASE / ROLLBACK TO;
+#   QM-39p  q-render hashes the key to one int8 with a seeded collision (template id mod 2):
+#           templates 1 and 3 with param 13 contend (QM-39′, case e);
+#   LT-1    q-render's q_lock does not restore lock_timeout on the acquired path (case d);
+#   LK-X    q-render takes pg_advisory_xact_lock: ROLLBACK TO frees it (case b; the variant choice).
+lock_mutant() { # ID PATCH TARGET SIGNATURE
+  M="$out/m-$1"
+  mkdir -p "$M"
+  cp -R compiler checks specs "$M/"
+  chmod -R u+w "$M"
+  (cd "$M" && patch -p1 -F0 -N -s < "$SRC/checks/mutants/$2") || { echo "FAIL postgres: $2 does not apply" >&2; exit 1; }
+  [ "$(diff -rq "$SRC/compiler" "$M/compiler"; diff -rq "$SRC/checks" "$M/checks")" = "Files $SRC/$3 and $M/$3 differ" ] ||
+    { echo "FAIL postgres: $2 changed more than $3" >&2; exit 1; }
+  mrc=0
+  lock_run "$M" "ql_$(printf '%s' "$1" | tr 'A-Z-' 'a-z_')" "$M/ql" > "$M/run.out" 2>&1 || mrc=$?
+  grep -E '^(MISMATCH|qstrict|qlock)' "$M/run.out" | head -8 | sed "s/^/  $1: /"
+  if [ $mrc -eq 1 ] && grep -Fq -- "$4" "$M/run.out"; then
+    echo "KILLED $1: lock corpus red ($(grep -c '^MISMATCH' "$M/run.out") mismatch line(s))"
+  else
+    echo "FAIL postgres: NOT KILLED $1 (rc=$mrc; signature '$4')" >&2; exit 1
+  fi
+}
+lock_mutant QM-37p QM-37p.patch compiler/q-interp.rkt '[busy_value] STMT 1 err lock-wait-timeout | got: LOCK 1 0'
+lock_mutant QM-38 QM-38.patch compiler/q-interp.rkt '[savepoint_release] HELD seq 8 free | got: HELD seq 8 held'
+lock_mutant QM-39p QM-39p.patch compiler/q-render.rkt '[two_templates] LOCK 1 1 | got: LOCK 1 0'
+lock_mutant LT-1 LT-1.patch compiler/q-render.rkt "[reentry_commit] LOCK_TIMEOUT $S0_LT | got: LOCK_TIMEOUT 200ms"
+lock_mutant LK-X LK-X.patch compiler/q-render.rkt '[rollback_to_enclosing] HELD seq 10 held | got: HELD seq 10 free'
+
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
-echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1)"
+echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1, lock corpus, QM-37p, QM-38, QM-39p, LT-1, LK-X)"
 unset PGOPTIONS
 
 # ---------------------------------------------------------------------------

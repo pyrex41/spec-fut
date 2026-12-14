@@ -1,0 +1,17 @@
+QM-39′ (G2-DAG-PG row G2-40′): the lock key is hashed to one int8 with a seeded collision
+(compiler/q-render.rkt pg-lock-key: template id mod 2 in the high word), so templates 1 and 3
+with one param share a key. Killed by the lock corpus in checks/check-postgres.sh: in case
+two_templates session B holds (seq, 13) and PG's q_lock on (other, 13) returns 0 where q-interp
+says 1. File name QM-39p.patch. Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -693,7 +693,7 @@
+ ;;                        A DML step is render-pg-tx's STMT line; (lock name p) is
+ ;;                        LOCK <i> SELECT q_lock($1, $2, $3) 3 <id> <p> <wait-ms>; (savepoint),
+ ;;                        (release), (rollback-to) are TX <i> <sql> on the op savepoint q_op.
+-(define (pg-lock-key t p) (format "~a, ~a" t p))
++(define (pg-lock-key t p) (format "((~a % 2)::int8 << 32) | ~a" t p))
+ 
+ (define (render-lock-ddl d)
+   (unless (eq? d 'pg) (error 'q-render "lock: unsupported on ~a (RATIFY OPEN 7)" d))
