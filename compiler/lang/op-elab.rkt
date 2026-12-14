@@ -25,7 +25,10 @@
 ;;
 ;; Judgments (each fails closed with a diagnostic, stage "op-elab"):
 ;;  - scope: every name an expression reads is bound (an op input, let, let-port, read-one,
-;;    decode-vocab, lock, a DML binder, an (on (sql-err s)) binder, a swallow default). Names bound
+;;    decode-vocab, lock, a DML binder, a swallow default). The (on (sql-err s)) binder is bound
+;;    only as a `(cause s)` fail argument: any other read of it (a guard, a let, a respond, a DML
+;;    value) is rejected under err-cooccur (QM-19), so the arm is ONE handler (DSL-KERNEL K8) that
+;;    cannot give co-occurring classes different responses. Names bound
 ;;    in a tx body, a seq (a template expansion) or a collect-errors check flow on; names bound in
 ;;    when/unless/if, an `or` arm or a swallow body do not (SW-2). Full typing is the Shen kernel's.
 ;;  - error cases: every `fail` names a declared http-error; every on-env a declared env-outcome
@@ -34,9 +37,10 @@
 ;;    starts with rollback-to.
 ;;  - port calls: the port and op are declared. let-port reads a readable kind at a phase the port
 ;;    declares (pre_tx outside op transactions, in_tx inside one; the dry-run outer transaction
-;;    stands where the body starts, terms.shen); EM-03 at the use site (kind rule 7, C10): a
-;;    let-port on an append/enqueue/http_out port is rejected, since its result may not feed a
-;;    guard or the response (requests are `emit` statements); consume_decide is an ordered Port
+;;    stands where the body starts, terms.shen); EM-03 at the use site (kind rule 7, C10): ANY
+;;    let-port on an append/enqueue/http_out port is rejected, whether or not its result reaches a
+;;    guard or the response (stricter than kind rule 7, fail closed: requests are `emit`
+;;    statements, whose results are never bound); consume_decide is an ordered Port
 ;;    Req/Resp (A3). An `emit` names a request kind (append/enqueue/http_out).
 ;;  - the emit-token <-> request-slot link (G2-29 advisory, protocol-rules.rkt:80): in every row an
 ;;    emit token appears iff the row's Req is that port op's request, exactly once ("slot-link").
@@ -48,9 +52,11 @@
 ;;    rejected unless (legacy-snapshot OP dry-run (why ...)) declares it, and then only on dry = 1
 ;;    paths. A lock outside every transaction is rejected (A2).
 ;;  - err-cooccur (QM-19): q-rules' err-cooccur on each DML statement's reachable class set (from
-;;    the columns it writes, over-approximated: dup-key and fk-missing always; not-null, too-long,
+;;    the columns it writes, over-approximated: dup-key and fk-missing always; bad-param always when
+;;    the module's session declares (prepares emulated) (G2S-LANGUAGE E4); not-null, too-long,
 ;;    out-of-range, bad-date and bad-string from the column facts) and its class -> response map
-;;    (the on-arm or a covering swallow: one response; else the module's sql-errors forms).
+;;    (the on-arm, whose binder is cause-only, or a covering swallow: one response; else the
+;;    module's sql-errors forms).
 ;; Quantification: the flags are the let-port results of control_read ops whose `out` is bool.
 ;; Every valuation of them and of `dry` is explored, each over every path: a guard the valuation
 ;; decides takes its branch; any other guard (data, pipeline inputs) takes both; a lock's result is
@@ -73,14 +79,14 @@
   (parameterize ([current-stage "op-elab"] [current-rule rule]) (raise-diagnostic (apply format fmt xs))))
 
 ;; ---------------------------------------------------------------- declarations
-(struct decls (errors sql-map envs ports locks queries tables types snapshots) #:transparent)
+(struct decls (errors sql-map envs ports locks queries tables types snapshots emulated?) #:transparent)
 (define (u x) (string-replace (symbol->string x) "-" "_"))
 (define (clauses cs) (for/hasheq ([c cs] #:when (and (pair? c) (symbol? (car c)))) (values (car c) (cdr c))))
 
 (define (collect-decls forms)
   (define errors (make-hasheq)) (define envs (make-hasheq)) (define queries (make-hasheq))
   (define tables (make-hasheq)) (define types (make-hasheq)) (define locks (make-hasheq))
-  (define sql-map '()) (define snapshots '())
+  (define sql-map '()) (define snapshots '()) (define emulated? #f)
   (for ([f forms])
     (match f
       [(list 'http-error (? symbol? n) cs ...)
@@ -102,6 +108,9 @@
                              [(list (list (? symbol? c) ty null) ...) (map list c ty null)]
                              [x (reject "dml" "table ~a: bad columns ~s" n x)]))]
       [(list 'type (? symbol? n) d) (hash-set! types n d)]
+      ;; E4: under emulated prepares a bound parameter can fail as the 1525 class bad-param
+      [(list 'session (? symbol?) cs ...)
+       (when (equal? (hash-ref (clauses cs) 'prepares #f) '(emulated)) (set! emulated? #t))]
       [(list 'legacy-snapshot (? symbol? op) (? symbol? branch) _ ...)
        (unless (eq? branch 'dry-run) (reject "sql-snapshot" "legacy-snapshot ~a: unsupported branch ~a (dry-run only)" op branch))
        (set! snapshots (cons (cons op branch) snapshots))]
@@ -117,7 +126,7 @@
   (define records (hash-ref (sir->ports forms) 'ports))
   (check-port-records records)
   (define ports (for/hash ([p records]) (values (hash-ref p 'name) p)))
-  (decls errors (reverse sql-map) envs ports locks queries tables types snapshots))
+  (decls errors (reverse sql-map) envs ports locks queries tables types snapshots emulated?))
 
 (define (port-of d p) (or (hash-ref (decls-ports d) (u p) #f) (reject "port-call" "no such port ~a" p)))
 (define (port-op d p o)
@@ -161,13 +170,21 @@
     (match (hash-ref h 'input '())
       [(list (list (? symbol? x) _ ...) ...) x]))
   ;; ---- expressions: scope only
-  (define (bound? env x)
-    (define s (symbol->string x))
-    (define head (string->symbol (car (string-split s "." #:trim? #f))))
-    (or (memq x '(true false unit)) (memq head env)))
+  ;; env: innermost first; a symbol is an ordinary binder, (sql-err s) an on-arm binder (cause-only)
+  (define (head-of x) (string->symbol (car (string-split (symbol->string x) "." #:trim? #f))))
+  (define (binding env x)
+    (define h (head-of x))
+    (cond [(memq x '(true false unit)) 'plain]
+          [(findf (lambda (b) (or (eq? b h) (equal? b (list 'sql-err h)))) env)
+           => (lambda (b) (if (pair? b) 'sql-err 'plain))]
+          [else #f]))
+  (define (bound? env x) (eq? (binding env x) 'plain))
   (define (expr! env e [cols '()])
     (match e
-      [(? symbol? x) (unless (or (bound? env x) (memq x cols)) (reject "scope" "~a: unbound name ~a" name x))]
+      [(? symbol? x)
+       (when (and (eq? (binding env x) 'sql-err) (not (memq x cols)))
+         (reject "err-cooccur" "~a: the (on (sql-err ~a)) binder is read outside a (cause ~a) fail argument: the arm may not distinguish SQL error classes (QM-19, DSL-KERNEL K8 one handler)" name x x))
+       (unless (or (bound? env x) (memq x cols)) (reject "scope" "~a: unbound name ~a" name x))]
       [(list (or 'text 'enum 'col) _ ...) (void)]
       [(list 'ctor _ args ...) (for ([a args]) (expr! env a cols))]
       [(list 'record (list _ vs) ...) (for ([v vs]) (expr! env v cols))]
@@ -223,6 +240,7 @@
         [_ ty]))
     (remove-duplicates
      (append '(dup-key fk-missing)
+             (if (decls-emulated? d) '(bad-param) '())
              (append* (for/list ([c cols])
                         (define col (or (assq c tcols) (reject "dml" "~a: table ~a has no column ~a" name tb c)))
                         (append (if (eq? (caddr col) 'not-null) '(not-null) '())
@@ -258,7 +276,7 @@
               [(list 'on (list 'sql-err (? symbol? sv)) arm ...)
                (define cont (if (and (pair? arm) (pair? (car arm)) (eq? (caar arm) 'rollback-to)) k
                                 (stop "A6: an (on (sql-err s)) arm that continues must start with rollback-to" (ctx-stack c))))
-               (el arm (cons sv env) c cont)]
+               (el arm (cons (list 'sql-err sv) env) c cont)]
               [_ (reject "dml" "~a: bad on clause ~s" name on)])]
         [(ctx-swallow c) (cdr (ctx-swallow c))]
         [else (fail-target (cdr (assq (car classes) (decls-sql-map d))) c)]))
@@ -272,7 +290,7 @@
        (define kd (kind d p))
        (define opr (port-op d p o))
        (when (member kd '("append" "enqueue" "http_out"))
-         (reject "EM-03" "~a: let-port ~a reads ~a port ~a: its result may not feed a guard or the response (kind rule 7); requests are emit statements" name x kd p))
+         (reject "EM-03" "~a: let-port ~a on ~a port ~a: a let-port on a request-kind port is not allowed (its result could feed a guard or the response, kind rule 7); requests are emit statements" name x kd p))
        (define want (if (> (ctx-optx c) 0) "in_tx" "pre_tx"))
        (unless (member want ph) (reject "port-call" "~a: let-port ~a reads port ~a at ~a; it declares ~a" name x p want ph))
        (expr! env arg)
@@ -299,7 +317,9 @@
        ;; G2-DESIGN §5.2 item 5: under dry-run the commit is rewritten to sql-rollback. Under
        ;; (outer-tx) the op tx is a savepoint in the outer `dry` tx (DSL-KERNEL K9, terms.shen
        ;; (in (s dz))): it closes with a nested commit (a release) and `dry` rolls back, so no
-       ;; commit is ever outermost; with no outer tx, the op tx's own commit is the rewritten one
+       ;; commit is ever outermost; with no outer tx, the op tx's own commit is the rewritten one.
+       ;; This keeps sql-begin/sql-commit tokens for the savepoint and relies on protocol-rules'
+       ;; `outermost` treating a commit under an open `dry` as nested; the OE-DRY2 unit pins that.
        (define close (if (and (= (ctx-dry c) 1) (null? (ctx-stack c)))
                          (new! 'req (list 'Rollback t) (list (list 'sql-rollback t)) (list (cons 'ok k)) (ctx-stack inner))
                          (new! 'req (list 'Commit t) (list (list 'sql-commit t)) (list (cons 'ok k)) (ctx-stack inner))))
@@ -358,7 +378,9 @@
        entry]
       ;; fail arguments are the error body's fields (literals, or the sql-err binder in (cause s))
       [(list 'fail (? symbol? e) args ...)
-       (for ([a args]) (match a [(list 'cause x) (expr! env x)] [_ (void)]))
+       (for ([a args]) (match a [(list 'cause (? symbol? x))
+                                 (unless (binding env x) (reject "scope" "~a: unbound name ~a" name x))]
+                                [(list 'cause x) (expr! env x)] [_ (void)]))
        (fail-target e c)]
       [(list 'abort _ ...) (respond (list 'abort) c)]
       [(list 'respond (? exact-integer? st) body _ ...)
@@ -627,6 +649,13 @@
                 "OE-DRY1: under dry-run the op's commit is a rollback, so an executed post_commit emit must be rejected")
   (check-equal? (rule-of (mod #:pipe "(dry-run (header \"X\") (outer-tx))" #:body post-emit #:dry "execute")) "phase")
   (check-equal? (rule-of (mod #:pipe "(dry-run (header \"X\"))" #:body post-emit #:dry "suppress")) 'pass)
+  ;; OE-DRY2: the outer-tx encoding keeps sql-begin/sql-commit for the op tx (a savepoint in `dry`);
+  ;; protocol-rules must treat that commit as nested (not outermost), or dry-run would persist
+  (check-false (outermost? '("dry")) "OE-DRY2: a commit under an open dry tx is not outermost")
+  (check-exn exn:diagnostic?
+             (lambda () (check-protocol '(("sql-begin" "dry") ("sql-begin" "tx2") ("sql-commit" "tx2") ("emit" "ev" "put" "post_commit") ("sql-rollback" "dry"))
+                                        (hash-values (decls-ports d0))))
+             "OE-DRY2: a post_commit emit after the op tx's commit nested in dry must be rejected")
   (check-equal? (rule-of (mod #:body post-emit #:dry "execute")) 'pass)
 
   ;; ---- err-cooccur (QM-19) on a DML statement with no handler: the module's sql-errors map
@@ -636,6 +665,24 @@
                 "err-cooccur")
   (check-equal? (rule-of (mod #:body ins-no-on #:sql "(sql-errors rejected (dup-key fk-missing not-null out-of-range))")) "err-cooccur"
                 "an unmapped reachable class")
+  ;; E4: under (prepares emulated) bad-param is reachable on every DML statement
+  (define emulated "(session s0 (server \"8.0.46\") (charset utf8mb4) (collation utf8mb4_unicode_ci) (sql-mode strict) (time-zone \"+00:00\") (isolation repeatable-read) (max-execution-time 0) (prepares emulated) (status assumed))")
+  (check-equal? (rule-of (mod #:body ins-no-on #:extra emulated #:sql "(sql-errors rejected (dup-key fk-missing not-null out-of-range too-long bad-param))")) 'pass)
+  (check-equal? (rule-of (mod #:body ins-no-on #:extra emulated #:sql "(sql-errors rejected (dup-key fk-missing not-null out-of-range too-long)) (sql-errors toolong (bad-param))"))
+                "err-cooccur" "E4: bad-param mapped to a different response must be rejected under emulated prepares")
+  (check-equal? (rule-of (mod #:body ins-no-on #:extra emulated #:sql "(sql-errors rejected (dup-key fk-missing not-null out-of-range too-long))"))
+                "err-cooccur" "E4: bad-param left unmapped must be rejected under emulated prepares")
+  ;; QM-19 through the elaborator: an (on (sql-err s)) arm is one handler; it may not branch on s
+  (define (arm body) (string-append "(tx (insert ins t (values (id p) (name (ctor some \"a\"))) (on (sql-err s) " body "))) (respond 201 p)"))
+  (define qm19-sql "(sql-errors rejected (too-long not-null out-of-range dup-key fk-missing))")
+  (for ([b (list "(if (has s (enum too-long)) (fail toolong) (fail rejected))"
+                 "(when (has s (enum too-long)) (fail toolong)) (fail rejected)"
+                 "(let z s) (fail rejected)"
+                 "(fail rejected (cause (pick s)))")])
+    (check-equal? (rule-of (mod #:body (arm b) #:sql qm19-sql)) "err-cooccur"
+                  (format "QM-19: an on-arm that reads its sql-err binder outside (cause s) must be rejected: ~a" b)))
+  (check-equal? (rule-of (mod #:body (arm "(fail rejected (cause s))") #:sql qm19-sql)) 'pass)
+  (check-equal? (rule-of (mod #:body (arm "(fail rejected (cause q))") #:sql qm19-sql)) "scope")
 
   ;; ---- error cases, scope, port calls, locks, A6, respond
   (check-equal? (rule-of (mod #:body "(fail nope)")) "error-case")
@@ -647,7 +694,7 @@
                 "the dry-run outer tx stands where the body starts (terms.shen)")
   (check-equal? (rule-of (mod #:body "(lock got lk p) (respond 201 p)")) "lock")
   (check-equal? (rule-of (mod #:body "(emit flags enabled p (phase post-commit)) (respond 201 p)")) "port-call")
-  (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (id p)) (on (sql-err s) (let z s)))) (respond 201 p)")) "respond" "A6")
+  (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (id p)) (on (sql-err s) (let z p)))) (respond 201 p)")) "respond" "A6")
   (check-equal? (rule-of (mod #:body "(let x p)")) "respond" "a path ends without a response")
   (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (id p))) (respond 201 p))")) "respond")
   (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (nope p)))) (respond 201 p)")) "dml")

@@ -213,8 +213,8 @@
 # link, the dry-run commit -> rollback rewrite, the sql-snapshot judgment, err-cooccur through
 # q-rules), judged over every flag valuation. It interprets nothing and no trusted module requires
 # it. q-rules.rkt (support-q) gains err-cooccur (QM-19, killed by the q-rules units in q-mutants).
-# QM-48, EM-03op, OE-SLOT1 and OE-DRY1 (op-elab.rkt) are killed by its unit tests in
-# check-em-mutants.sh. TCB-K and TCB-Q do not move.
+# QM-48, EM-03op, OE-SLOT1, OE-DRY1 and QM-19op (op-elab.rkt; the on-arm binder is cause-only) are
+# killed by its unit tests in check-em-mutants.sh. TCB-K and TCB-Q do not move.
 # G2S-11 (G2S-DAG row G2S-11): specs/c7-shaped.g2s.shen is the first `spec-source` row (the
 # synthetic C7 module; evidence input, never counted). The language examples' controls,
 # lang/shen/kx/doc/controls.rktd, and the C5 example lang/shen/kx/doc/c5-list.g2s.shen are test

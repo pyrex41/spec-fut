@@ -161,7 +161,7 @@
       emMutants = map (m: ./checks/mutants + "/${m}.patch")
         [ "EM-01" "EM-02" "EM-03" "EM-04" "EM-05" "EM-06" "EM-07" "EM-08" "EM-09" "EM-10" "EM-LP1-rkt" "emnoop"
           # G2-34: op-elab's mutants, killed by its unit tests in the same suite.
-          "QM-48" "EM-03op" "OE-SLOT1" "OE-DRY1" ];
+          "QM-48" "EM-03op" "OE-SLOT1" "OE-DRY1" "QM-19op" ];
       g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3"
         # G2S-03b stage b-q: suite q's mutants (forms.shen ON scope, select names, duplicate params;
         # QM-28, the q-rules oracle side, is also check-q-mutants.sh's)
@@ -379,7 +379,7 @@
         # checks/check-em-mutants.sh runs the EM suite (emMutants) after the raco tests.
         # G2-34: compiler/lang/op-elab.rkt (support; the op elaborator and its judgments, in the .rkt
         # fileFilter) joins the raco list; its tests read specs/c7-shaped.g2s.shen (.shen fileFilter) and
-        # catch QM-48, EM-03op, OE-SLOT1 and OE-DRY1 in check-em-mutants.sh (emMutants).
+        # catch QM-48, EM-03op, OE-SLOT1, OE-DRY1 and QM-19op in check-em-mutants.sh (emMutants).
         # G2-15: compiler/kir-erase-check.rkt (trusted; in `core`, which every K-IR check
         # loads, with codec-ref.rkt, which the elaborator requires) and the type
         # elaborator's tests in compiler/kir-rules.rkt (support) join the raco list.

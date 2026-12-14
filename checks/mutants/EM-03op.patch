@@ -6,12 +6,12 @@ feeds a guard). The declaration side is EM-03.patch (effect-sig.rkt). Caught by 
 
 --- a/compiler/lang/op-elab.rkt
 +++ b/compiler/lang/op-elab.rkt
-@@ -269,7 +269,7 @@
+@@ -289,7 +289,7 @@
         (define ph (phases d p))
         (define kd (kind d p))
         (define opr (port-op d p o))
 -       (when (member kd '("append" "enqueue" "http_out"))
 +       (when #f
-          (reject "EM-03" "~a: let-port ~a reads ~a port ~a: its result may not feed a guard or the response (kind rule 7); requests are emit statements" name x kd p))
+          (reject "EM-03" "~a: let-port ~a on ~a port ~a: a let-port on a request-kind port is not allowed (its result could feed a guard or the response, kind rule 7); requests are emit statements" name x kd p))
         (define want (if (> (ctx-optx c) 0) "in_tx" "pre_tx"))
         (unless (member want ph) (reject "port-call" "~a: let-port ~a reads port ~a at ~a; it declares ~a" name x p want ph))

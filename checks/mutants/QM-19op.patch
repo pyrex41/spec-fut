@@ -1,0 +1,17 @@
+QM-19op (G2-DAG row G2-34; G2-DESIGN §6.4 QM-19 "a code-distinguishing handler accepted", op-elab
+side; the q-rules side is QM-19.patch): the (on (sql-err s)) binder bound as an ordinary name
+(compiler/lang/op-elab.rkt), so an on-arm can branch on s and give co-occurring classes different
+responses while err-cooccur sees one on-arm response. Caught by op-elab's unit tests "QM-19: ..." (an
+on-arm `if`/`when`/`let` on s). Run by checks/check-em-mutants.sh (signature QM-19).
+
+--- a/compiler/lang/op-elab.rkt
++++ b/compiler/lang/op-elab.rkt
+@@ -276,7 +276,7 @@
+               [(list 'on (list 'sql-err (? symbol? sv)) arm ...)
+                (define cont (if (and (pair? arm) (pair? (car arm)) (eq? (caar arm) 'rollback-to)) k
+                                 (stop "A6: an (on (sql-err s)) arm that continues must start with rollback-to" (ctx-stack c))))
+-               (el arm (cons (list 'sql-err sv) env) c cont)]
++               (el arm (cons sv env) c cont)]
+               [_ (reject "dml" "~a: bad on clause ~s" name on)])]
+         [(ctx-swallow c) (cdr (ctx-swallow c))]
+         [else (fail-target (cdr (assq (car classes) (decls-sql-map d))) c)]))

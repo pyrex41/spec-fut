@@ -5,10 +5,10 @@ dry-run commit). Run by checks/check-em-mutants.sh (signature OE-DRY1).
 
 --- a/compiler/lang/op-elab.rkt
 +++ b/compiler/lang/op-elab.rkt
-@@ -300,7 +300,7 @@
-        ;; (outer-tx) the op tx is a savepoint in the outer `dry` tx (DSL-KERNEL K9, terms.shen
-        ;; (in (s dz))): it closes with a nested commit (a release) and `dry` rolls back, so no
-        ;; commit is ever outermost; with no outer tx, the op tx's own commit is the rewritten one
+@@ -320,7 +320,7 @@
+        ;; commit is ever outermost; with no outer tx, the op tx's own commit is the rewritten one.
+        ;; This keeps sql-begin/sql-commit tokens for the savepoint and relies on protocol-rules'
+        ;; `outermost` treating a commit under an open `dry` as nested; the OE-DRY2 unit pins that.
 -       (define close (if (and (= (ctx-dry c) 1) (null? (ctx-stack c)))
 +       (define close (if #f
                           (new! 'req (list 'Rollback t) (list (list 'sql-rollback t)) (list (cons 'ok k)) (ctx-stack inner))

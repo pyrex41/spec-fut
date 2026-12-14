@@ -5,7 +5,7 @@ checks/check-em-mutants.sh (signature OE-SLOT1).
 
 --- a/compiler/lang/op-elab.rkt
 +++ b/compiler/lang/op-elab.rkt
-@@ -389,7 +389,7 @@
+@@ -416,7 +416,7 @@
  ;; In every row, the emit tokens are exactly the row's request when it is a request-kind port op:
  ;; one (emit p o _) on a (Port p o) request of an append/enqueue/http_out port, none elsewhere.
  (define (check-slot-link m d)
