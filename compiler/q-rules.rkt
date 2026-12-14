@@ -26,6 +26,8 @@
          q-rules
          derive-query
          check-query-policy
+         params-refined
+         like-param-refined
          no-div-in-dml
          unsigned-arith-proved
          check-dml-policy)
@@ -150,6 +152,7 @@
     (match p
       [(list (app op-sym (or '= '!=)) a b) (list (list 'cmp (list (operand a) (operand b))))]
       [(list (app op-sym 'in) a (? list? ms)) (list (list 'cmp (cons (operand a) (map operand ms))))]
+      [(list (app op-sym 'contains) a b) (list (list 'cmp (list (operand a) (operand b))))]
       [(list (app op-sym (or 'and 'or)) a b) (append (walk a) (walk b))]
       [(list (app op-sym 'not) a) (walk a)]
       [_ '()])))
@@ -273,6 +276,30 @@
                      (format "collated column ~a compared under ~a inside a fixpoint step" (q-col-name c) coll)))))
        (term 'q-coll-fixpoint-ok #t)))
 
+;; Rule:Like-Param-Refined (G2-26′, QM-34; G2-DESIGN §3.8, §6.2). The pattern of every (contains e p)
+;; is a parameter declared with the LR-09 refinement, the object form
+;; {"name": N, "type": "text", "refine": "like-param-refined"} (params-refined): its values are
+;; [A-Za-z0-9]{1,10} (legacy LR-09, policy refuse), with no space and no LIKE metacharacter, which is
+;; what makes the unescaped LIKE, q-coll's matcher and the PG strpos lowering agree.
+(define (params-refined params)
+  (for/list ([p params] #:when (and (hash? p) (equal? (hash-ref p 'refine #f) "like-param-refined")))
+    (hash-ref p 'name)))
+
+(define-rule (like-param-refined G recur) (list 'like-param-refined ast refined) ()
+  => (begin
+       (let walk ([x ast])
+         (match x
+           [(list (app op-sym 'contains) _ b)
+            (match b
+              [(list (app op-sym 'param) (app (lambda (n) (if (symbol? n) (symbol->string n) n)) n) _)
+               #:when (member n refined)
+               (void)]
+              [_ (reject "like-param-refined" ast
+                         (format "contains pattern ~s is not a parameter with the LR-09 refinement (like-param-refined)" b))])]
+           [(? pair?) (walk (car x)) (walk (cdr x))]
+           [_ (void)]))
+       (term 'q-like-param-ok #t)))
+
 (define-rule (schema-check G recur) (list 'schema-check ast schema params) ()
   => (let ([cols (with-diagnostics "query-sequent" "schema-check" (~s ast)
                    (fresh-vc (infer-q-schema ast schema params)))])
@@ -314,7 +341,7 @@
          (verify-noninterference ast schema params ctx))
        (term 'q-isolation-ok #t)))
 
-(define-rule (check-query G recur) (list 'check-query scope ast schema params)
+(define-rule (check-query G recur) (list 'check-query scope ast schema params refined)
   ([_zd <- G (list 'no-zero-date-literal ast) 'q-zero-date-ok]
    [_is <- G (list 'no-int-slash ast) 'q-int-slash-ok]
    [cols <- G (list 'schema-check ast schema params) 'q-cols]
@@ -323,16 +350,18 @@
    [_os <- G (list 'opaque-store ast schema params) 'q-opaque-ok]
    [_ar <- G (list 'ascii-required ast schema params) 'q-ascii-ok]
    [_cf <- G (list 'coll-fixpoint-step ast schema params) 'q-coll-fixpoint-ok]
+   [_lp <- G (list 'like-param-refined ast refined) 'q-like-param-ok]
    [_pii <- G (list 'no-pii-leak scope (term-value cols) ast schema) 'q-pii-ok]
    [_iso <- G (list 'context-isolation scope ast schema params) 'q-isolation-ok])
   => (term 'q-verified (term-value cols)))
 
 (define q-rules (list check-query no-zero-date-literal no-int-slash schema-check no-is-null-on-not-null
-                      coll-explicit opaque-store ascii-required coll-fixpoint-step no-pii-leak context-isolation))
+                      coll-explicit opaque-store ascii-required coll-fixpoint-step like-param-refined
+                      no-pii-leak context-isolation))
 (define derive-query (make-judgment q-rules))
 
-(define (check-query-policy scope ast schema params)
-  (term-value (expect (derive-query #t (list 'check-query scope ast schema params) 32) 'q-verified)))
+(define (check-query-policy scope ast schema params #:refined [refined '()])
+  (term-value (expect (derive-query #t (list 'check-query scope ast schema params refined) 32) 'q-verified)))
 
 ;; ---------------------------------------------------------------------------
 ;; DML judgments (G2-23′; G2-DESIGN §3.6 "1365, 1690 statically excluded", §6.2; Critic C14).
@@ -491,7 +520,7 @@
   (term-value (expect (derive-dml #t (list 'check-dml stmt schema) 8) 'dml-verified)))
 
 (module+ test
-  (require rackunit racket/runtime-path json (only-in "q-interp.rkt" dtable dcol q-dml) (only-in "q-dom.rkt" run-q-conc))
+  (require rackunit racket/runtime-path json (only-in "q-interp.rkt" dtable dcol q-dml qdom-key= qdom-contains) (only-in "q-dom.rkt" run-q-conc))
   (define-runtime-path schema-path "../specs/q-schema.json")
   (define s (load-q-schema schema-path))
   (define tparams '(("tenant_id" "int")))
@@ -859,4 +888,48 @@
     (check-equal? (crule (reach-step '(= (collate (col "l" "dst") "utf8mb3_general_ci") (col "r" "src")))) 'pass)
     (check-equal? (crule '(filter (= (collate "name" "utf8mb3_bin") (param "p" "text"))
                                   (group-sum ("name") "score" "total" (scan "people"))))
-                  'pass)))
+                  'pass))
+
+  ;; 15. G2-26′ restricted contains (G2-DESIGN §3.8): the like-param-refined judgment (QM-34) and the
+  ;;     no-pad, no-key-congruence meaning of contains_c in both domains (QM-16).
+  (define refd '(("p" "text") ("code" "text")))
+  (define (lrule q [refined '("code")])
+    (with-handlers ([exn:diagnostic? (lambda (e) (hash-ref (exn:diagnostic-payload e) 'rule))])
+      (check-query-policy "admin" q cs refd #:refined refined)
+      'pass))
+  (define (has-code pat) `(project ("id") (filter (contains "name" ,pat) (scan "issues"))))
+  (test-case "QM-34 contains with an unrefined pattern parameter is rejected by like-param-refined"
+    (check-equal? (lrule (has-code '(param "p" "text"))) "like-param-refined")
+    (check-equal? (lrule (has-code '(param "code" "text")) '()) "like-param-refined")
+    (check-equal? (lrule `(filter (not (contains "name" (param "p" "text"))) (scan "issues"))) "like-param-refined"))
+  (test-case "QM-34 twin: contains with an LR-09-refined pattern parameter is accepted"
+    (check-equal? (lrule (has-code '(param "code" "text"))) 'pass)
+    (check-equal? (params-refined (list (hasheq 'name "code" 'type "text" 'refine "like-param-refined")
+                                        (hasheq 'name "p" 'type "text") '("q" "text")))
+                  '("code")))
+  (test-case "contains on an opaque_store column, or on plain text, is rejected"
+    (check-equal? (lrule '(filter (contains "note" (param "code" "text")) (scan "people"))) "opaque-store")
+    (check-equal? (lrule '(filter (contains "word" (param "code" "text")) (scan "words"))) "schema-check"))
+  (test-case "QM-16 contains does not pad and has no key_c congruence (the 'abc '/'c ' counterexample)"
+    ;; Q-conc: LIKE never pads, so 'abc ' contains 'c ' and 'abc' does not, though key_c('abc') = key_c('abc ')
+    (define idb (hash "issues" '((1 10 "abc" 1) (2 10 "abc " 2) (3 10 null 3))))
+    (define (ids q pat) (run-q-conc q idb cs (hash "code" pat)))
+    (check-equal? (ids (has-code '(param "code" "text")) "c ") '((2)))
+    (check-equal? (ids (has-code '(param "code" "text")) "C") '((1) (2)))
+    ;; contains(NULL, p) = U: neither contains nor its negation keeps row 3
+    (check-equal? (ids '(project ("id") (filter (not (contains "name" (param "code" "text"))) (scan "issues"))) "x")
+                  '((1) (2)))
+    ;; Q-sym: equal keys do not force equal contains (no key congruence)
+    (define D (make-Q-sym 1))
+    (define-symbolic a b pt integer?)
+    (define ty 'text:utf8mb3_general_ci)
+    (check-true (sat? (solve (begin (assert ((qdom-key= D) a b ty))
+                                    (assert ((qdom-contains D) a pt ty))
+                                    (assert (! ((qdom-contains D) b pt ty)))))))
+    ;; ... while function congruence on the raw arguments holds
+    (check-false (sat? (solve (begin (assert (= a b))
+                                     (assert ((qdom-contains D) a pt ty))
+                                     (assert (! ((qdom-contains D) b pt ty))))))))
+  (test-case "QM-16b the boundary-straddling row: weights 4100 4100 do not contain 0041"
+    (check-equal? (run-q-conc (has-code '(param "code" "text")) (hash "issues" '((1 10 "\u4100\u4100" 1))) cs (hash "code" "A"))
+                  '())))

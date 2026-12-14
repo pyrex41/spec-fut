@@ -42,6 +42,8 @@
 ;; class, so the differential compares raw. Q-IR has no ORDER BY before G2-24′: ordering on c__k (COLLATE "C") is
 ;; for no_ctl text only, and the cross-check measures it. citext is never rendered (G2-DESIGN §3.3).
 ;; SQLite collation is unsupported: any collated column on the sqlite dialect is an error.
+;; G2-26′: (contains e p) renders strpos(<key e>, <key p>) > 0 at the comparison's collation (exact
+;; under LR-09; the key's one character per weight rules out a straddling match, QM-16b).
 ;;
 ;; Keys: one design. A text column of a key is keyed on its generated <col>__k, which only the typed
 ;; DDL renders (from the q-import keys, above), since a dtable carries no collation. render-pg-keys
@@ -260,6 +262,14 @@
      (define sql-op (if (eq? op '!=) "<>" (symbol->string op)))
      (define ops (operands (list a b)))
      (format "(~a ~a ~a)" (car ops) sql-op (cadr ops))]
+    ;; G2-26′: contains as strpos over the two keys at the comparison's collation (a base column reads
+    ;; its c__k). Exact under LR-09: p has no space or LIKE metacharacter, and the key spells one
+    ;; character per weight (coll-pg: U+10000 + w), so no match straddles a weight boundary (QM-16b).
+    ;; NULL on either side gives NULL (U).
+    [(list (app op-sym 'contains) a b)
+     (unless (compare-coll (list a b) resolve-sql-col) (error 'q-render "contains without a collation: ~s" expr))
+     (define ops (operands (list a b)))
+     (format "(strpos(~a, ~a) > 0)" (car ops) (cadr ops))]
     [ref (cref-sql (resolve-sql-col ref))]))
 
 (define (render-sql-query q schema params dialect)

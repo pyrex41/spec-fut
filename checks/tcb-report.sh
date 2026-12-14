@@ -312,6 +312,14 @@
 # (checked) renders <col>__k, keys over it and key comparisons (QM-05, QM-44 on the corpus).
 # Stacked on G2-23′ (b7aa4dd): TCB-Q 1636 -> 1714 (+78 code lines, within the 25% ratchet and
 # TCB-Q <= 2000); TCB-K does not move.
+# G2-26′ (G2-DAG-PG row G2-26′; G2-DESIGN §3.8): the restricted `contains`. Trusted-q growth:
+# q-coll.rkt coll-contains? (the no-pad weight-window matcher; coll-char-weight stays in q-coll),
+# q-dom.rkt (contains_c: Q-conc coll-contains?, Q-sym one uninterpreted function per collation with no
+# key_c congruence), q-interp.rkt (the `contains` arm, NULL -> U), q-core.rkt (typing). q-rules.rkt
+# (support-q) gains like-param-refined (QM-34) and the QM-16 units; q-render.rkt (checked) renders
+# strpos over the two keys, differential the collation corpus (checks/qcoll, `out`), mutant
+# checks/mutants/QM-16b.patch. TCB-Q 1739 -> 1759 (+20 code lines, within the 25% ratchet and
+# TCB-Q <= 2000); TCB-K does not move.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's

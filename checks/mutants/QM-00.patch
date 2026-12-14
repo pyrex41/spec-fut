@@ -12,7 +12,7 @@ independently (checks/check-q-mutants.sh):
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -298,7 +298,7 @@
+@@ -301,7 +301,7 @@
      [(list (app op-sym 'not) a)
       (define-values (va _) (ev a))
       (values (k3-not (->k3 va)) 'bool)]

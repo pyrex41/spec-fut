@@ -36,6 +36,15 @@
         { "name": "id", "type": "int", "primary_key": true },
         { "name": "word", "type": "text" }
       ]
+    },
+    {
+      "name": "issues",
+      "columns": [
+        { "name": "id", "type": "int", "primary_key": true },
+        { "name": "project_id", "type": "int" },
+        { "name": "name", "type": "text", "collation": "utf8mb3_general_ci", "not_null": false },
+        { "name": "seq_num", "type": "int" }
+      ]
     }
   ]
 }

@@ -519,7 +519,8 @@
         # and QM-27 / QM-28 (the no-zero-date-literal and derived-nullability is-null
         # bans), killed by the q-rules units. G2-21′ adds QM-29 (the no-int-slash judgment
         # disabled), killed by the q-rules units. G2-23′ adds QM-32 (no-div-in-dml disabled)
-        # and QM-33 (unsigned-arith-proved disabled), killed by the q-rules units.
+        # and QM-33 (unsigned-arith-proved disabled), killed by the q-rules units. G2-26′ adds
+        # QM-16 (contains pads) and QM-34 (like-param-refined disabled), killed by the q-rules units.
         # See checks/check-q-mutants.sh.
         q-mutants = check "q-mutants-check" (qcore ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
@@ -535,6 +536,8 @@
           ./checks/mutants/QM-11p.patch ./checks/mutants/QM-30.patch ./checks/mutants/QM-31.patch ./checks/mutants/CP-4.patch
           ./checks/mutants/CP-5.patch
           ./checks/mutants/CP-2.patch
+          # G2-26′: QM-16 (q-coll.rkt) and QM-34 (q-rules.rkt), killed by the q-rules units.
+          ./checks/mutants/QM-16.patch ./checks/mutants/QM-34.patch
         ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
         # G2-21′ (G2-DAG-PG row G2-21′): S0-pg set per session and asserted (a raw initdb session
         # must fail it), Q-conc == PostgreSQL 19 == SQLite on queries.json and the NULL corpus with
@@ -549,6 +552,7 @@
         # G2-22b′: collation on PG (checks/check-pg-coll.sh): the total cross-check of coll-pg.rkt's
         # generated key functions (checked) against q-coll, no_ctl ordering, the collation corpus
         # Q-conc == PostgreSQL (raw), dup-key 23505 on <col>__k; CP-1, QM-03, QM-05, QM-44, CP-3 killed.
+        # G2-26′: the corpus's `contains` cases and QM-16b (straddling weights) killed.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
@@ -572,6 +576,8 @@
           ./checks/check-pg-coll.sh ./checks/pg-coll-diff.rkt
           ./checks/mutants/CP-1.patch ./checks/mutants/QM-03.patch ./checks/mutants/QM-05.patch ./checks/mutants/QM-44.patch
           ./checks/mutants/CP-3.patch
+          # G2-26′: QM-16b (q-render.rkt: contains over concatenated binary weights), killed by the corpus.
+          ./checks/mutants/QM-16b.patch
         ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.

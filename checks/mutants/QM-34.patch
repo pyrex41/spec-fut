@@ -1,0 +1,16 @@
+QM-34 (G2-DAG-PG row G2-26′; G2-DESIGN §3.8, §6.2; Critic C14): the like-param-refined judgment
+disabled (compiler/q-rules.rkt): any parameter is accepted as the pattern of `contains`, refined or not.
+Caught by the q-rules unit "QM-34 contains with an unrefined pattern parameter is rejected". Run by
+checks/check-q-mutants.sh (catcher `rules`, signature QM-34).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -292,7 +292,7 @@
+            [(list (app op-sym 'contains) _ b)
+             (match b
+               [(list (app op-sym 'param) (app (lambda (n) (if (symbol? n) (symbol->string n) n)) n) _)
+-               #:when (member n refined)
++               #:when #t
+                (void)]
+               [_ (reject "like-param-refined" ast
+                          (format "contains pattern ~s is not a parameter with the LR-09 refinement (like-param-refined)" b))])]

@@ -7,7 +7,7 @@ copy by check-postgres.sh.
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -807,7 +807,7 @@
+@@ -817,7 +817,7 @@
        ;; raises 22003 when that overflows, so every operand is cast to numeric; only the assignment
        ;; to the column applies a range (its type, 22003, or its __range CHECK). PGA-1 drops the cast.
        [(list (app op-sym (and o (or 'add 'sub))) a b)

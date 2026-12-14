@@ -45,13 +45,13 @@
     (define norm-params (normalize-params params))
     (define spec-ast (elaborate-query-entry entry schema))
     ;; 1. Check Rule:No-PII-Leak, Rule:Tenant-Isolation, and schema typing on spec
-    (void (check-query-policy scope spec-ast schema norm-params))
+    (void (check-query-policy scope spec-ast schema norm-params #:refined (params-refined params)))
     ;; 2. If an optimized rewrite `opt` is provided, verify policies + Cosette bag equivalence!
     (define opt-ast (hash-ref entry 'opt #f))
     (define chosen-ast
       (if opt-ast
           (begin
-            (void (check-query-policy scope opt-ast schema norm-params))
+            (void (check-query-policy scope opt-ast schema norm-params #:refined (params-refined params)))
             (verify-q-equiv spec-ast opt-ast schema norm-params)
             opt-ast)
           spec-ast))

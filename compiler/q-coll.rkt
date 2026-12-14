@@ -42,7 +42,7 @@
 (provide collation-names coll-named
          coll-name coll-pad? coll-bin? coll-kind coll-width coll-charset coll-class
          (struct-out coll-table) read-coll-table load-coll-table coll-table-for
-         rtrim-sp coll-key coll-compare coll-le coll-key=? coll-char-weight
+         rtrim-sp coll-key coll-compare coll-le coll-key=? coll-char-weight coll-contains?
          coll-key/table coll-compare/table
          make-coll-sym coll-sym-coll coll-sym-key coll-sym-le coll-sym-rtrim coll-ground-axioms)
 
@@ -198,6 +198,20 @@
   (coll-compare/table c (table-of c) a b))
 (define (coll-le name a b) (<= (coll-compare name a b) 0))
 (define (coll-key=? name a b) (equal? (coll-key name a) (coll-key name b)))
+;; contains_c (G2-26′; G2-DESIGN §3.8): x LIKE CONCAT('%', p, '%') under c, for p free of LIKE
+;; metacharacters: some contiguous window of x's per-character weights equals p's weights, element by
+;; element. LIKE never pads, so neither side is rtrimmed: this is NOT a substring of key_c ('abc' does
+;; not contain 'c ', 'abc ' does). A `%`, `_` or `\` in p fails closed (wildcards are unmodelled; the
+;; LR-09 refinement excludes them, q-rules like-param-refined). The empty p matches.
+(define (coll-contains? name x p)
+  (define c (coll-named name))
+  (define t (table-of c))
+  (for ([ch (in-string p)] #:when (memv ch '(#\% #\_ #\\)))
+    (error 'q-coll "contains: LIKE metacharacter ~s in the pattern is unmodelled (LR-09)" ch))
+  (define wx (for/vector ([ch (in-string x)]) (char-weight c t ch)))
+  (define wp (for/list ([ch (in-string p)]) (char-weight c t ch)))
+  (for/or ([i (in-range (add1 (- (vector-length wx) (length wp))))])
+    (for/and ([w wp] [j (in-naturals i)]) (equal? w (vector-ref wx j)))))
 
 ;; ---- Q-sym: uninterpreted key_c, le_c, rtrim_sp plus ground axioms ----------
 

@@ -457,8 +457,8 @@ lock_mutant LK-X LK-X.patch compiler/q-render.rkt '[rollback_to_enclosing] HELD 
 
 # G2-22b′ collation on PostgreSQL (checks/check-pg-coll.sh): the total cross-check of the generated key
 # functions (compiler/coll-pg.rkt, checked) against q-coll, no_ctl ordering, the collation corpus
-# checks/qcoll (Q-conc == PostgreSQL; SQLite collation is unsupported), dup-key 23505 on <col>__k, and
-# the mutants CP-1, QM-03, QM-05, QM-44, CP-3 killed.
+# checks/qcoll (Q-conc == PostgreSQL; SQLite collation is unsupported; G2-26′'s `contains` cases), dup-key
+# 23505 on <col>__k, and the mutants CP-1, QM-03, QM-05, QM-44, CP-3, QM-16b killed.
 sh checks/check-pg-coll.sh "$out/q-pg" "$out/coll"
 
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"

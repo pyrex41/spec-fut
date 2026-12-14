@@ -7,7 +7,7 @@ signature CP-5).
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -142,7 +142,7 @@
+@@ -144,7 +144,7 @@
    (define (operand e)
      (match e
        [(list (app op-sym 'collate) inner (? string? c))

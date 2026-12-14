@@ -825,6 +825,187 @@
      ]
     ]
    ]
+  },
+  {
+   "name": "contains_name",
+   "scope": "admin",
+   "params": [
+    {
+     "name": "code",
+     "type": "text",
+     "refine": "like-param-refined"
+    }
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "contains",
+      "name",
+      [
+       "param",
+       "code",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "issues"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "not_contains_name",
+   "scope": "admin",
+   "params": [
+    {
+     "name": "code",
+     "type": "text",
+     "refine": "like-param-refined"
+    }
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "not",
+      [
+       "contains",
+       "name",
+       [
+        "param",
+        "code",
+        "text"
+       ]
+      ]
+     ],
+     [
+      "scan",
+      "issues"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "contains_project",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "int"
+    ],
+    {
+     "name": "code",
+     "type": "text",
+     "refine": "like-param-refined"
+    }
+   ],
+   "spec": [
+    "project",
+    [
+     "id",
+     "seq_num"
+    ],
+    [
+     "filter",
+     [
+      "and",
+      [
+       "=",
+       "project_id",
+       [
+        "param",
+        "p",
+        "int"
+       ]
+      ],
+      [
+       "contains",
+       "name",
+       [
+        "param",
+        "code",
+        "text"
+       ]
+      ]
+     ],
+     [
+      "scan",
+      "issues"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "contains_union",
+   "scope": "admin",
+   "params": [
+    {
+     "name": "code",
+     "type": "text",
+     "refine": "like-param-refined"
+    }
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "contains",
+      "name",
+      [
+       "param",
+       "code",
+       "text"
+      ]
+     ],
+     [
+      "union-all",
+      [
+       "project",
+       [
+        "id",
+        "name"
+       ],
+       [
+        "scan",
+        "issues"
+       ]
+      ],
+      [
+       "project",
+       [
+        [
+         "as",
+         "owner",
+         "id"
+        ],
+        [
+         "as",
+         "handle",
+         "name"
+        ]
+       ],
+       [
+        "scan",
+        "handles"
+       ]
+      ]
+     ]
+    ]
+   ]
   }
  ]
 }

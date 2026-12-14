@@ -6,8 +6,8 @@ scratch tree, and q-mutants must then go red.
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -317,7 +317,7 @@
-     [(list (app op-sym '>=) a b) (binop a b (lambda (x y t) (le y x t)))]
+@@ -321,7 +321,7 @@
+     [(list (app op-sym 'contains) a b) (binop a b (qdom-contains D))]
      [ref (resolve-val ref)]))
  
 -;; Q-IR query -> list of krows. db maps each table name to its krows.

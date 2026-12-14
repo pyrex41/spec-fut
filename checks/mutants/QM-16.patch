@@ -1,0 +1,19 @@
+QM-16 (G2-DAG-PG row G2-26′; G2-DESIGN §3.8, §6.1): `contains` pads: q-coll's Q-conc matcher
+(compiler/q-coll.rkt coll-contains?) rtrims both sides under a PAD collation, as key_c does, so
+'abc' contains 'c ' (MySQL: 'abc' LIKE '%c %' is 0). Under LR-09 the pattern has no space, so the PG
+corpus cannot see it; caught by the q-rules unit "QM-16 contains does not pad ..." (the 'abc '/'c '
+counterexample). Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-16).
+
+--- a/compiler/q-coll.rkt
++++ b/compiler/q-coll.rkt
+@@ -208,8 +208,8 @@
+   (define t (table-of c))
+   (for ([ch (in-string p)] #:when (memv ch '(#\% #\_ #\\)))
+     (error 'q-coll "contains: LIKE metacharacter ~s in the pattern is unmodelled (LR-09)" ch))
+-  (define wx (for/vector ([ch (in-string x)]) (char-weight c t ch)))
+-  (define wp (for/list ([ch (in-string p)]) (char-weight c t ch)))
++  (define wx (for/vector ([ch (in-string (if (coll-pad? c) (rtrim-sp x) x))]) (char-weight c t ch)))
++  (define wp (for/list ([ch (in-string (if (coll-pad? c) (rtrim-sp p) p))]) (char-weight c t ch)))
+   (for/or ([i (in-range (add1 (- (vector-length wx) (length wp))))])
+     (for/and ([w wp] [j (in-naturals i)]) (equal? w (vector-ref wx j)))))
+ 

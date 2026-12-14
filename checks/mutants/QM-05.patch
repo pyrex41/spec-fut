@@ -4,7 +4,7 @@ general_ci's accent folding. Caught by the collation corpus in checks/check-post
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -124,7 +124,7 @@
+@@ -126,7 +126,7 @@
  (define (schema-collated? schema) (pair? (schema-collations schema)))
  ;; The one way a query reads a key: the stored key column when there is one, else coll-pg's function
  ;; (QM-05 renders citext here instead).

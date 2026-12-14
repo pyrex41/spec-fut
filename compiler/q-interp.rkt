@@ -30,8 +30,11 @@
 ;;               order from G2-22). G2-22b′: at plain `text` it is code point
 ;;               order (Q-conc string<=?, Q-sym integer <= on the encoding), used
 ;;               only by class-rep below.
-;;   contains_c  the restricted LIKE matcher. No Q-IR operator uses it before
-;;               G2-26; both domains fill the slot with a procedure that fails.
+;;   contains_c  the restricted LIKE matcher (G2-26′): (contains e p) holds iff e
+;;               LIKE CONCAT('%', p, '%') under the comparison's collation (compare-type,
+;;               as =). Q-conc a window of per-character weights, no pad (q-coll
+;;               coll-contains?); Q-sym an uninterpreted function with no key_c
+;;               congruence. NULL on either side gives U (cmp), so contains(NULL,p)=U (A9).
 ;;   dedupe      DISTINCT and fixpoint dedupe, built on the domain's key_c:
 ;;               Q-sym keeps every row position (multiplicity 0 or 1), Q-conc
 ;;               keeps the first occurrence of each tuple and drops the rest.
@@ -103,7 +106,7 @@
 ;;            dedupe : rows -> rows, and linear? says the step scans the CTE once.
 ;; key=:      (a b type) -> D-bool   key_c
 ;; le:        (a b type) -> D-bool   le_c, a <= b
-;; contains:  contains_c (unused before G2-26)
+;; contains:  (x p type) -> D-bool   contains_c, at the comparison's type
 ;; dedupe:    (rows types) -> rows
 (struct qdom (fixpoint key= le contains dedupe))
 
@@ -315,6 +318,7 @@
     [(list (app op-sym '<=) a b) (binop a b le)]
     [(list (app op-sym '>) a b) (binop a b (lambda (x y t) (! (le x y t))))]
     [(list (app op-sym '>=) a b) (binop a b (lambda (x y t) (le y x t)))]
+    [(list (app op-sym 'contains) a b) (binop a b (qdom-contains D))]
     [ref (resolve-val ref)]))
 
 ;; Q-IR query -> list of krows. db maps each table name to its krows.

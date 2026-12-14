@@ -10,7 +10,7 @@ Killed by checks/check-q-mutants.sh, on the NULL corpus (checks/qnull):
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -231,7 +231,7 @@
+@@ -234,7 +234,7 @@
  (define k3-u (cons #f #f))
  (define (->k3 v) (cond [(pair? v) v] [(sql-null? v) k3-u] [else (k3 v)]))
  (define (k3->v a) (if (pair? a) (if (car a) #t (if (cdr a) #f 'null)) a))

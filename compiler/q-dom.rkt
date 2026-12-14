@@ -32,7 +32,12 @@
 ;;                      multiplicity 1, showing q-interp's class-rep (G2-22b′:
 ;;                      per collated column the code point minimum over the
 ;;                      class); later and dead rows dropped.
-;;  contains_c is unused before G2-26 in both domains (the slot fails if called).
+;;  contains_c  (G2-26′; G2-DESIGN §3.8) the restricted LIKE, at the comparison's collation c:
+;;          Q-sym   an uninterpreted function (int, int) -> bool per collation per domain instance,
+;;                  with function congruence on the raw arguments only: NO key_c congruence (under
+;;                  PAD key_c('abc') = key_c('abc ') while 'abc ' contains 'c ' and 'abc' does not);
+;;          Q-conc  q-coll's coll-contains? (a window of per-character weights, no pad).
+;;          q-interp makes contains(NULL, p) = U before the slot is called.
 ;;  G2-20: SQL NULL is 'null in both domains (a nullable Q-sym cell is the union
 ;;  (if is-null 'null v), built in q-core.rkt). key_c is never called on NULL:
 ;;  q-interp's tuple-key=? makes NULL equal to NULL only, and its comparisons are U
@@ -41,11 +46,8 @@
 ;; run-q-conc is the concrete entry point of the differentials: a database of
 ;; plain tuples (a table absent from the hash is empty) in, the result bag out,
 ;; each tuple repeated by its multiplicity, in row order.
-(require racket/list "q-schema.rkt" "q-interp.rkt" (only-in "q-coll.rkt" coll-key))
+(require racket/list "q-schema.rkt" "q-interp.rkt" (only-in "q-coll.rkt" coll-key coll-contains?))
 (provide make-Q-sym Q-conc run-q-conc)
-
-(define (no-contains . _)
-  (error 'q-dom "contains is not a Q-IR operator before G2-26"))
 
 (define (int-le a b _type) (<= a b))
 
@@ -86,9 +88,16 @@
             acc
             (loop (add1 k) (dedupe (append base (step acc))))))))
 
+(define (make-sym-contains)
+  ;; one uninterpreted contains_c per collation, as make-sym-key= (no key_c congruence)
+  (define fs (make-hasheq))
+  (lambda (x p type)
+    ((hash-ref! fs (type-collation type) (lambda () (define-symbolic* contains_c (~> integer? integer? boolean?)) contains_c))
+     x p)))
+
 (define (make-Q-sym depth)
   (define key= (make-sym-key=))
-  (qdom (sym-fixpoint depth) key= int-le no-contains (make-sym-dedupe key=)))
+  (qdom (sym-fixpoint depth) key= int-le (make-sym-contains) (make-sym-dedupe key=)))
 
 ;; ---- Q-conc ---------------------------------------------------------------
 
@@ -112,7 +121,9 @@
         acc
         (loop next))))
 
-(define Q-conc (qdom conc-fixpoint conc-key= conc-le no-contains conc-dedupe))
+(define (conc-contains x p type) (coll-contains? (type-collation type) x p))
+
+(define Q-conc (qdom conc-fixpoint conc-key= conc-le conc-contains conc-dedupe))
 
 (define (run-q-conc q db schema params-map)
   (define kdb
@@ -158,8 +169,10 @@
          (filter (= "child_org" "r_parent_org")
            (join (scan "reach") (project ("parent_org" "child_org") (scan "org_edges")) #t)))))
   (check-equal? (length (run-q-conc reach edges s (hash))) 9)
-  ;; 6. The contains_c slot is not an operator yet.
-  (check-exn #rx"before G2-26" (lambda () ((qdom-contains Q-conc) "a" "b")))
+  ;; 6. G2-26′ contains_c: Q-conc is coll-contains? at the type's collation (general_ci folds, no pad).
+  (check-true ((qdom-contains Q-conc) "Fix gì-1" "GI" 'text:utf8mb3_general_ci))
+  (check-false ((qdom-contains Q-conc) "Fix gì-1" "GI" 'text:utf8mb3_bin))
+  (check-false ((qdom-contains Q-conc) "abc" "c " 'text:utf8mb3_general_ci))
   ;; 7. Q-sym and Q-conc dedupe agree on a concrete bag.
   (define rows (list (krow '(1) 1) (krow '(2) 0) (krow '(1) 2) (krow '(3) 1)))
   (check-equal? (map krow-tuple (filter (lambda (r) (> (krow-mult r) 0))

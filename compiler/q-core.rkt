@@ -130,6 +130,14 @@
      (unless (and (pair? ms) (andmap (lambda (m) (or (eq? m 'null) (and (or (boolean? m) (exact-integer? m) (and (pair? m) (eq? (op-sym (car m)) 'param))) (comparable-types? (infer-expr-type m norm-params resolve-col-type) ta)))) ms))
        (error 'q-core "in expects a non-empty list of ~a literals, params or null: ~s" ta expr))
      'bool]
+    ;; G2-26′: (contains e p), the restricted LIKE, compares text under a collation (an explicit
+    ;; collate or a collated column): plain text has no contains (q-rules like-param-refined types p).
+    [(list (app op-sym 'contains) a b)
+     (define ta (infer-expr-type a norm-params resolve-col-type))
+     (define tb (infer-expr-type b norm-params resolve-col-type))
+     (unless (and (text-type? ta) (text-type? tb) (or (type-collation ta) (type-collation tb)))
+       (error 'q-core "contains expects collated text operands: ~s" expr))
+     'bool]
     [ref (resolve-col-type ref)]))
 
 (define (infer-q-schema q schema params)
