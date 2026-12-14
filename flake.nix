@@ -168,7 +168,11 @@
         "QX-1" "QX-2" "QX-3" "QM-28"
         # G2S-03b stage b-eff: suite eff's mutants (terms.shen post-commit emit, permissive and strict;
         # EM-LP1-rkt, the protocol-rules oracle side, is also check-em-mutants.sh's)
-        "EFX-1" "EFX-2" "EM-LP1-rkt" ];
+        "EFX-1" "EFX-2" "EM-LP1-rkt"
+        # G2S-03b stage b-op: suite op's mutants (terms.shen let-port phase in a tx, permissive; the
+        # rollback-to rule at (err D), strict; EM-03op, the op-elab oracle side, is also
+        # check-em-mutants.sh's)
+        "OPX-1" "OPX-2" "EM-03op" ];
       # G2S-11: the synthetic C7 module specs/c7-shaped.g2s.shen (spec-source), typed and linted by
       # g2s-kx.rkt --suite doc with the controls in lang/shen/kx/doc/ (inside ./lang).
       # G2S-03b stage b-kir: suite kir parses each twin's JSON with kir-sig (the verdict oracle) and
@@ -195,6 +199,9 @@
         # check-port-records) and protocol-rules' check-protocol (G2-29, in-process) and extracts
         # their rejection sites; their local requires (kir-sig, diagnostics, sequent) are above.
         ./compiler/effect-sig.rkt ./compiler/protocol-rules.rkt
+        # G2S-03b stage b-op: suite op judges each twin with op-elab (G2-34, in-process) and extracts
+        # its rejection sites; op-elab.rkt is in the compiler/lang .rkt filter above and its local
+        # requires (dsl-read, effect-sig, protocol-rules, diagnostics, q-rules) are above.
         # G2S-05: suite l0 runs checks/oracle.rkt (the K-IR oracle: `core`) on both JSON specs, checks
         # its corpora against the two golden pin files, runs compiler/lang/l0-kstep.rkt (in the .rkt
         # fileFilter above) and sir-eval (./lang) over specs/ledger.g2s.shen; the reverse-M1 control
@@ -689,6 +696,8 @@
         # and QM-28 killed on suite q).
         # G2S-03b stage b-eff: suite eff (twins vs effect-sig and protocol-rules verdicts, both
         # directions; EM-LP1, EM-LP1-rkt, EFX-1 and EFX-2 killed on suite eff).
+        # G2S-03b stage b-op: suite op (twins vs op-elab verdicts, both directions; OPX-1, OPX-2 and
+        # EM-03op killed on suite op).
         # G2S-04a: suite gread (G-READ: dsl-read.rkt vs lang/shen/kernel/sir.shen, byte-equal S-IR over
         # every synthetic module, two runs, source sha256 and form counts printed, reader-pair size vs
         # the 2.5k trigger), suite bridge (SB-1..3 live through shen-bridge.rkt), and the mutants

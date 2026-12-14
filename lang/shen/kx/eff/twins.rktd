@@ -16,8 +16,8 @@
 ;;   field under test.
 ;; (cases (NAME pass SITE SHEN TOKENS) | (NAME fail SITE SHEN-DEF SHEN TOKENS) ...)
 ;;   SHEN    the case's forms (ports it declares, then (op o ...)), appended to the prelude
-;;   TOKENS  the op's effects column as protocol-rules tokens, translated by hand (a common mode of
-;;           this corpus until op-elab, G2-34, elaborates DSL ops; stage b-op): each (tx ...) is
+;;   TOKENS  the op's effects column as protocol-rules tokens, translated by hand (stage b-op checks
+;;           each against op-elab's elaboration of the same op, g2s-kx.rkt suite op): each (tx ...) is
 ;;           ("sql-begin" tN) ... ("sql-commit" tN), a nested tx a nested begin; (savepoint N) /
 ;;           (release N) is ("sql-savepoint" N) / ("sql-release" N); (emit P O A (phase PH)) is
 ;;           ("emit" P O PH) with - spelt _. A port read (let-port) is an input word, not a token.
@@ -320,9 +320,9 @@
   (ports-list "port-field" "effects.ports must be a list" no-schema "unreachable from DSL: sir->ports always gives a list")
   (port-dup "port-field" "duplicate port name" no-schema "port name uniqueness: Racket-only (kir-sig/effect-sig); g2s-decl emits one datatype per port form")
   ;; effect-sig.rkt: the signature (check-ports!) and the locks (check-locks): not on this twin path
-  (sig-dry "dry-run" "port ~a suppresses dry-run requests: the signature needs the input word dry (0..1)" no-schema "check-ports!: needs the K-IR signature's request slots (op-elab, G2-34; stage b-op)")
-  (sig-scope "scope" "port ~a is project-scoped: the signature needs the context input project" no-schema "check-ports!: needs the K-IR signature (stage b-op)")
-  (sig-scope-slot "scope" "port ~a is project-scoped: slot ~a has no one-word project field" no-schema "check-ports!: needs the K-IR signature's request slots (stage b-op)")
+  (sig-dry "dry-run" "port ~a suppresses dry-run requests: the signature needs the input word dry (0..1)" no-schema "check-ports!: needs the K-IR signature's request slots; op-elab (G2-34) builds the op machine, not K-IR rows, and does not call check-ports! (the K-IR lowering of ops: G2S-07/G4)")
+  (sig-scope "scope" "port ~a is project-scoped: the signature needs the context input project" no-schema "check-ports!: needs the K-IR signature; op-elab (G2-34) does not call it (the K-IR lowering of ops: G2S-07/G4)")
+  (sig-scope-slot "scope" "port ~a is project-scoped: slot ~a has no one-word project field" no-schema "check-ports!: needs the K-IR signature's request slots; op-elab (G2-34) does not call it (the K-IR lowering of ops: G2S-07/G4)")
   (locks-list "lock" "locks must be a list" no-schema "check-locks: lock records; the Shen kernel has lock-name facts only")
   (lock-record "lock" "lock ~s: bad record" no-schema "check-locks: lock records; the Shen kernel has lock-name facts only")
   (lock-scope "lock" "lock ~a: scope must be server; GET_LOCK crosses tenant databases (C2)" no-schema "check-locks: lock records; the Shen kernel has lock-name facts only")

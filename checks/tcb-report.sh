@@ -196,6 +196,13 @@
 # rule; kernel-sound.rkt (support) gains the reference meaning of post. Mutants EM-LP1 and EFX-1/EFX-2
 # (terms.shen, permissive and strict) and EM-LP1-rkt (protocol-rules, the oracle side) are killed by
 # suite eff. effect-sig/protocol-rules are unchanged. Nothing here is counted in TCB-K or TCB-Q.
+# G2S-03b stage b-op: g2s-kx.rkt --suite op compares the Shen leg against op-elab (G2-34) on the
+# twins of lang/shen/kx/op/twins.rktd (test data, `out`): dsl-read's S-IR through op-elab's
+# op-check-forms, in-process, is the verdict oracle. op-elab.rkt (support) gains op-programs-forms
+# (its token programs without the phase judgment), against which the suite checks suite eff's
+# hand-translated token programs. The Shen kernel is unchanged. Mutants OPX-1/OPX-2 (terms.shen,
+# permissive and strict) and EM-03op (op-elab, the oracle side) are killed by suite op. Nothing
+# here is counted in TCB-K or TCB-Q.
 #
 # G2S-02 (G2S-DESIGN §1.1, §1.2): the lint compiler/lang/g2s-lint.rkt is support, new at
 # G2S-02 (baseline 0), as G2S-DESIGN §1.1 classes it. It reads module bytes and the construct
@@ -507,6 +514,7 @@ out lang/shen/kx/labels.rktd
 out lang/shen/kx/kir/twins.rktd
 out lang/shen/kx/q/twins.rktd
 out lang/shen/kx/eff/twins.rktd
+out lang/shen/kx/op/twins.rktd
 out lang/shen/kx/cases/bad-coll-fail.kx.shen
 out lang/shen/kx/cases/call-argtype-fail.kx.shen
 out lang/shen/kx/cases/call-arity-fail.kx.shen

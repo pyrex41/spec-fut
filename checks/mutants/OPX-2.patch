@@ -1,0 +1,13 @@
+G2S-03b b-op mutant OPX-2 (Shen strict): the rollback-to rule at (err D) is dropped, so an on-arm that continues after rollback-to (A6) no longer types (suite op, a6-pass and cooc-pass).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen
++++ b/lang/shen/kernel/terms.shen
+@@ -627,8 +627,6 @@
+   ________________________________________
+   [rollback-to N] : (stmt (in D) (in D));
+ 
+-  ________________________________________
+-  [rollback-to N] : (stmt (err D) (in D));
+ 
+   \\ control
+   I : live; C : (expr boolean nn); Ss : (stmts I I);

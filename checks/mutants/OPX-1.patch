@@ -1,0 +1,13 @@
+G2S-03b b-op mutant OPX-1 (Shen permissive): a let-port inside a transaction needs only the port's pre-tx phase, so a pre-tx-only port reads at (in D) (suite op, letport-phase-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/terms.shen
++++ b/lang/shen/kernel/terms.shen
+@@ -477,7 +477,7 @@
+   _______________________________________________________________________________________
+   [[let-port X P Op A] | Ss] : (stmts post K);
+ 
+-  [pcall P Op A] : (pres T); P : port-input; P : (port-phase in); X : (expr T nn) >> Ss : (stmts (in D) K);
++  [pcall P Op A] : (pres T); P : port-input; P : (port-phase out); X : (expr T nn) >> Ss : (stmts (in D) K);
+   ________________________________________________________________________________________
+   [[let-port X P Op A] | Ss] : (stmts (in D) K);
+ 

@@ -48,6 +48,16 @@
 ;;             site and by Shen in the named definition, pass twins accepted, neighbours, the emit tokens
 ;;             equal to the S-IR's emit statements, the dispositions equal to the rejection sites
 ;;             extracted from effect-sig.rkt and protocol-rules.rkt; recorded divergences hold exactly
+;;   op        KX-full stage b-op (G2S-03b): the twins of lang/shen/kx/op/twins.rktd, each module (the
+;;             twins' prelude plus the case's ports and op) typed by the pinned Shen and judged by op-elab
+;;             (G2-34, in-process): dsl-read's S-IR through op-check-forms, which elaborates every op to
+;;             its machine and judges it over every flag valuation and dry value (port records through
+;;             effect-sig, every path's token program through check-protocol). The verdict oracle is
+;;             op-elab: Shen PASS iff op-elab accepts, in both directions; ERROR or UNKNOWN on either side
+;;             is red. Integrity as suite eff: fail twins rejected at their site (and, for the wrapper
+;;             sites, with the inner rule's text) and by Shen in the named definition, pass twins
+;;             accepted, minimal-edit neighbours, the dispositions equal to the rejection sites extracted
+;;             from op-elab.rkt; recorded divergences hold exactly
 ;;   gread     (G2S-04a) G-READ: every synthetic module (gread-modules below) is read by dsl-read.rkt
 ;;             and by the Shen reader lang/shen/kernel/sir.shen (with printer.shen and the inactive
 ;;             forms.shen), each twice; the printed S-IR must be byte-identical between the readers
@@ -727,6 +737,176 @@
           (length (cdr (assq 'known L))) (length disp) (length (filter (lambda (d) (eq? (list-ref d 3) 'twin)) disp)))
   problems)
 
+;; ---------------------------------------------------------------- KX-full stage b-op (G2S-03b)
+;; op-elab (G2-34) requires q-rules and effect-sig (#lang rosette): loaded on demand, as they are.
+(define (op-elab-fn name) (dynamic-require (R "compiler" "lang" "op-elab.rkt") name))
+;; op-elab's verdict on a twin module: dsl-read reads TEXT and op-elab's op-check-forms elaborates and
+;; judges every op of it (collect-decls with effect-sig's check-port-records, the op machine, every
+;; flag valuation, check-protocol on every path). (values 'pass #f #f) | (values 'reject RULE REASON)
+;; for a diagnostic | (values 'error #f MESSAGE) for any other failure (dsl-read included)
+(define (op-verdict text)
+  (with-handlers ([exn:diagnostic? (lambda (e) (define p (exn:diagnostic-payload e))
+                                     (values 'reject (hash-ref p 'rule #f) (regexp-replace #rx"^\\[assert\\] " (hash-ref p 'reason "") "")))]
+                  [exn:fail? (lambda (e) (values 'error #f (exn-message e)))])
+    ((op-elab-fn 'op-check-forms) (sir-module-forms (dsl-read (string->bytes/utf-8 text))))
+    (values 'pass #f #f)))
+
+;; every rejection site of op-elab.rkt: (RULE FORMAT) for (reject RULE FORMAT ...), and for each
+;; (stop WHY ...) node the site ("respond" "~a: WHY (dry=~a)") of the reject that reaches it (the
+;; carrier (reject "respond" "~a: ~a (dry=~a)" ...) itself is not a site). A (RULE FORMAT) pair that
+;; occurs more than once in the source is one site.
+(define (op-sites)
+  (define m (parameterize ([read-accept-reader #t] [read-accept-lang #t])
+              (call-with-input-file (R "compiler" "lang" "op-elab.rkt") read)))
+  (define acc '())
+  (define (add! r f) (unless (member (list r f) acc) (set! acc (cons (list r f) acc))))
+  (let walk ([x m])
+    (when (pair? x)
+      (match x
+        [(list 'module+ 'test _ ...) (void)]
+        [(list 'define (list 'reject _ ...) _ ...) (void)]
+        [(list 'reject "respond" "~a: ~a (dry=~a)" _ ...) (void)]
+        [(list 'reject (? string? r) (? string? f) _ ...) (add! r f)]
+        [(list 'stop (? string? why) _ ...) (add! "respond" (format "~~a: ~a (dry=~~a)" why))]
+        [_ (when (list? x) (for-each walk x))])))
+  (reverse acc))
+
+(define (read-op-twins) (call-with-input-file (R "lang" "shen" "kx" "op" "twins.rktd") read))
+
+;; Shen-free half of suite op (also run by the test submodule, so `kir` checks it)
+(define (op-twin-structure L)
+  (define problems '())
+  (define (bad! fmt . xs) (set! problems (cons (apply format fmt xs) problems)))
+  (define prelude (cadr (assq 'prelude L)))
+  (define (text-of s) (string-append prelude "\n" s))
+  (define disp (cdr (assq 'dispositions L)))
+  (define cases (cdr (assq 'cases L)))
+  (define sites (op-sites))
+  (define keyed (for/list ([d disp]) (list (list-ref d 1) (list-ref d 2))))
+  (unless (and (= (length keyed) (length (remove-duplicates keyed)))
+               (equal? (sort (map (lambda (x) (format "~s" x)) keyed) string<?) (sort (map (lambda (x) (format "~s" x)) sites) string<?)))
+    (bad! "op dispositions do not equal the rejection sites of op-elab.rkt (or a site repeats): missing ~s, extra ~s"
+          (remove* keyed sites) (remove* sites keyed)))
+  (define (disp-of id) (assq id disp))
+  (define (rejects-at? d v rule why) (and d (eq? v 'reject) (equal? rule (list-ref d 1)) (regexp-match? (site-rx (list-ref d 2)) why)))
+  (for ([d disp])
+    (match d
+      [(list id (? string?) (? string?) 'twin)
+       (unless (for/or ([c cases]) (and (eq? (cadr c) 'fail) (eq? (caddr c) id))) (bad! "op site ~a is a twin but has no fail twin" id))]
+      [(list id (? string?) (? string?) 'no-schema (? string?)) (void)]
+      [_ (bad! "malformed op disposition ~s" d)]))
+  (for ([c cases])
+    (match c
+      [(list name 'pass site (? string? s))
+       (unless (disp-of site) (bad! "~a: unknown site ~a" name site))
+       (define-values (v rule why) (op-verdict (text-of s)))
+       (unless (eq? v 'pass) (bad! "~a: pass twin, op-elab ~a ~a ~a" name v rule why))]
+      [(list name 'fail site (? symbol?) (? string? s) (? string? inner) ...)
+       (define d (disp-of site))
+       (cond
+         [(not (and d (eq? (list-ref d 3) 'twin))) (bad! "~a: fail twin cites ~a, not a twin site" name site)]
+         [else
+          (define-values (v rule why) (op-verdict (text-of s)))
+          ;; a wrapper site (err-cooccur "~a: ~a", phase "~a: ~a on ~s") also names the inner format
+          (unless (and (rejects-at? d v rule why) (for/and ([i inner]) (regexp-match? (regexp (regexp-quote i)) why)))
+            (bad! "~a: fail twin at ~a, op-elab ~a ~a ~s (want rule ~a, reason ~s~a)" name site v rule why (list-ref d 1) (list-ref d 2)
+                  (if (null? inner) "" (format " containing ~s" inner))))])]
+      [_ (bad! "malformed op case ~s" c)]))
+  (define fails (for/list ([c cases] #:when (eq? (cadr c) 'fail)) (car c)))
+  (define nbs (cdr (assq 'neighbours L)))
+  (unless (equal? (sort (map car nbs) symbol<?) (sort fails symbol<?))
+    (bad! "op neighbours must list every fail twin exactly once: ~a" (append (remove* (map car nbs) fails) (remove* fails (map car nbs)))))
+  (for ([nb nbs])
+    (match nb
+      [(list f (? symbol? p)) (unless (let ([c (assq p cases)]) (and c (eq? (cadr c) 'pass))) (bad! "op neighbour of ~a: ~a is not a pass twin" f p))]
+      [_ (bad! "malformed op neighbour ~s" nb)]))
+  (for ([k (cdr (assq 'known L))])
+    (match k
+      [(list name (or 'pass 'reject) want (? string? s) (? string?))
+       (define-values (v rule why) (op-verdict (text-of s)))
+       (unless (if (eq? want 'pass) (eq? v 'pass) (rejects-at? (disp-of want) v rule why))
+         (bad! "known ~a: op-elab ~a ~a ~s, recorded ~a" name v rule why want))]
+      [_ (bad! "malformed op known ~s" k)]))
+  (reverse problems))
+
+;; The eff twins' hand-translated token programs (suite eff, stage b-eff: "until op-elab elaborates DSL
+;; ops; stage b-op") against op-elab's elaboration of the same module. The eff prelude declares no
+;; errors, so the declarations EFF-DECLS are appended for op-elab only (Shen and suite eff never see
+;; them). Per eff case and known divergence, op-elab's op-programs-forms gives every token program
+;; of the op over every flag valuation and dry value, without the phase judgment (so a fail twin's
+;; program is elaborated too); the hand program must be one of them, transaction names compared up to
+;; renaming (op-elab numbers them tx1.., the hand programs t1..) and op-elab's own (sql-snapshot) and
+;; (lock L) tokens dropped, as op-elab drops them before check-protocol. A case op-elab rejects while
+;; elaborating (a port record rule of effect-sig, an op-elab rule) has no program: it is counted, not
+;; compared. -> (values problems compared skipped-names)
+(define eff-decls "(http-error rejected (status 400))
+(sql-errors rejected (dup-key fk-missing not-null out-of-range too-long bad-string bad-date))")
+(define (eff-tokens-vs-op-elab eL)
+  (define prelude (cadr (assq 'prelude eL)))
+  (define (norm prog)
+    (define names (make-hash))
+    (define (tx-name t) (hash-ref! names t (lambda () (format "T~a" (add1 (hash-count names))))))
+    (for/list ([t prog] #:unless (member (car t) '("sql-snapshot" "lock" sql-snapshot lock)))
+      (match t
+        [(list (or 'emit "emit") p o ph) (list "emit" p o ph)]
+        [(list (and k (or 'sql-begin 'sql-commit 'sql-rollback "sql-begin" "sql-commit" "sql-rollback")) x)
+         (list (format "~a" k) (tx-name x))]
+        [(list k x) (list (format "~a" k) x)]
+        [_ t])))
+  (define problems '())
+  (define compared 0)
+  (define skipped '())
+  (define entries
+    (append (for/list ([c (cdr (assq 'cases eL))])
+              (match c [(list name 'pass _ s toks) (list name s toks)] [(list name 'fail _ _ s toks) (list name s toks)]))
+            (for/list ([k (cdr (assq 'known eL))]) (match k [(list name _ _ s toks _) (list name s toks)]))))
+  (for ([e entries])
+    (match-define (list name s toks) e)
+    (define text (string-append prelude "\n" eff-decls "\n" s))
+    (define progs
+      (with-handlers ([exn:diagnostic? (lambda (x) #f)]
+                      [exn:fail? (lambda (x) (set! problems (cons (format "eff ~a: op-elab error ~a" name (exn-message x)) problems)) #f)])
+        (append-map cdr ((op-elab-fn 'op-programs-forms) (sir-module-forms (dsl-read (string->bytes/utf-8 text)))))))
+    (cond
+      [(not progs) (set! skipped (cons name skipped))]
+      [(member (norm toks) (map norm progs)) (set! compared (add1 compared))]
+      [else (set! problems (cons (format "eff ~a: the hand token program ~s is not one op-elab elaborates: ~s" name toks progs) problems))]))
+  (values (reverse problems) compared (reverse skipped)))
+
+(define (suite-op gen)
+  (define L (read-op-twins))
+  (define-values (eps ecmp eskip) (eff-tokens-vs-op-elab (read-eff-twins)))
+  (printf "KXO eff-tokens compared=~a not-elaborated=~a ~a\n" ecmp (length eskip) eskip)
+  (define problems (append (op-twin-structure L) eps))
+  (define (bad! fmt . xs) (set! problems (append problems (list (apply format fmt xs)))))
+  (define prelude (cadr (assq 'prelude L)))
+  (define (shen-of name text)
+    (define p (build-path gen (format "op-~a.kx.shen" name)))
+    (call-with-output-file p #:exists 'truncate (lambda (o) (write-string prelude o) (newline o) (write-string text o) (newline o)))
+    (type-module p gen))
+  (define agree 0)
+  (for ([c (cdr (assq 'cases L))])
+    (match-define (list name role site rest ...) c)
+    (define-values (who text) (if (eq? role 'fail) (values (car rest) (cadr rest)) (values #f (car rest))))
+    (define-values (sv swho n out) (shen-of name text))
+    (define-values (rv rule why) (op-verdict (string-append prelude "\n" text)))
+    (printf "KXO ~a role=~a shen=~a~a racket=~a~a\n" name role sv (if swho (format "/~a" swho) "") rv (if rule (format "/~a" rule) ""))
+    (cond
+      [(not (memq sv '(pass reject))) (bad! "~a: Shen ~a (not a verdict)~a" name sv (detail sv out))]
+      [(not (memq rv '(pass reject))) (bad! "~a: Racket ~a ~a" name rv why)]
+      [(not (eq? sv rv)) (bad! "~a: Shen ~a, Racket ~a~a" name sv rv (if why (format " (~a: ~a)" rule why) ""))]
+      [(and who (not (eq? swho who))) (bad! "~a: Shen rejected in ~a, twin names ~a" name swho who)]
+      [else (set! agree (add1 agree))]))
+  (for ([k (cdr (assq 'known L))])
+    (match-define (list name want rwant text why) k)
+    (define-values (sv swho n out) (shen-of name text))
+    (printf "KXO known-divergence ~a shen=~a~a (recorded ~a) racket=~a\n" name sv (if swho (format "/~a" swho) "") want rwant)
+    (unless (eq? sv want) (bad! "known ~a: Shen ~a, recorded ~a (re-rule the divergence)" name sv want)))
+  (define disp (cdr (assq 'dispositions L)))
+  (printf "KXO twins=~a agree=~a known=~a sites=~a twin-sites=~a\n" (length (cdr (assq 'cases L))) agree
+          (length (cdr (assq 'known L))) (length disp) (length (filter (lambda (d) (eq? (list-ref d 3) 'twin)) disp)))
+  problems)
+
 ;; ---------------------------------------------------------------- value differentials
 (define i64-lo (- (expt 2 63))) (define i64-hi (sub1 (expt 2 63)))
 (define (int64-values)
@@ -1325,6 +1505,14 @@ ERL
     ("EM-LP1-rkt" eff "(?m:^RED lp1-fail: Shen reject, Racket pass)")
     ("EFX-1" eff "(?m:^RED em01-notx-fail: Shen pass, Racket reject)" "(?m:^RED em01-before-fail: Shen pass, Racket reject)")
     ("EFX-2" eff "(?m:^RED em01-pass: Shen reject, Racket pass)")
+    ;; G2S-03b stage b-op: OPX-1 (Shen permissive: a let-port at (in D) needs only the pre-tx phase),
+    ;; OPX-2 (Shen strict: no rollback-to rule at (err D)) and EM-03op (the op-elab oracle side: the
+    ;; use-site EM-03 dropped), each red on suite op's twins
+    ("OPX-1" op "(?m:^RED letport-phase-fail: Shen pass, Racket reject)")
+    ("OPX-2" op "(?m:^RED a6-pass: Shen reject, Racket pass)" "(?m:^RED cooc-pass: Shen reject, Racket pass)")
+    ;; (EM-03op: op-elab then fails the let-port's Port request at slot-link, not at EM-03; the twin's
+    ;; site integrity catches it)
+    ("EM-03op" op "(?m:^RED em03-fail: fail twin at em03, op-elab reject slot-link)")
     ;; G2S-04a: G-READ (dsl-read drops an and conjunct; the Shen reader reverses enum cases; dsl-read
     ;; swaps a defn's first two clauses; dsl-read's printer nests a 3-conjunct and) and the bridge
     ;; (the type-error text, the inference-budget mapping, the sentinel requirement dropped)
@@ -1426,7 +1614,7 @@ ERL
 
 ;; measured serial seconds per suite (2026-12-13, quiet machine): only the start order uses them
 (define suite-cost
-  '((l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (kir . 21) (gread . 17) (doc . 13)
+  '((l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (op . 30) (kir . 21) (gread . 17) (doc . 13)
     (int64 . 9) (sound . 9) (core . 8) (c7 . 6) (printer . 5) (bridge . 5) (text . 4) (version . 3)))
 (define (cost-of s) (cond [(assq s suite-cost) => cdr] [else 30]))
 ;; every suite of `all` (but mutants) as a child, and every mutant, in one pool, costliest first.
@@ -1492,7 +1680,7 @@ ERL
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir q eff c7 doc int64 text printer sound gread bridge core l0 l4 ledger mutants))
+  (define all '(version kx kir q eff op c7 doc int64 text printer sound gread bridge core l0 l4 ledger mutants))
   (define problems
     (if (and (not suite) (> (jobs) 1))
      (run-all-parallel all)
@@ -1504,6 +1692,7 @@ ERL
          [(kir) (suite-kir gen)]
          [(q) (suite-q gen)]
          [(eff) (suite-eff gen)]
+         [(op) (suite-op gen)]
          [(c7) (suite-c7 gen)]
          [(doc) (suite-doc gen)]
          [(int64) (value-diff "int64" (int64-cases) '("int64.shen"))]
@@ -1579,6 +1768,28 @@ ERL
     (check-true (ormap (lambda (p) (regexp-match? #rx"em01-fail: fail twin" p)) (eff-twin-structure L2)))
     (check-true (ormap (lambda (p) (regexp-match? #rx"do not equal the rejection sites of effect-sig" p)) (eff-twin-structure L3)))
     (check-true (ormap (lambda (p) (regexp-match? #rx"em01-pass: the emit tokens" p)) (eff-twin-structure L4))))
+  ;; G2S-03b b-op, the Shen-free half: op-elab verdicts on the twins, the site extraction (stop
+  ;; reasons as respond sites, repeated pairs once), the eff hand tokens against op-elab's programs,
+  ;; and a vacuous corpus is red (a fail twin op-elab accepts; a site dropped; a wrapper twin whose
+  ;; inner text is not the reason's; an eff token program op-elab does not elaborate)
+  (define oL (read-op-twins))
+  (check-equal? (op-twin-structure oL) '())
+  (check-not-false (member '("respond" "~a: A6: an (on (sql-err s)) arm that continues must start with rollback-to (dry=~a)") (op-sites)))
+  (check-not-false (member '("phase" "~a: ~a on ~s") (op-sites)))
+  (check-false (member '("respond" "~a: ~a (dry=~a)") (op-sites)))
+  (check-equal? (length (filter (lambda (x) (equal? x '("scope" "~a: unbound name ~a"))) (op-sites))) 1)
+  (let-values ([(ps n k) (eff-tokens-vs-op-elab (read-eff-twins))])
+    (check-equal? ps '())
+    (check-true (>= n 20) (format "eff hand token programs compared with op-elab: ~a (not elaborated ~a)" n k)))
+  (let* ([set-case (lambda (L name f) (map (lambda (e) (if (eq? (car e) 'cases) (cons 'cases (map (lambda (c) (if (eq? (car c) name) (f c) c)) (cdr e))) e)) L))]
+         [L2 (set-case oL 'lockout-fail (lambda (c) (list-set c 4 (string-replace (list-ref c 4) "(lock got lk p) (tx" "(tx (lock got lk p)"))))]
+         [L3 (map (lambda (e) (if (eq? (car e) 'dispositions) (cons 'dispositions (cddr e)) e)) oL)]
+         [L4 (set-case oL 'phase-intx-fail (lambda (c) (list-set c 5 "outside a transaction")))]
+         [E2 (set-case eL 'em01-pass (lambda (c) (list-set c 4 '(("sql-begin" "t1") ("emit" "ev_post" "created" "post_commit") ("sql-commit" "t1")))))])
+    (check-true (ormap (lambda (p) (regexp-match? #rx"lockout-fail: fail twin" p)) (op-twin-structure L2)))
+    (check-true (ormap (lambda (p) (regexp-match? #rx"do not equal the rejection sites of op-elab" p)) (op-twin-structure L3)))
+    (check-true (ormap (lambda (p) (regexp-match? #rx"phase-intx-fail: fail twin" p)) (op-twin-structure L4)))
+    (check-true (let-values ([(ps n k) (eff-tokens-vs-op-elab E2)]) (ormap (lambda (p) (regexp-match? #rx"eff em01-pass: the hand token program" p)) ps))))
   ;; a vacuous corpus is red: a fail twin whose JSON kir-sig accepts, a site list missing one row
   (let* ([L (read-twins)] [cs (cdr (assq 'cases L))]
          [L2 (cons (cons 'cases (map (lambda (c) (if (eq? (car c) 'lit-i8-hi-fail) (list-set c 6 '(out "small" 127)) c)) cs)) (cdr L))]

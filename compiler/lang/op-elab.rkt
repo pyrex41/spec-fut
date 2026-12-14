@@ -545,6 +545,24 @@
   (define d (collect-decls forms))
   (for/list ([f forms] #:when (and (pair? f) (eq? (car f) 'op))) (op-check d f)))
 
+;; every op's token programs as op-check explores them (every flag valuation and dry value), without
+;; the slot-link and phase judgments: G2S-03b b-op (g2s-kx.rkt suite op) compares the hand-translated
+;; token programs of the eff twins with these. Placed after every mutant hunk of this file.
+(define (op-programs-forms forms)
+  (define d (collect-decls forms))
+  (for/list ([f forms] #:when (and (pair? f) (eq? (car f) 'op)))
+    (define m (op-elab d f))
+    (define legacy-dry? (and (member (cons (machine-op m) 'dry-run) (decls-snapshots d)) #t))
+    (define dries (if (for/or ([(pc n) (machine-nodes m)]) (eq? (node-kind n) 'split)) '(0 1) '(0)))
+    (define flags (machine-flags m))
+    (define all (make-hash))
+    (for* ([dry dries] [bits (in-range (expt 2 (length flags)))])
+      (define vals (for/hasheq ([f flags] [i (in-naturals)]) (values f (bitwise-bit-set? bits i))))
+      (define-values (ps rs n) (explore m d dry vals legacy-dry?))
+      (for ([p (in-hash-keys ps)]) (hash-set! all p #t)))
+    (cons (machine-op m) (hash-keys all))))
+(provide op-programs-forms)
+
 (module+ main
   (run-cli "op-elab"
            (lambda ()
