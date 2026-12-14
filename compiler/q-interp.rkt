@@ -502,8 +502,9 @@
 ;;   update-dirty  (update-dirty T (where P) (assign ...) [(touch ...)]): as update, but a matched row
 ;;                 whose assigned STORED values all equal the pre-row's is left as it is, touch
 ;;                 included. `update` (update-present) writes assign and touch on every matched row.
-;;                 Touch values are row-independent (literals, NULL, (db-clock)) and coerced on every
-;;                 matched row, as PG folds them at plan time whether or not the row is dirty.
+;;                 Touch values are row-independent (literals, NULL, integers, (db-clock)); one that
+;;                 fails its column's coercion is refused (PG raises it at bind for some classes and
+;;                 on written rows only for others).
 (struct dcol (name type nullable? charset) #:transparent)
 (struct dtable (name cols primary uniques fks defaults) #:transparent)
 
@@ -743,7 +744,9 @@
      (for ([p tch])
        (unless (match (cdr p) ['null #t] [(? exact-integer?) #t] [(list (app op-sym 'lit) (? string?)) #t]
                  [(list (app op-sym 'db-clock)) #t] [_ #f])
-         (refuse "~a: touch value ~s is not row-independent" t (cdr p))))
+         (refuse "~a: touch value ~s is not row-independent" t (cdr p)))
+       (define c (dml-coerce (list-ref (dtable-cols tb) (car p)) (dml-eval tb (cdr p) '() clock)))
+       (when (eq? (car c) 'err) (refuse "~a: touch value ~s fails as ~s" t (cdr p) (cdr c))))
      (define (cells ps r)
        (for/list ([p ps])
          (cons (car p) (dml-coerce (list-ref (dtable-cols tb) (car p)) (dml-eval tb (cdr p) r clock)))))

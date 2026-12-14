@@ -1190,4 +1190,7 @@
                            (continue (update "t" (where (= "id" 4)) (assign ("s" (lit "1"))) (touch ("m" (db-clock))))))))
     (check-equal? tr3 '((ok 0 null) (ok 1 null) (ok 0 null) (ok 1 null)))
     (check-equal? (hash-ref post3 "t") '((4 1 1 "   " (db-clock 4))))
-    (check-exn exn:fail:user? (lambda () (q-dml Q-conc ts db '(update "t" (where (= "id" 4)) (assign ("s" 2)) (touch ("m" "s"))))))))
+    (check-exn exn:fail:user? (lambda () (q-dml Q-conc ts db '(update "t" (where (= "id" 4)) (assign ("s" 2)) (touch ("m" "s"))))))
+    ;; a touch value that fails its column is refused: on a non-dirty row PG never checks it
+    (check-exn #rx"touch value" (lambda () (q-dml Q-conc ts db '(update-dirty "t" (where (= "id" 4)) (assign ("v" (lit "   "))) (touch ("s" (lit "200")))))))
+    (check-exn #rx"touch value" (lambda () (q-tx Q-conc ts db '((continue (update-dirty "t" (where (= "id" 4)) (assign ("v" (lit "a"))) (touch ("s" null))))))))))
