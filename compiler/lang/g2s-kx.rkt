@@ -89,7 +89,7 @@
 ;;   racket compiler/lang/g2s-kx.rkt --module FILE [--import FILE]...   (the typecheck command, G2S-11:
 ;;             types one module and prints `g2s-typecheck: FILE verdict=V [rejector=F] inferences=N`;
 ;;             exit 0 iff PASS. Imports are prepended in order; their sha256 pins are not checked here)
-(require racket/list racket/string racket/file racket/port racket/system racket/runtime-path racket/match file/sha1
+(require racket/list racket/string racket/file racket/port racket/system racket/runtime-path racket/match file/sha1 (only-in racket/future processor-count)
          "g2s-table.rkt" "g2s-gen.rkt" "g2s-decl.rkt" "kernel-sound.rkt" "g2s-lint.rkt"
          "shen-bridge.rkt" "dsl-read.rkt"
          (only-in "../kir-sig.rkt" parse-signature sig sig-fields sig-selector sig-inputs sig-outputs sig-field sig-port)
@@ -1354,29 +1354,123 @@ ERL
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
-(define (suite-mutants)
-  (for/list ([m mutants]
+(define (suite-mutants) (mutant-problems (run-mutants mutants)))
+
+;; ---------------------------------------------------------------- parallel runner
+;; Suites and mutants run as child processes of this script, at most (jobs) at once. Each mutant
+;; job is exactly the serial procedure: a scratch copy of the tree, ONE patch, a child run of its
+;; suite, killed = the child ran to completion, reported RED and matched every signature. The kill
+;; criterion is never looser than a serial run: a kill whose child output carries a wall-clock kill
+;; (SHEN-BOUND-TIMEOUT, from shen-bridge's run-bounded) is re-run alone afterwards and that serial
+;; run decides. Output is printed in the declared order, so the log does not depend on scheduling.
+(define (jobs)
+  (define (num e) (let ([v (and e (string->number e))]) (and (exact-positive-integer? v) v)))
+  (or (num (getenv "G2S_JOBS")) (min 6 (or (num (getenv "NIX_BUILD_CORES")) (processor-count)))))
+;; f over xs with at most n running at once; results in input order (an exception -> its message)
+(define (pool-map n f xs)
+  (define sema (make-semaphore n))
+  (define boxes (for/list ([x xs]) (box #f)))
+  (define ths
+    (for/list ([x xs] [bx boxes])
+      (thread (lambda ()
+                (call-with-semaphore sema
+                  (lambda () (set-box! bx (with-handlers ([exn:fail? (lambda (e) (list 'exn (exn-message e)))]) (f x)))))))))
+  (for-each thread-wait ths)
+  (map unbox boxes))
+(define timeout-rx #rx"(?m:^SHEN-BOUND-TIMEOUT )")
+;; a child racket on this script (or a copy of it) -> (values exit-code output) with stderr merged
+(define (run-child dir script args)
+  (parameterize ([current-directory dir])
+    (run-bounded (racket-exe) (cons (path->string script) args) 14400)))
+;; one mutant, as the serial procedure -> (list m status output) where status is
+;; killed | survived | patch-failed
+(define (run-mutant m)
+  (define dir (make-temporary-directory "g2s-mut-~a"))
+  (dynamic-wind
+   void
+   (lambda ()
+     (for ([d '("lang" "compiler" "checks" "specs" "worker")] #:when (directory-exists? (R d)))
+       (copy-directory/files (R d) (build-path dir d)))
+     ;; the check's source is a read-only store path: make the copy writable
+     (for ([f (in-directory dir)]) (file-or-directory-permissions f (if (directory-exists? f) #o755 #o644)))
+     (define-values (pc pout)
+       (parameterize ([current-directory dir])
+         (run-bounded (find-executable-path "patch")
+                      (list "--batch" "-s" "-p1" "-i" (path->string (R "checks" "mutants" (string-append (car m) ".patch")))) 120)))
+     (cond
+       [(not (eqv? pc 0)) (list m 'patch-failed pout)]
+       [else
+        ;; red = the child ran the suite to completion and reported RED (an exec failure or a crash
+        ;; is not a kill)
+        (define-values (code out) (run-child dir (build-path dir "compiler" "lang" "g2s-kx.rkt") (list "--suite" (symbol->string (cadr m)))))
+        (define red (and (regexp-match? #rx"(?m:^g2s-kx: RED)" out)
+                         (for/and ([rx (cddr m)]) (regexp-match? (pregexp rx) out))))
+        (list m (if red 'killed 'survived) out)]))
+   (lambda () (delete-directory/files dir #:must-exist? #f))))
+;; the serial re-check of kills that saw a wall-clock kill
+(define (recheck-mutants rs)
+  (for/list ([r rs])
+    (if (and (eq? (cadr r) 'killed) (regexp-match? timeout-rx (caddr r)))
+        (let ([r2 (run-mutant (car r))]) (list (car r) (cadr r2) (caddr r2) 'rechecked))
+        r)))
+(define (run-mutants ms) (recheck-mutants (pool-map (jobs) run-mutant ms)))
+(define (mutant-problems rs)
+  (for/list ([r rs]
              #:unless
-             (let* ([dir (make-temporary-directory "g2s-mut-~a")]
-                    [_ (for ([d '("lang" "compiler" "checks" "specs" "worker")] #:when (directory-exists? (R d)))
-                         (copy-directory/files (R d) (build-path dir d)))]
-                    ;; the check's source is a read-only store path: make the copy writable
-                    [_ (for ([f (in-directory dir)]) (file-or-directory-permissions f (if (directory-exists? f) #o755 #o644)))]
-                    [patched (parameterize ([current-directory dir])
-                               (system* (find-executable-path "patch") "--batch" "-s" "-p1" "-i" (path->string (R "checks" "mutants" (string-append (car m) ".patch")))))]
-                    ;; red = the child ran the suite to completion and reported RED (an exec
-                    ;; failure or a crash is not a kill)
-                    [child-out (and patched
-                                    (parameterize ([current-directory dir])
-                                      (with-output-to-string
-                                        (lambda () (system* (racket-exe) (path->string (build-path dir "compiler" "lang" "g2s-kx.rkt"))
-                                                            "--suite" (symbol->string (cadr m)))))))]
-                    [red (and child-out (regexp-match? #rx"(?m:^g2s-kx: RED)" child-out)
-                              (for/and ([rx (cddr m)]) (regexp-match? (pregexp rx) child-out)))])
-               (printf "MUTANT ~a (~a): ~a\n" (car m) (cadr m) (cond [(not patched) "PATCH-FAILED"] [red "killed"] [else "SURVIVED"]))
-               (delete-directory/files dir)
-               red))
-    (format "mutant ~a not killed by suite ~a" (car m) (cadr m))))
+             (let ([m (car r)] [st (cadr r)])
+               (printf "MUTANT ~a (~a): ~a~a\n" (car m) (cadr m)
+                       (case st [(patch-failed) "PATCH-FAILED"] [(killed) "killed"] [else "SURVIVED"])
+                       (if (memq 'rechecked r) " (serial re-check after a wall-clock kill)" ""))
+               (eq? st 'killed)))
+    (format "mutant ~a not killed by suite ~a" (car (car r)) (cadr (car r)))))
+
+;; measured serial seconds per suite (2026-12-13, quiet machine): only the start order uses them
+(define suite-cost
+  '((l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (kir . 21) (gread . 17) (doc . 13)
+    (int64 . 9) (sound . 9) (core . 8) (c7 . 6) (printer . 5) (bridge . 5) (text . 4) (version . 3)))
+(define (cost-of s) (cond [(assq s suite-cost) => cdr] [else 30]))
+;; every suite of `all` (but mutants) as a child, and every mutant, in one pool, costliest first.
+;; -> problems, after printing each suite's output and each mutant's line in the declared order
+(define (run-all-parallel all)
+  (define suites (remq 'mutants all))
+  (define tasks (append (for/list ([s suites]) (cons 'suite s)) (for/list ([m mutants]) (cons 'mutant m))))
+  (define (cost t) (if (eq? (car t) 'suite) (cost-of (cdr t)) (cost-of (cadr (cdr t)))))
+  (define order (sort tasks > #:key cost))
+  (define me (build-path here-dir "g2s-kx.rkt"))
+  (define (run t)
+    (if (eq? (car t) 'suite)
+        (let-values ([(code out) (run-child (current-directory) me (list "--suite" (symbol->string (cdr t)) "--root" (path->string (root))))])
+          (list t code out))
+        (list t (run-mutant (cdr t)))))
+  (define done (pool-map (jobs) run order))
+  ;; done is in `order` order; a job that raised is (exn MSG)
+  (define (result-of t)
+    (define r (for/first ([o order] [d done] #:when (equal? o t)) d))
+    (if (and (pair? r) (equal? (car r) t)) (cdr r) (list 'exn (format "~s" r))))
+  (define (suite-problems s)
+    (define r (result-of (cons 'suite s)))
+    (match r
+      [(list code out)
+       (display out)
+       (define reds (regexp-match* #rx"(?m:^RED (.*)$)" out #:match-select cadr))
+       (cond [(regexp-match? #rx"(?m:^g2s-kx: (GREEN|RED))" out)
+              (if (and (pair? reds) (regexp-match? timeout-rx out))
+                  ;; a red suite that saw a wall-clock kill is run once more alone; that run decides
+                  (let-values ([(c2 o2) (run-child (current-directory) me (list "--suite" (symbol->string s) "--root" (path->string (root))))])
+                    (printf "SUITE ~a: serial re-run after a wall-clock kill\n" s) (display o2)
+                    (if (regexp-match? #rx"(?m:^g2s-kx: (GREEN|RED))" o2)
+                        (regexp-match* #rx"(?m:^RED (.*)$)" o2 #:match-select cadr)
+                        (list (format "suite ~a: child did not finish (exit ~a)" s c2))))
+                  reds)]
+             [else (list (format "suite ~a: child did not finish (exit ~a)" s code))])]
+      [(list 'exn msg) (list (format "suite ~a: ~a" s msg))]))
+  (define sp (append* (map suite-problems suites)))
+  (define mrs (recheck-mutants
+               (for/list ([m mutants])
+                 (match (result-of (cons 'mutant m))
+                   [(list (? list? r)) r]
+                   [other (list m 'survived (format "~s" other))]))))
+  (append sp (if (memq 'mutants all) (mutant-problems mrs) '())))
 
 (module+ main
   (define suite #f)
@@ -1400,6 +1494,8 @@ ERL
   (define gen (gen-dir!))
   (define all '(version kx kir q eff c7 doc int64 text printer sound gread bridge core l0 l4 ledger mutants))
   (define problems
+    (if (and (not suite) (> (jobs) 1))
+     (run-all-parallel all)
     (append*
      (for/list ([s (if suite (list suite) all)])
        (case s
@@ -1421,7 +1517,7 @@ ERL
          [(l4) (suite-l4 gen)]
          [(ledger) (suite-ledger gen)]
          [(mutants) (suite-mutants)]
-         [else (list (format "unknown suite ~a" s))]))))
+         [else (list (format "unknown suite ~a" s))])))))
   (delete-directory/files gen)
   (for ([p problems]) (printf "RED ~a\n" p))
   (printf "g2s-kx: ~a\n" (if (null? problems) "GREEN" (format "RED (~a)" (length problems))))

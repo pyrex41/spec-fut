@@ -12,9 +12,11 @@ cleanup() {
 trap cleanup EXIT
 
 # Boot an ephemeral offline PostgreSQL instance over a short Unix domain socket (zero TCP).
-LC_ALL=C initdb -D "$pgdata" --auth=trust --no-locale --encoding=UTF8 >/dev/null
+# The cluster is thrown away at exit, so durability is off (fsync, synchronous_commit,
+# full_page_writes): server-level settings only, none of them S0-pg's per-session variables.
+LC_ALL=C initdb -D "$pgdata" --auth=trust --no-locale --encoding=UTF8 --no-sync >/dev/null
 if ! pg_ctl -D "$pgdata" -l "$pgdata/server.log" \
-  -o "-k $pgsock -h '' -p 5432 -c dynamic_shared_memory_type=mmap" \
+  -o "-k $pgsock -h '' -p 5432 -c dynamic_shared_memory_type=mmap -c fsync=off -c synchronous_commit=off -c full_page_writes=off" \
   -w start >/dev/null; then
   cat "$pgdata/server.log" >&2 || true
   exit 1

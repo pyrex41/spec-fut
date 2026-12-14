@@ -38,7 +38,8 @@
   (define o-box (box ""))
   (define reader (thread (lambda () (set-box! o-box (port->string out)))))
   (define done (sync/timeout secs sp))
-  (unless done (subprocess-kill sp #t))
+  ;; the marker lets g2s-kx's parallel runner tell a wall-clock kill (load) from a real verdict
+  (unless done (subprocess-kill sp #t) (eprintf "SHEN-BOUND-TIMEOUT ~a ~as\n" exe secs))
   (subprocess-wait sp)
   ;; a descendant still holding the pipe must not hang the check either
   (unless (sync/timeout 10 reader) (kill-thread reader))
