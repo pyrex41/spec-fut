@@ -1331,9 +1331,10 @@
     ;; left join: a right-side FD with a NOT NULL LHS survives (a scan's PK; a group keyed on a NOT NULL column)
     (check-equal? (grule `(group ("id" "r_id") ("name" "label") (("c" (count))) (left-join ,APT ,AT (= (col "r" "project_id") (col "l" "id")))) TP as) 'pass)
     (check-equal? (grule `(group ("id" "project_id") ("name" "n") (("c" (count))) (left-join ,APT (group ("project_id") () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "project_id")))) TP as) 'pass)
-    ;; the rejected left-join forms written with an aggregate over the dependent column are accepted
-    (check-equal? (grule `(group ("label") () (("c" (count)) ("m" (max "n"))) (left-join ,AT (group () () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "n")))) TP as) 'pass)
-    (check-equal? (grule `(group ("label") () (("c" (count)) ("m" (max "n"))) (left-join ,APT (group ("label") () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "n")))) TP as) 'pass))
+    ;; the rejected keyless left-join form written with an aggregate over the dependent column is
+    ;; accepted (the nullable-key form's aggregate twin is checks/qagg left_nullkey_max, policy and bag
+    ;; legs: its non-interference proof takes seconds, too slow for a unit q-mutants reruns per mutant)
+    (check-equal? (grule `(group ("label") () (("c" (count)) ("m" (max "n"))) (left-join ,AT (group () () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "n")))) TP as) 'pass))
   (test-case "QM-36 min/max over an enum column are rejected by enum-agg-order"
     (check-equal? (grule `(group () () (("m" (max "prio"))) ,TT) TP gps) "enum-agg-order")
     (check-equal? (grule `(group ("id") () (("m" (min "prio"))) ,TT) TP gps) "enum-agg-order"))
