@@ -113,7 +113,7 @@
 ;; ---------------------------------------------------------------------------
 ;; G2-22b′ collation keys
 ;; ---------------------------------------------------------------------------
-(define (coll-of c) (type-collation (q-col-type c)))
+(define (coll-of c) (and c (type-collation (q-col-type c)))) ; c is #f for a dtable column (render-pg-dml)
 ;; a collated, non-opaque_store column has the stored key column <col>__k
 (define (key-col? c) (and (coll-of c) (not (memq 'opaque_store (q-col-domains c))) #t))
 (define (key-col-name cname) (format "~a__k" cname))
@@ -828,7 +828,8 @@
                                 (lambda (ref)
                                   (define c (match ref [(? string? s) s] [(list (app op-sym 'col) (? string? s)) s]))
                                   (dcol-in tb c)
-                                  (pg-ident! c "column name"))))]
+                                  ;; a dtable column carries no collation (no <col>__k): compared raw
+                                  (cref (pg-ident! c "column name") #f #f))))]
       [_ (error 'q-render "unknown DML statement ~s" stmt)]))
   (values sql params))
 

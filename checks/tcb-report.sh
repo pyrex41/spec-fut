@@ -310,6 +310,8 @@
 # (support-q) gains coll-explicit, opaque-store, ascii-required, coll-fixpoint-step (QM-11p, QM-30,
 # QM-31, CP-4, CP-5). q-render.rkt
 # (checked) renders <col>__k, keys over it and key comparisons (QM-05, QM-44 on the corpus).
+# Stacked on G2-23′ (b7aa4dd): TCB-Q 1636 -> 1714 (+78 code lines, within the 25% ratchet and
+# TCB-Q <= 2000); TCB-K does not move.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
