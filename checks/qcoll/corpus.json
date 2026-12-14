@@ -908,6 +908,59 @@
      "B"
     ]
    ]
+  ],
+  [
+   "group_name_agg",
+   []
+  ],
+  [
+   "group_dep_collated",
+   []
+  ],
+  [
+   "max_contains",
+   [
+    [
+     "p",
+     "int",
+     10
+    ],
+    [
+     "code",
+     "text",
+     "A"
+    ]
+   ]
+  ],
+  [
+   "max_contains",
+   [
+    [
+     "p",
+     "int",
+     10
+    ],
+    [
+     "code",
+     "text",
+     "Q9"
+    ]
+   ]
+  ],
+  [
+   "max_contains",
+   [
+    [
+     "p",
+     "int",
+     999
+    ],
+    [
+     "code",
+     "text",
+     "A"
+    ]
+   ]
   ]
  ],
  "dups": [

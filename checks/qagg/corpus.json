@@ -783,7 +783,7 @@
   {
    "name": "loose_no_keys",
    "control": "QM-24",
-   "rule": "fd-group",
+   "rule": "schema-check",
    "params": [
     [
      "tenant_id",

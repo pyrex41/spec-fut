@@ -205,7 +205,7 @@
        (append kcols (list (q-col alias 'int #t sum-tags #f #f '())))]
       ;; G2-25′: (group KEYS DEPS AGGS rel), q-interp.rkt; fd-group and the enum ban are q-rules'
       [(list (app op-sym 'group) keys deps aggs rel)
-       (unless (and (list? keys) (list? deps) (andmap string? (append keys deps)) (list? aggs) (pair? aggs)
+       (unless (and (list? keys) (list? deps) (or (pair? keys) (null? deps)) (andmap string? (append keys deps)) (list? aggs) (pair? aggs)
                     (andmap (lambda (a) (match a [(list (? valid-ident?) (or (list (app op-sym 'count)) (list (app op-sym (or 'count-col 'sum 'min 'max)) (? string?)))) #t] [_ #f])) aggs))
          (error 'q-core "group expects key and dependent column names and aggregates (alias (count) | (count-col|sum|min|max col)): ~s" node))
        (define cols (infer rel sch))

@@ -57,7 +57,7 @@ cat "$D/base.out"
 grep -q '^total: utf8mb3_general_ci: 63487 code points with a key, 0 fail closed (of 63487)' "$D/base.out" ||
   fail "general_ci: not every one of the 63,487 representable BMP code points was checked"
 [ "$(grep -c '^order: .* 0 adjacent pairs out of coll-compare order$' "$D/base.out")" = 6 ] || fail "ordering not checked for the six collations"
-grep -q '^corpus: 68 cases compared raw$' "$D/base.out" || fail "the collation corpus did not run its 68 cases raw"
+grep -q '^corpus: 73 cases compared raw$' "$D/base.out" || fail "the collation corpus did not run its 73 cases raw"
 grep -q '^dup: 5 cases (3 expect 23505), primary keys on the key column$' "$D/base.out" || fail "the dup-key cases did not run"
 echo "PASS collation legs: total cross-check, no_ctl ordering, corpus Q-conc == PostgreSQL, dup-key on __k ($(( $(date +%s) - t0 )) s)"
 

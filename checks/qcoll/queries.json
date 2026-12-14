@@ -1006,6 +1006,134 @@
      ]
     ]
    ]
+  },
+  {
+   "name": "group_name_agg",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "group",
+    [
+     "name"
+    ],
+    [],
+    [
+     [
+      "n",
+      [
+       "count"
+      ]
+     ],
+     [
+      "lo",
+      [
+       "min",
+       "score"
+      ]
+     ],
+     [
+      "hi",
+      [
+       "max",
+       "score"
+      ]
+     ]
+    ],
+    [
+     "scan",
+     "people"
+    ]
+   ]
+  },
+  {
+   "name": "group_dep_collated",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "group",
+    [
+     "id"
+    ],
+    [
+     "name",
+     "code"
+    ],
+    [
+     [
+      "n",
+      [
+       "count"
+      ]
+     ]
+    ],
+    [
+     "scan",
+     "people"
+    ]
+   ]
+  },
+  {
+   "name": "max_contains",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "int"
+    ],
+    {
+     "name": "code",
+     "type": "text",
+     "refine": "like-param-refined"
+    }
+   ],
+   "spec": [
+    "group",
+    [],
+    [],
+    [
+     [
+      "m",
+      [
+       "max",
+       "seq_num"
+      ]
+     ],
+     [
+      "n",
+      [
+       "count"
+      ]
+     ]
+    ],
+    [
+     "filter",
+     [
+      "and",
+      [
+       "=",
+       "project_id",
+       [
+        "param",
+        "p",
+        "int"
+       ]
+      ],
+      [
+       "contains",
+       "name",
+       [
+        "param",
+        "code",
+        "text"
+       ]
+      ]
+     ],
+     [
+      "scan",
+      "issues"
+     ]
+    ]
+   ]
   }
  ]
 }

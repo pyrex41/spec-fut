@@ -1292,11 +1292,13 @@
     (check-equal? (grule `(group ("project_id") ("label") (("n" (count))) ,AT) TP as) "fd-group")
     ;; the join's project key determines project's columns, not issue's
     (check-equal? (grule `(group ("r_id") ("label") (("n" (count))) ,AJ) TP as) "fd-group")
-    (check-equal? (grule `(group () ("label") (("n" (count))) ,AT) TP as) "fd-group")
+    ;; with no keys a dependent column does not type (q-core: the one row has no row to show it from)
+    (check-equal? (grule `(group () ("label") (("n" (count))) ,AT) TP as) "schema-check")
+    (check-equal? (grule `(group () ("x") (("n" (count))) (group () () (("x" (count))) ,AT)) TP as) "schema-check")
     ;; a projection that drops the key keeps no dependency; a union has none
     (check-equal? (grule `(group ("label") ("kind") (("n" (count))) (project ("label" "kind") ,AT)) TP as) "fd-group")
     (check-equal? (grule `(group ("id") ("label") (("n" (count))) (union-all ,AT ,AT)) TP as) "fd-group"))
-  (test-case "QM-24 the must_reject entries of checks/qagg are rejected by fd-group; each 42803 hand_pg entry is one of them"
+  (test-case "QM-24 the must_reject entries of checks/qagg are rejected by their named rules (fd-group; schema-check with no keys); each 42803 hand_pg entry is one of them"
     (define c (call-with-input-file qagg-corpus read-json))
     (check-true (pair? (hash-ref c 'must_reject)))
     (for ([m (hash-ref c 'must_reject)])
