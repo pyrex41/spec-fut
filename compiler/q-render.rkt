@@ -93,7 +93,7 @@
          racket/list
          racket/runtime-path
          "q-schema.rkt"
-         (only-in "q-interp.rkt" op-sym assert-concrete-ast! col-index-and-spec join-output-cols row-expand
+         (only-in "q-interp.rkt" op-sym assert-concrete-ast! col-index-and-spec join-output-cols row-expand group-cols
                   resolve-join-col resolve-single-col parse-project-item
                   dcol-name dcol-type dtable-name dtable-cols dtable-primary dtable-uniques dtable-fks
                   dtable-defaults)
@@ -541,6 +541,34 @@
                        sub-sql g-alias
                        (string-join (map dedupe-key key-refs key-specs) ", "))
                (append key-specs (list (q-col alias-name 'int #t sum-tags #f #f '()))))]
+      ;; G2-25′: (group KEYS DEPS AGGS rel). Keys as group-sum's (a collated key by its key, showing
+      ;; class-rep); DEPS shown raw and added to the GROUP BY (q-rules fd-group: the keys determine them,
+      ;; so no group splits; PG infers no dependency through a subquery); no GROUP BY with no keys and no
+      ;; DEPS, so the aggregate gives one row over no rows. SUM is cast as group-sum's.
+      [(list (app op-sym 'group) keys deps aggs rel)
+       (define-values (sub-sql cols) (render-node rel cur-schema))
+       (define g (fresh-alias "g"))
+       (define out (group-cols keys deps aggs cols))
+       (define key-specs (take out (length keys)))
+       (define (ref n) (format "~a.~a" g n))
+       (void (dedupe-on! key-specs "GROUP BY a collated column"))
+       (define sels
+         (append (for/list ([c key-specs]) (dedupe-show (ref (q-col-name c)) c (q-col-name c)))
+                 (for/list ([d deps]) (ref d))
+                 (for/list ([a aggs])
+                   (match-define (list name (list (app op-sym fn) c ...)) a)
+                   (format "~a AS ~a"
+                           (case fn
+                             [(count) "COUNT(*)"]
+                             [(count-col) (format "COUNT(~a)" (ref (car c)))]
+                             [(sum) (format "CAST(SUM(~a) AS ~a)" (ref (car c)) (dialect-sum-cast (dialect-of dialect)))]
+                             [(min) (format "MIN(~a)" (ref (car c)))]
+                             [(max) (format "MAX(~a)" (ref (car c)))])
+                           name))))
+       (define by (append (for/list ([c key-specs]) (dedupe-key (ref (q-col-name c)) c)) (map ref deps)))
+       (values (format "SELECT ~a FROM (~a) AS ~a~a" (string-join sels ", ") sub-sql g
+                       (if (null? by) "" (format " GROUP BY ~a" (string-join by ", "))))
+               out)]
       [(list (app op-sym 'union-all) lhs rhs)
        (define-values (lsql lcols) (render-node lhs cur-schema))
        (define-values (rsql rcols) (render-node rhs cur-schema))

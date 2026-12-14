@@ -341,6 +341,13 @@
 # killed by checks/check-postgres.sh on the transaction corpus checks/qtx/*.json (`out`), run by the
 # same untrusted harness checks/qstrict.rkt. Stacked on G2-24′ (5eb49bd): TCB-Q 1874 -> 1932 (+58,
 # 3.1%; ratchet 25%, cap 2000); TCB-K does not move.
+# G2-25′ (G2-DAG-PG row G2-25′): aggregates. Trusted-q growth: q-interp.rkt (the `group` form: count,
+# count-col, sum, min, max over a key_c group or the whole input, dependent columns; group-cols), q-core.rkt
+# (its typing, group-concat declared unsupported, the walkers). q-rules.rkt (support-q) gains fd-group
+# (QM-24) and enum-agg-order (QM-36). q-render.rkt (checked) renders the group (DEPS in the GROUP BY);
+# its differential grows by checks/check-pg-agg.sh (untrusted; corpus checks/qagg/*.json `out`; the
+# 42803 leg). Stacked on G2-39′ (d850454): TCB-Q 1932 -> 1989 (+57, 2.9%, under the 25%
+# ratchet and TCB-Q <= 2000); TCB-K does not move.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
@@ -648,6 +655,7 @@ untrusted checks/qpage.rkt
 untrusted checks/check-pg-page.sh
 out checks/qtx/schema.json
 out checks/qtx/corpus.json
+untrusted checks/check-pg-agg.sh
 untrusted checks/q-ni-project.rkt
 out checks/q-ni-project.schema.json
 out checks/q-ni-project.queries.json
@@ -683,6 +691,9 @@ out checks/qpage/pg-schema.json
 out checks/qpage/pg-queries.json
 out checks/qpage/pg-corpus.json
 out checks/qpage/explain.json
+out checks/qagg/schema.json
+out checks/qagg/queries.json
+out checks/qagg/corpus.json
 out compiler/rollout-compiler.rkt
 out compiler/layout.rkt
 out compiler/test-fixtures/legacy-signature.rkt

@@ -5,7 +5,7 @@ a utf8mb3_bin filter after GROUP BY name sees 'abc' in Q-conc, 'ABC ' in Postgre
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -262,7 +262,7 @@
+@@ -276,7 +276,7 @@
  ;; the tuple row i of rows shows after a dedupe at types (see "Key-class representative" above)
  (define (class-rep le key= rows i types)
    (define ti (krow-tuple (list-ref rows i)))

@@ -225,6 +225,19 @@
   (check-equal? (run-q-conc '(project ("id" "tag") (left-join (scan "items") (scan "tags") (= (col "r" "item_id") (col "l" "id"))))
                             ndb ns (hash))
                 '((1 "x") (2 null) (3 null)))
+  ;; G2-25′ aggregates: NULL skipped by count-col, sum, min, max (NULL when no non-NULL value); count
+  ;; counts rows; a NULL key is one group; with no keys exactly one row, even over no rows.
+  (define aggs '(("n" (count)) ("c" (count-col "score")) ("s" (sum "score")) ("lo" (min "score")) ("hi" (max "score"))))
+  (check-equal? (run-q-conc `(group ("owner") () ,aggs (scan "items")) ndb ns (hash))
+                '((1 1 1 5 5 5) (2 1 0 null null null) (null 1 1 7 7 7)))
+  (check-equal? (run-q-conc `(group () () ,aggs (scan "items")) ndb ns (hash)) '((3 2 12 5 7)))
+  (check-equal? (run-q-conc `(group () () ,aggs (filter #f (scan "items"))) ndb ns (hash)) '((0 0 null null null)))
+  (check-equal? (run-q-conc `(group ("owner") () ,aggs (filter #f (scan "items"))) ndb ns (hash)) '())
+  ;; a dependent column shows the row's value; a join's multiplicity is counted
+  (check-equal? (run-q-conc '(group ("id") ("label") (("n" (count)) ("t" (count-col "tag")))
+                                    (left-join (scan "items") (scan "tags") (= (col "r" "item_id") (col "l" "id"))))
+                            (hash "items" '((1 10 1 5 "a") (2 10 2 null "")) "tags" '((101 10 1 "x") (102 10 1 "y"))) ns (hash))
+                '((1 "a" 2 2) (2 "" 1 0)))
 
   ;; 9. G2-22b′ collated text (checks/qcoll schema: handles.handle utf8mb3_general_ci): Q-conc's key_c is
   ;;    q-coll's coll-key, so =, DISTINCT and fixpoint dedupe fold case, accents and trailing spaces.
@@ -237,6 +250,9 @@
   ;; a key class shows its code point minimum ("ABC " < "abc" < "Àbc"), not its first row (class-rep)
   (check-equal? (run-q-conc '(distinct (project ("handle") (scan "handles"))) hdb cs (hash)) '(("ABC ") ("abd")))
   (check-equal? (run-q-conc '(group-sum ("handle") "owner" "s" (scan "handles")) hdb cs (hash)) '(("ABC " 6) ("abd" 4)))
+  ;; G2-25′: `group` groups by key_c too and shows class-rep; aggregates over the class's rows
+  (check-equal? (run-q-conc '(group ("handle") () (("n" (count)) ("lo" (min "owner")) ("hi" (max "owner"))) (scan "handles")) hdb cs (hash))
+                '(("ABC " 3 1 3) ("abd" 1 4 4)))
   ;; ... so a finer collate after the dedupe sees the same member on every backend
   (check-equal? (run-q-conc '(filter (= (collate "handle" "utf8mb3_bin") (param "p" "text"))
                                      (group-sum ("handle") "owner" "s" (scan "handles")))

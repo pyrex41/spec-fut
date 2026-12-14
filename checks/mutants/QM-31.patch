@@ -6,7 +6,7 @@ before G2-24′.)
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -251,7 +251,7 @@
+@@ -253,7 +253,7 @@
                                           (if (eq? (car o) 'column) (cadr o) (caddr o))))
                       '()))
                 (filter (lambda (c) (ascii-kind? (type-collation (q-col-type c)))) (cadr u))))

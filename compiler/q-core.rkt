@@ -203,6 +203,26 @@
          (error 'q-core "group-sum sum column ~a must have type int and be NOT NULL" sum-col))
        (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
        (append kcols (list (q-col alias 'int #t sum-tags #f #f '())))]
+      ;; G2-25′: (group KEYS DEPS AGGS rel), q-interp.rkt; fd-group and the enum ban are q-rules'
+      [(list (app op-sym 'group) keys deps aggs rel)
+       (unless (and (list? keys) (list? deps) (andmap string? (append keys deps)) (list? aggs) (pair? aggs)
+                    (andmap (lambda (a) (match a [(list (? valid-ident?) (or (list (app op-sym 'count)) (list (app op-sym (or 'count-col 'sum 'min 'max)) (? string?)))) #t] [_ #f])) aggs))
+         (error 'q-core "group expects key and dependent column names and aggregates (alias (count) | (count-col|sum|min|max col)): ~s" node))
+       (define cols (infer rel sch))
+       (for ([a aggs])
+         (match a
+           [(list _ (list (app op-sym (and fn (or 'sum 'min 'max))) c))
+            (define-values (_ sc) (col-index-and-spec cols c))
+            (unless (or (eq? (q-col-type sc) 'int) (and (not (eq? fn 'sum)) (type-enum-labels (q-col-type sc))))
+              (error 'q-core "aggregate ~a expects an int column (min/max: or an enum): ~s" fn a))]
+           [_ (void)]))
+       (define out (group-cols keys deps aggs cols))
+       (unless (= (length out) (length (remove-duplicates (map q-col-name out))))
+         (error 'q-core "duplicate group output column names: ~s" (map q-col-name out)))
+       out]
+      ;; G2-25′: GROUP_CONCAT is unsupported on the target (G2-DAG-PG row G2-25′, erratum E-13)
+      [(list (app op-sym 'group-concat) _ ...)
+       (error 'q-core "group-concat is unsupported (aggregate as a JSON array, or in the app): ~s" node)]
       [(list (app op-sym 'union-all) lhs rhs)
        (define lcols (infer lhs sch))
        (define rcols (infer rhs sch))
@@ -279,7 +299,7 @@
     [(list (app op-sym 'filter) _ rel) (query-referenced-tables rel bound)]
     [(list (app op-sym 'project) _ rel) (query-referenced-tables rel bound)]
     [(list (app op-sym 'distinct) rel) (query-referenced-tables rel bound)]
-    [(list (app op-sym 'group-sum) _ _ _ rel) (query-referenced-tables rel bound)]
+    [(list (app op-sym (or 'group-sum 'group)) _ _ _ rel) (query-referenced-tables rel bound)]
     [(list (app op-sym (or 'join 'left-join)) lhs rhs _)
      (set-union (query-referenced-tables lhs bound) (query-referenced-tables rhs bound))]
     [(list (app op-sym 'union-all) lhs rhs)
@@ -296,7 +316,7 @@
     [(list (app op-sym 'filter) _ rel) (query-contains-fixpoint? rel)]
     [(list (app op-sym 'project) _ rel) (query-contains-fixpoint? rel)]
     [(list (app op-sym 'distinct) rel) (query-contains-fixpoint? rel)]
-    [(list (app op-sym 'group-sum) _ _ _ rel) (query-contains-fixpoint? rel)]
+    [(list (app op-sym (or 'group-sum 'group)) _ _ _ rel) (query-contains-fixpoint? rel)]
     [(list (app op-sym (or 'join 'left-join)) lhs rhs _)
      (or (query-contains-fixpoint? lhs) (query-contains-fixpoint? rhs))]
     [(list (app op-sym 'union-all) lhs rhs)
@@ -306,7 +326,7 @@
 
 (define (query-contains-group-sum? q)
   (match q
-    [(list (app op-sym 'group-sum) _ _ _ _) #t]
+    [(list (app op-sym (or 'group-sum 'group)) _ _ _ _) #t]
     [(list (app op-sym 'filter) _ rel) (query-contains-group-sum? rel)]
     [(list (app op-sym 'project) _ rel) (query-contains-group-sum? rel)]
     [(list (app op-sym 'distinct) rel) (query-contains-group-sum? rel)]

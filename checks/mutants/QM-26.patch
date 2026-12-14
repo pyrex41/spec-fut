@@ -5,7 +5,7 @@ checks/check-q-mutants.sh (catcher `rules`, signature QM-26).
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -356,7 +356,7 @@
+@@ -358,7 +358,7 @@
  ;; MySQL applies the offset to a DATETIME and PG's ::timestamp drops it. As no-zero-date-literal,
  ;; Q-IR has no datetime literal yet, so this rule names the ban before typing does.
  (define (offset-literal? x)

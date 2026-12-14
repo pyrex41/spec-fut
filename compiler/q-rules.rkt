@@ -34,7 +34,9 @@
          unsigned-arith-proved
          check-dml-policy
          no-offset-literal
-         order-total)
+         order-total
+         fd-group
+         enum-agg-order)
 
 (define fixed-scopes '("public" "analytics" "admin"))
 
@@ -129,7 +131,7 @@
             (bad x c))
           (walk l sch)
           (walk r sch)]
-         [(list (app op-sym (or 'project 'distinct 'group-sum 'order-by 'limit 'keyset)) _ ... rel) (walk rel sch)]
+         [(list (app op-sym (or 'project 'distinct 'group-sum 'group 'order-by 'limit 'keyset)) _ ... rel) (walk rel sch)]
          [(list (app op-sym 'union-all) l r) (walk l sch) (walk r sch)]
          [(list (app op-sym 'fixpoint) name base step)
           (walk base sch)
@@ -177,7 +179,7 @@
                (walk l sch) (walk r sch))]
       [(list (app op-sym 'distinct) rel)
        (cons (list 'dedupe (infer-q-schema rel sch params)) (walk rel sch))]
-      [(list (app op-sym 'group-sum) keys _ _ rel)
+      [(list (app op-sym (or 'group-sum 'group)) keys _ _ rel)
        (define cols (infer-q-schema rel sch params))
        (cons (list 'dedupe (filter (lambda (c) (member (q-col-name c) keys)) cols)) (walk rel sch))]
       [(list (app op-sym 'project) _ rel) (walk rel sch)]
@@ -383,7 +385,7 @@
                  (unique-keys rel sch params))]
     [(list (app op-sym 'distinct) rel)
      (cons (map q-col-name (infer-q-schema rel sch params)) (unique-keys rel sch params))]
-    [(list (app op-sym 'group-sum) keys _ _ _) (list keys)]
+    [(list (app op-sym (or 'group-sum 'group)) keys _ _ _) (list keys)]
     [(list (app op-sym (or 'join 'left-join)) l r _)
      (define lcols (infer-q-schema l sch params))
      (define rcols (infer-q-schema r sch params))
@@ -397,7 +399,7 @@
 (define (nested-order? q)
   (match q
     [(list (app op-sym (or 'order-by 'limit 'keyset)) _ ...) #t]
-    [(list (app op-sym (or 'filter 'project 'distinct 'group-sum)) _ ... rel) (nested-order? rel)]
+    [(list (app op-sym (or 'filter 'project 'distinct 'group-sum 'group)) _ ... rel) (nested-order? rel)]
     [(list (app op-sym (or 'join 'left-join)) l r _) (or (nested-order? l) (nested-order? r))]
     [(list (app op-sym 'union-all) l r) (or (nested-order? l) (nested-order? r))]
     [(list (app op-sym 'fixpoint) _ b st) (or (nested-order? b) (nested-order? st))]
@@ -480,12 +482,95 @@
          (when (eq? kind 'keyset) (keyset-lemma! ast cols)))
        (term 'q-order-ok #t)))
 
+;; ---- G2-25′ aggregate judgments (G2-DAG-PG row G2-25′; G2-DESIGN §3.5; DSL-KERNEL `group`) ----
+;; Functional dependencies of q's result, (LHS . RHS) column-name lists: a scan's primary key
+;; determines every column (a PK is NOT NULL and unique under key_c, so key_c-equal PK values are one
+;; row); filter and distinct keep q's; project keeps those whose LHS it keeps (renamed; RHS cut to
+;; what it keeps); a join, inner or left, keeps both sides' (the right side renamed; a NULL-extended
+;; row is NULL across the right side, so its FDs still hold); a group's keys determine its output.
+;; Anything else (union-all, fixpoint) has none.
+(define (fds q sch params)
+  (match q
+    [(list (app op-sym 'scan) t)
+     (define cs (q-table-cols (schema-table sch t)))
+     (define pk (for/list ([c cs] #:when (q-col-pk? c)) (q-col-name c)))
+     (if (null? pk) '() (list (cons pk (map q-col-name cs))))]
+    [(list (app op-sym (or 'filter 'distinct)) _ ... rel) (fds rel sch params)]
+    [(list (app op-sym 'project) items rel)
+     (define ren (for/list ([it items]) (match it [(list _ src dst) (cons src dst)] [src (cons src src)])))
+     (define (rn ns) (append* (for*/list ([n ns] [p ren] #:when (equal? (car p) n)) (list (cdr p)))))
+     (filter-map (lambda (fd) (and (andmap (lambda (n) (assoc n ren)) (car fd)) (cons (rn (car fd)) (rn (cdr fd)))))
+                 (fds rel sch params))]
+    [(list (app op-sym (or 'join 'left-join)) l r _)
+     (define lcols (infer-q-schema l sch params))
+     (define rcols (infer-q-schema r sch params))
+     (define rname (for/hash ([c rcols] [o (drop (join-output-cols lcols rcols) (length lcols))])
+                     (values (q-col-name c) (q-col-name o))))
+     (define (rn ns) (map (lambda (n) (hash-ref rname n)) ns))
+     (append (fds l sch params) (for/list ([fd (fds r sch params)]) (cons (rn (car fd)) (rn (cdr fd)))))]
+    [(list (app op-sym (or 'group-sum 'group)) keys _ _ _) (list (cons keys (map q-col-name (infer-q-schema q sch params))))]
+    [_ '()]))
+
+;; The columns the keys determine: the least set holding the keys and closed under fds (saturation
+;; over a finite set of names, so it terminates).
+(define (fd-closure keys fs)
+  (let loop ([d keys])
+    (define d* (remove-duplicates (append d (append* (for/list ([fd fs] #:when (andmap (lambda (n) (member n d)) (car fd))) (cdr fd))))))
+    (if (= (length d*) (length d)) d (loop d*))))
+
+;; every (group ...) node of ast with the schema its input is typed under
+(define (group-nodes ast schema params)
+  (let walk ([node ast] [sch schema])
+    (match node
+      [(list (app op-sym 'group) _ _ _ rel) (cons (cons node sch) (walk rel sch))]
+      [(list (app op-sym 'fixpoint) name base step)
+       (append (walk base sch) (walk step (schema-extend sch (q-table name (infer-q-schema base sch params)))))]
+      [(list (app op-sym (or 'join 'left-join)) l r _) (append (walk l sch) (walk r sch))]
+      [(list (app op-sym 'union-all) l r) (append (walk l sch) (walk r sch))]
+      [(list (app op-sym (or 'filter 'project 'distinct 'group-sum 'order-by 'limit 'keyset)) _ ... rel) (walk rel sch)]
+      [_ '()])))
+
+;; Rule:FD-Group (QM-24; G2-DESIGN §3.5 "Loose GROUP BY", the ONLY_FULL_GROUP_BY equivalent). A
+;; group's dependent column (DEPS) must be determined by its keys (fd-closure over its input's fds).
+;; A column that is neither a key, an aggregate nor determined shows an arbitrary row of the group in
+;; MySQL (ONLY_FULL_GROUP_BY is off in prod, db-session.md:8) and PostgreSQL refuses it (42803); write
+;; it as an aggregate instead. q-render adds DEPS to the GROUP BY, which splits no group of an admitted
+;; query.
+(define-rule (fd-group G recur) (list 'fd-group ast schema params) ()
+  => (begin
+       (for ([g (group-nodes ast schema params)])
+         (match-define (cons (list _ keys deps _ rel) sch) g)
+         (define d (fd-closure keys (fds rel sch params)))
+         (for ([c deps] #:unless (member c d))
+           (reject "fd-group" ast (format "group column ~a is neither a key, an aggregate nor determined by the keys ~a" c keys))))
+       (term 'q-fd-group-ok #t)))
+
+;; Rule:Enum-Agg-Order (QM-36; G2-DESIGN §3.5, A9, erratum E-9; DSL-KERNEL: no max/min on mysql-enum).
+;; min/max over an ordered enum are rejected: MySQL's MIN/MAX compare an ENUM by its label while its
+;; ORDER BY uses the declaration index, so the as-is meaning is not one order. (Range comparisons on an
+;; enum, < <= > >=, do not type: q-core takes int operands only.)
+(define-rule (enum-agg-order G recur) (list 'enum-agg-order ast schema params) ()
+  => (begin
+       (for ([g (group-nodes ast schema params)])
+         (match-define (cons (list _ _ _ aggs rel) sch) g)
+         (define cols (infer-q-schema rel sch params))
+         (for ([a aggs])
+           (match a
+             [(list _ (list (app op-sym (and fn (or 'min 'max))) c))
+              (define-values (_i sc) (col-index-and-spec cols c))
+              (when (type-enum-labels (q-col-type sc))
+                (reject "enum-agg-order" ast (format "~a over the enum column ~a (MySQL compares an enum aggregate by label, ORDER BY by index)" fn c)))]
+             [_ (void)])))
+       (term 'q-enum-agg-ok #t)))
+
 (define-rule (check-query G recur) (list 'check-query scope ast schema params refined)
   ([_zd <- G (list 'no-zero-date-literal ast) 'q-zero-date-ok]
    [_is <- G (list 'no-int-slash ast) 'q-int-slash-ok]
    [_ol <- G (list 'no-offset-literal ast) 'q-offset-ok]
    [cols <- G (list 'schema-check ast schema params) 'q-cols]
    [_ot <- G (list 'order-total ast schema params) 'q-order-ok]
+   [_fd <- G (list 'fd-group ast schema params) 'q-fd-group-ok]
+   [_ea <- G (list 'enum-agg-order ast schema params) 'q-enum-agg-ok]
    [_nn <- G (list 'no-is-null-on-not-null ast schema params) 'q-null-test-ok]
    [_ce <- G (list 'coll-explicit ast schema params) 'q-coll-explicit-ok]
    [_os <- G (list 'opaque-store ast schema params) 'q-opaque-ok]
@@ -496,7 +581,7 @@
    [_iso <- G (list 'context-isolation scope ast schema params) 'q-isolation-ok])
   => (term 'q-verified (term-value cols)))
 
-(define q-rules (list check-query no-zero-date-literal no-int-slash no-offset-literal order-total schema-check
+(define q-rules (list check-query no-zero-date-literal no-int-slash no-offset-literal order-total fd-group enum-agg-order schema-check
                       no-is-null-on-not-null coll-explicit opaque-store ascii-required coll-fixpoint-step
                       like-param-refined no-pii-leak context-isolation))
 (define derive-query (make-judgment q-rules))
@@ -1193,4 +1278,52 @@
     (check-exn exn:fail:user? (lambda () (q-dml Q-conc ts db '(update "t" (where (= "id" 4)) (assign ("s" 2)) (touch ("m" "s"))))))
     ;; a touch value that fails its column is refused: on a non-dirty row PG never checks it
     (check-exn #rx"touch value" (lambda () (q-dml Q-conc ts db '(update-dirty "t" (where (= "id" 4)) (assign ("v" (lit "   "))) (touch ("s" (lit "200")))))))
-    (check-exn #rx"touch value" (lambda () (q-tx Q-conc ts db '((continue (update-dirty "t" (where (= "id" 4)) (assign ("v" (lit "a"))) (touch ("s" null))))))))))
+    (check-exn #rx"touch value" (lambda () (q-tx Q-conc ts db '((continue (update-dirty "t" (where (= "id" 4)) (assign ("v" (lit "a"))) (touch ("s" null)))))))))
+  ;; G2-25′ aggregate judgments over checks/qagg (issue, project: ints and a nullable text label) and
+  ;; checks/qpage/pg-schema.json (tickets.prio, an enum).
+  (define-runtime-path qagg-schema "../checks/qagg/schema.json")
+  (define-runtime-path qagg-corpus "../checks/qagg/corpus.json")
+  (define as (load-q-schema qagg-schema))
+  (define AT '(filter (= "tenant_id" (param "tenant_id" "int")) (scan "issue")))
+  (define APT '(filter (= "tenant_id" (param "tenant_id" "int")) (scan "project")))
+  (define AJ `(join ,AT ,APT (= (col "l" "project_id") (col "r" "id"))))
+  (define TT '(filter (= "tenant_id" (param "tenant_id" "int")) (scan "tickets")))
+  (test-case "QM-24 a group column that is neither a key, an aggregate nor determined by the keys is rejected by fd-group"
+    (check-equal? (grule `(group ("project_id") ("label") (("n" (count))) ,AT) TP as) "fd-group")
+    ;; the join's project key determines project's columns, not issue's
+    (check-equal? (grule `(group ("r_id") ("label") (("n" (count))) ,AJ) TP as) "fd-group")
+    (check-equal? (grule `(group () ("label") (("n" (count))) ,AT) TP as) "fd-group")
+    ;; a projection that drops the key keeps no dependency; a union has none
+    (check-equal? (grule `(group ("label") ("kind") (("n" (count))) (project ("label" "kind") ,AT)) TP as) "fd-group")
+    (check-equal? (grule `(group ("id") ("label") (("n" (count))) (union-all ,AT ,AT)) TP as) "fd-group"))
+  (test-case "QM-24 the must_reject entries of checks/qagg are rejected by fd-group; each 42803 hand_pg entry is one of them"
+    (define c (call-with-input-file qagg-corpus read-json))
+    (check-true (pair? (hash-ref c 'must_reject)))
+    (for ([m (hash-ref c 'must_reject)])
+      (check-equal? (grule (hash-ref m 'spec) (for/list ([p (hash-ref m 'params)]) (list (car p) (cadr p))) as)
+                    (hash-ref m 'rule) (hash-ref m 'name)))
+    (for ([h (hash-ref c 'hand_pg)] #:unless (equal? (hash-ref h 'sqlstate) "00000"))
+      (check-not-false (findf (lambda (m) (equal? (hash-ref m 'name) (hash-ref h 'name))) (hash-ref c 'must_reject))
+                       (hash-ref h 'name))))
+  (test-case "QM-24 twin: dependent columns the keys determine are accepted"
+    (check-equal? (grule `(group ("id") ("label" "seq_num") (("n" (count))) ,AT) TP as) 'pass)
+    (check-equal? (grule `(group ("r_id") ("name" "cx") (("n" (count))) ,AJ) TP as) 'pass)
+    (check-equal? (grule `(group ("pid") ("nm") (("n" (count))) (project ((as "r_id" "pid") (as "name" "nm")) ,AJ)) TP as) 'pass)
+    (check-equal? (grule `(group ("id") ("name") (("i" (count-col "r_id"))) (left-join ,APT ,AT (= (col "r" "project_id") (col "l" "id")))) TP as) 'pass)
+    (check-equal? (grule `(group ("project_id") ("n") (("m" (max "n"))) (group ("project_id") () (("n" (count))) ,AT)) TP as) 'pass))
+  (test-case "QM-36 min/max over an enum column are rejected by enum-agg-order"
+    (check-equal? (grule `(group () () (("m" (max "prio"))) ,TT) TP gps) "enum-agg-order")
+    (check-equal? (grule `(group ("id") () (("m" (min "prio"))) ,TT) TP gps) "enum-agg-order"))
+  (test-case "QM-36 twin: count, count-col, an enum group key and max over an int are accepted; an enum range comparison does not type"
+    (check-equal? (grule `(group ("prio") () (("n" (count)) ("c" (count-col "prio")) ("m" (max "id"))) ,TT) TP gps) 'pass)
+    (check-equal? (grule `(filter (< "prio" "prio") ,TT) TP gps) "schema-check"))
+  (test-case "group typing: aggregate shapes and types, duplicate outputs, group-concat unsupported, fixpoint ban, order totality"
+    (check-equal? (grule `(group () () (("s" (sum "label"))) ,AT) TP as) "schema-check")
+    (check-equal? (grule `(group () () (("m" (max "label"))) ,AT) TP as) "schema-check")
+    (check-equal? (grule `(group () () (("x" (avg "kind"))) ,AT) TP as) "schema-check")
+    (check-equal? (grule `(group ("kind") () (("kind" (count))) ,AT) TP as) "schema-check")
+    (check-equal? (grule `(group () () () ,AT) TP as) "schema-check")
+    (check-equal? (grule `(group-concat "label" ,AT) TP as) "schema-check")
+    (check-equal? (grule `(fixpoint "fx" (project ("id") ,AT) (group ("id") () (("n" (count))) (scan "fx"))) TP as) "schema-check")
+    (check-equal? (grule `(limit 5 (order-by (("project_id" "asc")) (group ("project_id") () (("n" (count))) ,AT))) TP as) 'pass)
+    (check-equal? (grule `(limit 5 (order-by (("n" "asc")) (group ("project_id") () (("n" (count))) ,AT))) TP as) "limit-needs-total-order")))

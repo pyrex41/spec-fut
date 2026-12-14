@@ -4,7 +4,7 @@ created desc nulls_low: NULLs last) drops the NULL-tail branch. Caught by the pa
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -1326,7 +1326,7 @@
+@@ -1354,7 +1354,7 @@
       (define rest (chain (cdr ks) (cdr cur)))
       (define-values (_d nf?) (key-scan (car keys) (eq? side 'before)))
       (define p-nn (if (not nf?)

@@ -501,9 +501,14 @@ strict_mutant QM-42 QM-42.patch compiler/q-interp.rkt '[patch_identical] RESULT 
 strict_mutant QM-49 QM-49.patch compiler/q-render.rkt '[clock_per_statement] 7|1|4|9|\N|1|\N|\N|@clock1|@clock3 | got: 7|1|4|9|\N|1|\N|\N|2' checks/qtx
 strict_mutant PGI-1 PGI-1.patch compiler/q-render.rkt '[out_of_range_consumes] RESULT 3 1 9 @clock3 | got: RESULT 3 1 8 @clock3' checks/qtx
 
+# G2-25′ aggregates (checks/check-pg-agg.sh): the aggregate corpus checks/qagg Q-conc == PostgreSQL ==
+# SQLite as bags (count, count-col, sum, min, max; keyed and whole-table groups; dependent columns), and
+# the plan-dependence demonstration: hand-rendered loose GROUP BYs refused by PostgreSQL with 42803.
+sh checks/check-pg-agg.sh "$out/q-pg" "$out/q-sqlite" "$out/agg"
+
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
-echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1, lock corpus, QM-37p, QM-38, QM-39p, LT-1, LK-X, collation, pagination, transaction corpus, QM-41, QM-42, QM-49, PGI-1)"
+echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1, lock corpus, QM-37p, QM-38, QM-39p, LT-1, LK-X, collation, pagination, transaction corpus, QM-41, QM-42, QM-49, PGI-1, aggregates)"
 unset PGOPTIONS
 
 # ---------------------------------------------------------------------------

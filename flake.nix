@@ -49,7 +49,10 @@
       # classified `out` in tcb-report.sh.
       qpage = [ ./checks/qpage/schema.json ./checks/qpage/queries.json ./checks/qpage/corpus.json
         ./checks/qpage/pg-schema.json ./checks/qpage/pg-queries.json ./checks/qpage/pg-corpus.json ./checks/qpage/explain.json ];
-      qcore = qnull ++ qcoll ++ qpage ++ [
+      # G2-25′: the aggregate corpus (schema, queries, seed, cases, must_reject, hand-rendered PG), read by
+      # checks/check-pg-agg.sh (postgres) and the q-rules unit tests (QM-24); classified `out` in tcb-report.sh.
+      qagg = [ ./checks/qagg/schema.json ./checks/qagg/queries.json ./checks/qagg/corpus.json ];
+      qcore = qnull ++ qcoll ++ qpage ++ qagg ++ [
         ./specs/q-schema.json ./specs/queries.json ./compiler/q-schema.rkt ./compiler/q-core.rkt
         ./compiler/q-interp.rkt ./compiler/q-dom.rkt ./compiler/q-rules.rkt ./compiler/q-datalog.rkt ./compiler/q-compiler.rkt
         ./compiler/sequent.rkt ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ./compiler/store-schema.rkt
@@ -378,7 +381,7 @@
         # G2S-05: lang/shen/sir-eval/machine.shen (checked) and specs/ledger.g2s.shen (spec-source) are in the
         # .shen fileFilter; compiler/lang/l0-kstep.rkt (untrusted) is in the .rkt fileFilter and the raco
         # list; SM-1 (machine.shen's row mutant), SM-0F and EL-1 are in g2sKxMutants. L0 runs in checks.g2s.
-        kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ qnull ++ qcoll ++ qpage ++ [
+        kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ qnull ++ qcoll ++ qpage ++ qagg ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "json") ./specs)
@@ -407,6 +410,8 @@
           ./checks/qpage.rkt ./checks/check-pg-page.sh
           # G2-39′: the transaction corpus (classified out), for the same test.
           ./checks/qtx/schema.json ./checks/qtx/corpus.json
+          # G2-25′: the aggregate legs' driver (classified untrusted), for the same test.
+          ./checks/check-pg-agg.sh
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -552,6 +557,8 @@
           ./checks/mutants/QM-16.patch ./checks/mutants/QM-34.patch
           # G2-24′: QM-13, QM-23, QM-26 (q-rules units).
           ./checks/mutants/QM-13.patch ./checks/mutants/QM-23.patch ./checks/mutants/QM-26.patch
+          # G2-25′: QM-24 (fd-group) and QM-36 (enum-agg-order), q-rules units.
+          ./checks/mutants/QM-24.patch ./checks/mutants/QM-36.patch
         ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
         # G2-21′ (G2-DAG-PG row G2-21′): S0-pg set per session and asserted (a raw initdb session
         # must fail it), Q-conc == PostgreSQL 19 == SQLite on queries.json and the NULL corpus with
@@ -573,6 +580,8 @@
         # QM-38, QM-39p, LT-1, LK-X killed. G2-39′: the transaction corpus (checks/qtx: identity
         # draws, defaults, db_clock per statement, changed rows, update-dirty, two sessions under
         # READ COMMITTED) and QM-41, QM-42, QM-49, PGI-1 killed. See checks/check-postgres.sh.
+        # G2-25′ (checks/check-pg-agg.sh): the aggregate corpus Q-conc == PostgreSQL == SQLite as bags,
+        # and hand-rendered loose GROUP BYs refused by PostgreSQL with 42803 (their Q-IR twins: fd-group).
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
@@ -601,6 +610,8 @@
           # G2-24′: the pagination legs (checks/check-pg-page.sh, checks/qpage.rkt), the pin
           # checks/golden/explain-pg.txt, and QM-07, QM-20a-d, QM-08p (q-render.rkt), QM-35 (q-dom.rkt).
           ./checks/check-pg-page.sh ./checks/qpage.rkt ./checks/golden/explain-pg.txt
+          # G2-25′: the aggregate legs (checks/check-pg-agg.sh; corpus checks/qagg in qcore).
+          ./checks/check-pg-agg.sh
           ./checks/mutants/QM-07.patch ./checks/mutants/QM-20a.patch ./checks/mutants/QM-20b.patch
           ./checks/mutants/QM-20c.patch ./checks/mutants/QM-20d.patch ./checks/mutants/QM-35.patch ./checks/mutants/QM-08p.patch
           # G2-39′: the transaction corpus and the row's must-fail controls.

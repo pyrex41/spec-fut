@@ -1,0 +1,16 @@
+QM-36 (G2-DAG-PG row G2-25′; G2-DAG G2-25 [CRITIC-PATCH C16]): enum-agg-order disabled, so min/max over an
+enum are admitted and q-interp orders them by declaration index (le_c; compiler/q-rules.rkt
+enum-agg-order). Caught by the q-rules units "QM-36 ...". Run by checks/check-q-mutants.sh (catcher
+`rules`, signature QM-36).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -558,7 +558,7 @@
+            (match a
+              [(list _ (list (app op-sym (and fn (or 'min 'max))) c))
+               (define-values (_i sc) (col-index-and-spec cols c))
+-              (when (type-enum-labels (q-col-type sc))
++              (when #f
+                 (reject "enum-agg-order" ast (format "~a over the enum column ~a (MySQL compares an enum aggregate by label, ORDER BY by index)" fn c)))]
+              [_ (void)])))
+        (term 'q-enum-agg-ok #t)))

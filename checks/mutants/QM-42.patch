@@ -6,7 +6,7 @@ by check-postgres.sh.
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -768,7 +768,7 @@
+@@ -816,7 +816,7 @@
               (for/list ([r old] [n ok-new]) (or n r))
               (filter values ok-new)
               (append-map car (filter values new))

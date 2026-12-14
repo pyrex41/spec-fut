@@ -4,7 +4,7 @@ checks/check-pg-page.sh (page_bwd from the last non-NULL row) and by the keyset 
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -1327,7 +1327,7 @@
+@@ -1355,7 +1355,7 @@
       (define-values (_d nf?) (key-scan (car keys) (eq? side 'before)))
       (define p-nn (if (not nf?)
                        `(or ,full (is-null ,c1))                          ; NULLs last, non-NULL cursor (FG forward; QM-20a)

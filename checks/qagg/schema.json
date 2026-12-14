@@ -1,0 +1,79 @@
+{
+ "context": {
+  "tenant": {
+   "param": "tenant_id",
+   "type": "int",
+   "tag": "tenant-key"
+  }
+ },
+ "tables": [
+  {
+   "name": "issue",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "not_null": true,
+     "primary_key": true
+    },
+    {
+     "name": "tenant_id",
+     "type": "int",
+     "not_null": true,
+     "tags": [
+      "tenant-key"
+     ]
+    },
+    {
+     "name": "project_id",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "seq_num",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "kind",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "label",
+     "type": "text",
+     "not_null": false
+    }
+   ]
+  },
+  {
+   "name": "project",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "not_null": true,
+     "primary_key": true
+    },
+    {
+     "name": "tenant_id",
+     "type": "int",
+     "not_null": true,
+     "tags": [
+      "tenant-key"
+     ]
+    },
+    {
+     "name": "cx",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "name",
+     "type": "text",
+     "not_null": true
+    }
+   ]
+  }
+ ]
+}

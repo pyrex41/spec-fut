@@ -5,7 +5,7 @@ instead of by the ban. Run by checks/check-q-mutants.sh (catcher `rules`, signat
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -79,7 +79,7 @@
+@@ -81,7 +81,7 @@
  ;; typing would call it an unknown operator. Integer division, when it is added, is its own
  ;; operator with a defined sign convention.
  (define (int-slash-form? x)

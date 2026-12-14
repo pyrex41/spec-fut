@@ -5,7 +5,7 @@ checks/check-q-mutants.sh (catcher `rules`, signature QM-23).
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -474,7 +474,7 @@
+@@ -476,7 +476,7 @@
           (define total?
             (for/or ([uk (unique-keys rel schema params)])
               (for/and ([n uk]) (and (member n names) (let-values ([(_i c) (col-index-and-spec cols n)]) (q-col-not-null? c))))))

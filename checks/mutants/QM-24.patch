@@ -1,0 +1,16 @@
+QM-24 (G2-DAG-PG row G2-25′; G2-DAG G2-25 [CRITIC-PATCH C14]): fd-group disabled (a group's dependent
+column is admitted whether or not its keys determine it; compiler/q-rules.rkt fd-group). Caught by the
+q-rules units "QM-24 ..." (incl. the must_reject entries of checks/qagg/corpus.json, whose 42803 twins
+PostgreSQL refuses). Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-24).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -541,7 +541,7 @@
+        (for ([g (group-nodes ast schema params)])
+          (match-define (cons (list _ keys deps _ rel) sch) g)
+          (define d (fd-closure keys (fds rel sch params)))
+-         (for ([c deps] #:unless (member c d))
++         (for ([c '()] #:unless (member c d))
+            (reject "fd-group" ast (format "group column ~a is neither a key, an aggregate nor determined by the keys ~a" c keys))))
+        (term 'q-fd-group-ok #t)))
+ 

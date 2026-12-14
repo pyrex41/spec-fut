@@ -6,7 +6,7 @@ scratch tree, and q-mutants must then go red.
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -323,7 +323,7 @@
+@@ -337,7 +337,7 @@
      [(list (app op-sym (and o (or 'row< 'row>))) (? pair? as) (? pair? bs)) (ev (row-expand o as bs))]
      [ref (resolve-val ref)]))
  

@@ -98,7 +98,7 @@
          dml-where
          q-dml
          q-tx q-tx-locks q-identity-sync
-         order-spec order-before? row-expand)
+         order-spec order-before? row-expand group-cols)
 
 (current-bitwidth #f)
 
@@ -210,13 +210,27 @@
      (values idx (struct-copy q-col c [check #f] [pk? #f]))]
     [_ (error 'q-core "invalid project item: ~s" item)]))
 
+;; G2-25′: the columns of (group KEYS DEPS AGGS rel) over rel's columns: the keys, the dependent
+;; columns, then one per aggregate (count, count-col: int NOT NULL; sum: int; min, max: the column's
+;; type; sum/min/max NOT NULL only over a NOT NULL column with keys, as a keyed group is never empty).
+(define (group-cols keys deps aggs cols)
+  (define (col n) (let-values ([(_ c) (col-index-and-spec cols n)]) (struct-copy q-col c [check #f] [pk? #f])))
+  (append (map col keys) (map col deps)
+          (for/list ([a aggs])
+            (match-define (list name (list (app op-sym fn) c ...)) a)
+            (define sc (and (pair? c) (col (car c))))
+            (define pii (if (and sc (col-has-tag? sc "pii")) '("pii") '()))
+            (if (memq fn '(count count-col))
+                (q-col name 'int #t pii #f #f '())
+                (q-col name (if (eq? fn 'sum) 'int (q-col-type sc)) (and (pair? keys) (q-col-not-null? sc)) pii #f #f '())))))
+
 (define (count-scans target q)
   (match q
     [(list (app op-sym 'scan) tbl) (if (equal? tbl target) 1 0)]
     [(list (app op-sym 'filter) _ rel) (count-scans target rel)]
     [(list (app op-sym 'project) _ rel) (count-scans target rel)]
     [(list (app op-sym 'distinct) rel) (count-scans target rel)]
-    [(list (app op-sym 'group-sum) _ _ _ rel) (count-scans target rel)]
+    [(list (app op-sym (or 'group-sum 'group)) _ _ _ rel) (count-scans target rel)]
     [(list (app op-sym (or 'join 'left-join)) lhs rhs _) (+ (count-scans target lhs) (count-scans target rhs))]
     [(list (app op-sym 'union-all) lhs rhs) (+ (count-scans target lhs) (count-scans target rhs))]
     [(list (app op-sym 'fixpoint) name base step)
@@ -422,6 +436,40 @@
                  (if (&& (> mi 0) (! seen?)) 1 0))))
        (define sum-tags (if (col-has-tag? scol "pii") '("pii") '()))
        (values out-rows (append key-specs (list (q-col alias 'int #t sum-tags #f #f '()))))]
+      ;; G2-25′ aggregates: one row per key_c class of KEYS showing class-rep, or exactly one row when
+      ;; KEYS is empty (even over no rows); a DEPS column shows the row's own value (q-rules fd-group
+      ;; admits only columns the keys determine). count sums the live multiplicities; count-col, sum,
+      ;; min and max read the live non-NULL values only, and sum/min/max are NULL when there are none.
+      ;; min/max order by le_c (q-rules rejects them on an enum).
+      [(list (app op-sym 'group) keys deps aggs rel)
+       (define-values (rows cols) (go rel cur-db cur-schema))
+       (define (idx n) (let-values ([(i _) (col-index-and-spec cols n)]) i))
+       (define kis (map idx keys))
+       (define types (for/list ([i kis]) (q-col-type (list-ref cols i))))
+       (define (key-of r) (for/list ([i kis]) (list-ref (krow-tuple r) i)))
+       (define (agg a ms)
+         (match-define (list _ (list (app op-sym fn) c ...)) a)
+         (define vi (and (pair? c) (idx (car c))))
+         (define t (and vi (q-col-type (list-ref cols vi))))
+         (for/fold ([acc (if (memq fn '(count count-col)) 0 'null)]) ([r rows] [m ms])
+           (define v (if vi (list-ref (krow-tuple r) vi) 0))
+           (define live (&& (> m 0) (! (sql-null? v))))
+           (case fn
+             [(count) (+ acc m)]
+             [(count-col) (+ acc (if live m 0))]
+             [(sum) (if live (+ (if (sql-null? acc) 0 acc) (* m v)) acc)]
+             [else (if live (if (sql-null? acc) v (if (if (eq? fn 'min) ((qdom-le D) v acc t) ((qdom-le D) acc v t)) v acc)) acc)])))
+       (values
+        (if (null? keys)
+            (list (krow (for/list ([a aggs]) (agg a (map krow-mult rows))) 1))
+            (for/list ([ri rows] [i (in-naturals)])
+              (define (same? rj) (tuple-equal? D (key-of rj) (key-of ri) types))
+              (define seen? (for/fold ([acc #f]) ([rj (take rows i)]) (|| acc (&& (> (krow-mult rj) 0) (same? rj)))))
+              (krow (append (class-rep (qdom-le D) (qdom-key= D) (map (lambda (r) (krow (key-of r) (krow-mult r))) rows) i types)
+                            (for/list ([d deps]) (list-ref (krow-tuple ri) (idx d)))
+                            (for/list ([a aggs]) (agg a (for/list ([rj rows]) (if (same? rj) (krow-mult rj) 0)))))
+                    (if (&& (> (krow-mult ri) 0) (! seen?)) 1 0))))
+        (group-cols keys deps aggs cols))]
       [(list (app op-sym 'union-all) lhs rhs)
        (define-values (lrows lcols) (go lhs cur-db cur-schema))
        (define-values (rrows _rcols) (go rhs cur-db cur-schema))
