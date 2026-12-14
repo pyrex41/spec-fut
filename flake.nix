@@ -183,6 +183,9 @@
         # q-core/q-interp/q-schema, so q-rules.rkt and its local requires are in the fileset.
         ./compiler/q-rules.rkt ./compiler/q-core.rkt ./compiler/q-interp.rkt ./compiler/q-dom.rkt
         ./compiler/q-schema.rkt ./compiler/store-schema.rkt ./compiler/sequent.rkt ./compiler/vc-scope.rkt
+        # G2-24′: q-rules' keyset lemma reads q-render's keyset-pred, so q-render.rkt and its local
+        # requires (coll-pg.rkt, the class table sql-classes.rktd) are in the fileset.
+        ./compiler/q-render.rkt ./compiler/coll-pg.rkt ./compiler/sql-classes.rktd
         # G2S-03b stage b-eff: suite eff judges each twin with effect-sig (sir->ports,
         # check-port-records) and protocol-rules' check-protocol (G2-29, in-process) and extracts
         # their rejection sites; their local requires (kir-sig, diagnostics, sequent) are above.
