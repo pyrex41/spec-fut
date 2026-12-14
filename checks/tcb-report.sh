@@ -332,13 +332,14 @@
 # (and QM-35 on q-dom.rkt). Stacked on G2-26′ (f7fafb2): TCB-Q 1759 -> 1874 (+115, 6.5%, under the 25%
 # ratchet and TCB-Q <= 2000); TCB-K does not move.
 # G2-39′ (G2-DAG-PG row G2-39′): transaction semantics on PG. Trusted-q growth is q-interp.rkt's
-# identity counter (a draw on every attempt, kept on rollback), column defaults, the per-statement
-# db_clock, changed-rows `affected` with last-id, update-dirty and touch (A7, C6, C7, C19). q-render
+# identity counter (a draw on every attempt, kept on rollback and at an op savepoint's rollback-to),
+# column defaults, the per-statement db_clock, changed-rows `affected` with last-id, update-dirty
+# and touch (A7, C6, C7, C19); q-tx-locks carries them (q-tx is its lock-free projection). q-render
 # (checked, unchanged row) gains identity/default DDL, setval, the separate identity draw, the
 # changed-rows wrapper and the dialect record's isolation; q-rules (support-q) applies its DML
 # judgments to update-dirty. New mutants QM-41, QM-42 (q-interp), QM-49 and PGI-1 (q-render) are
 # killed by checks/check-postgres.sh on the transaction corpus checks/qtx/*.json (`out`), run by the
-# same untrusted harness checks/qstrict.rkt. TCB-Q 1636 -> 1693 (+57, 3.5%; ratchet 25%, cap 2000).
+# same untrusted harness checks/qstrict.rkt. TCB-Q 1661 -> 1719 (+58, 3.5%; ratchet 25%, cap 2000).
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
