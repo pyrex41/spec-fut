@@ -207,6 +207,14 @@
 # SQL/savepoint/emit tokens). The EM must-fail runner checks/check-em-mutants.sh is `untrusted`;
 # its test module compiler/test-fixtures/effect-sig-test.rkt and the sample ports
 # compiler/test-fixtures/ports-sample.{json,g2s.shen} are test input (`out`).
+# G2-34 (G2-DAG row G2-34 [CRITIC-PATCH C4]; G2-DAG-PG KEEP): compiler/lang/op-elab.rkt is
+# `support` (new, baseline 0): the op elaborator (statement list -> op machine) and its static
+# judgments (scope, error cases, port calls, EM-03 at the use site, the emit-token <-> request-slot
+# link, the dry-run commit -> rollback rewrite, the sql-snapshot judgment, err-cooccur through
+# q-rules), judged over every flag valuation. It interprets nothing and no trusted module requires
+# it. q-rules.rkt (support-q) gains err-cooccur (QM-19, killed by the q-rules units in q-mutants).
+# QM-48, EM-03op, OE-SLOT1 and OE-DRY1 (op-elab.rkt) are killed by its unit tests in
+# check-em-mutants.sh. TCB-K and TCB-Q do not move.
 # G2S-11 (G2S-DAG row G2S-11): specs/c7-shaped.g2s.shen is the first `spec-source` row (the
 # synthetic C7 module; evidence input, never counted). The language examples' controls,
 # lang/shen/kx/doc/controls.rktd, and the C5 example lang/shen/kx/doc/c5-list.g2s.shen are test
@@ -472,6 +480,7 @@ support compiler/diagnostics.rkt 36
 support compiler/vc-scope.rkt 6
 support compiler/kir-contracts.rkt 0
 support compiler/effect-sig.rkt 0
+support compiler/lang/op-elab.rkt 0
 support compiler/lang/g2s-table.rkt 0
 support compiler/lang/g2s-coverage.rkt 0
 support compiler/lang/g2s-gen.rkt 0

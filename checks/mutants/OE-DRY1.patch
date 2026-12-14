@@ -1,0 +1,16 @@
+OE-DRY1 (G2-DAG row G2-34; G2-DESIGN §5.2 item 5; the G2-29 advisory): the dry-run commit -> rollback
+rewrite dropped (compiler/lang/op-elab.rkt: on dry = 1 the op transaction still commits). Caught by
+op-elab's unit test "OE-DRY1: ..." (an executed post_commit emit after a dry-run commit). Run by
+checks/check-em-mutants.sh (signature OE-DRY1).
+
+--- a/compiler/lang/op-elab.rkt
++++ b/compiler/lang/op-elab.rkt
+@@ -295,7 +295,7 @@
+        (define t (format "tx~a" txn))
+        (define inner (struct-copy ctx c [stack (cons t (ctx-stack c))] [optx (add1 (ctx-optx c))] [envs (remove-duplicates (append es (ctx-envs c)))]))
+        ;; G2-DESIGN §5.2 item 5: under dry-run every sql-commit is rewritten to sql-rollback
+-       (define close (if (= (ctx-dry c) 1)
++       (define close (if #f
+                          (new! 'req (list 'Rollback t) (list (list 'sql-rollback t)) (list (cons 'ok k)) (ctx-stack inner))
+                          (new! 'req (list 'Commit t) (list (list 'sql-commit t)) (list (cons 'ok k)) (ctx-stack inner))))
+        (define body (el (tx-body s) env inner close))

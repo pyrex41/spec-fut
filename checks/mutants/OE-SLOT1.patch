@@ -1,0 +1,16 @@
+OE-SLOT1 (G2-DAG row G2-34; the G2-29 advisory on protocol-rules.rkt:80): the emit-token <->
+request-slot link disabled (compiler/lang/op-elab.rkt: check-slot-link judges no row). Caught by op-elab's
+unit tests "OE-SLOT1: ..." (an emit token without its request, a request without its token). Run by
+checks/check-em-mutants.sh (signature OE-SLOT1).
+
+--- a/compiler/lang/op-elab.rkt
++++ b/compiler/lang/op-elab.rkt
+@@ -389,7 +389,7 @@
+ ;; In every row, the emit tokens are exactly the row's request when it is a request-kind port op:
+ ;; one (emit p o _) on a (Port p o) request of an append/enqueue/http_out port, none elsewhere.
+ (define (check-slot-link m d)
+-  (for ([(pc n) (machine-nodes m)])
++  (for ([(pc n) (in-hash (hasheq))])
+     (define emits (filter (lambda (t) (eq? (car t) 'emit)) (node-tokens n)))
+     (define want
+       (match (node-req n)

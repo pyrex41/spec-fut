@@ -1,0 +1,16 @@
+QM-19 (G2-DAG row G2-34; G2-DESIGN §3.6, §6.4): the err-cooccur judgment accepts two co-occurring
+SQL error classes mapped to different responses (compiler/q-rules.rkt: only three or more distinct
+responses are rejected). Caught by the q-rules unit "QM-19 err-cooccur rejects co-occurring classes
+mapped to different responses". Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-19).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -1216,7 +1216,7 @@
+          (unless (assoc c mapping)
+            (reject-cooccur stmt (format "SQL error class ~a of ~a maps to no response" c stmt))))
+        (define rs (remove-duplicates (for/list ([c classes]) (cdr (assoc c mapping)))))
+-       (when (> (length rs) 1)
++       (when (> (length rs) 2)
+          (reject-cooccur stmt (format "co-occurring SQL error classes ~a of ~a map to different responses ~a"
+                                       classes stmt rs)))
+        (term 'err-cooccur-ok #t)))

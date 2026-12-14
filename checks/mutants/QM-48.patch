@@ -1,0 +1,16 @@
+QM-48 (G2-DAG row G2-39 -> G2-34; Critic C4): the sql-snapshot judgment disabled (compiler/lang/op-elab.rkt:
+a lock after the transaction's read view is accepted without legacy-snapshot). Caught by op-elab's unit
+tests whose messages start "QM-48:" (c7-shaped without its legacy-snapshot form; a dry = 0 read-first
+order). Run by checks/check-em-mutants.sh (signature QM-48).
+
+--- a/compiler/lang/op-elab.rkt
++++ b/compiler/lang/op-elab.rkt
+@@ -449,7 +449,7 @@
+               (define req (node-req n))
+               (define read? (eq? (car req) 'Query))
+               (define place? (and read? (pair? stack) (not snap)))
+-              (when (and (eq? (car req) 'Lock) snap (not (and legacy-dry? (= dry 1))))
++              (when (and (eq? (car req) 'Lock) snap #f)
+                 (reject "sql-snapshot"
+                         "~a: lock ~a follows the transaction's read view (sql-snapshot at the first in-transaction read) on a dry=~a path, and no legacy-snapshot declares it (C4)"
+                         (machine-op m) (cadr req) dry))

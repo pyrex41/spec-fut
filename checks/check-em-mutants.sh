@@ -29,11 +29,16 @@
 #   EM-08       effect-sig.rkt         EM-08  missing delivery accepted
 #   EM-09       effect-sig.rkt         EM-09  consume_decide as an input word accepted
 #   EM-10       effect-sig.rkt         EM-10  execute with a post_commit-only phase accepted
+#   (G2-34: op-elab.rkt's tests join the catchers; G2-DAG row G2-34, G2-29 advisories)
+#   QM-48       lang/op-elab.rkt       QM-48  a lock after the read view accepted without legacy-snapshot
+#   EM-03op     lang/op-elab.rkt       EM-03  a let-port on an append port (its result feeds a guard) accepted
+#   OE-SLOT1    lang/op-elab.rkt       OE-SLOT1  an emit token without its request slot (or the reverse) accepted
+#   OE-DRY1     lang/op-elab.rkt       OE-DRY1   the dry-run commit -> rollback rewrite dropped
 set -u
 SRC=$(pwd)
 PER_TIMEOUT=900
-MODS="compiler/effect-sig.rkt compiler/protocol-rules.rkt compiler/test-fixtures/effect-sig-test.rkt"
-MUTANTS="EM-01:EM-01 EM-07:EM-07 EM-LP1-rkt:EM-LP1 EM-02:EM-02 EM-03:EM-03 EM-04:EM-04 EM-05:EM-05 EM-06:EM-06 EM-08:EM-08 EM-09:EM-09 EM-10:EM-10"
+MODS="compiler/effect-sig.rkt compiler/protocol-rules.rkt compiler/test-fixtures/effect-sig-test.rkt compiler/lang/op-elab.rkt"
+MUTANTS="EM-01:EM-01 EM-07:EM-07 EM-LP1-rkt:EM-LP1 EM-02:EM-02 EM-03:EM-03 EM-04:EM-04 EM-05:EM-05 EM-06:EM-06 EM-08:EM-08 EM-09:EM-09 EM-10:EM-10 QM-48:QM-48 EM-03op:EM-03 OE-SLOT1:OE-SLOT1 OE-DRY1:OE-DRY1"
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/em-mutants.XXXXXX") || exit 2
 trap 'chmod -R u+w "$W" 2>/dev/null; rm -rf "$W"' EXIT
@@ -105,4 +110,4 @@ else
   cat "$W/r-emnoop"; echo "em-mutants: the emnoop canary did not run clean (r=$r)" >&2; fail=1
 fi
 if [ $fail -ne 0 ]; then echo "FAIL em-mutants" >&2; exit 1; fi
-echo "PASS em-mutants: 11 EM mutants KILLED, emnoop NOT KILLED"
+echo "PASS em-mutants: 11 EM mutants and 4 op-elab mutants (QM-48, EM-03op, OE-SLOT1, OE-DRY1) KILLED, emnoop NOT KILLED"

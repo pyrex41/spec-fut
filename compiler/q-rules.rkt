@@ -1351,3 +1351,53 @@
     (check-equal? (grule `(fixpoint "fx" (project ("id") ,AT) (group ("id") () (("n" (count))) (scan "fx"))) TP as) "schema-check")
     (check-equal? (grule `(limit 5 (order-by (("project_id" "asc")) (group ("project_id") () (("n" (count))) ,AT))) TP as) 'pass)
     (check-equal? (grule `(limit 5 (order-by (("n" "asc")) (group ("project_id") () (("n" (count))) ,AT))) TP as) "limit-needs-total-order")))
+
+;; ---------------------------------------------------------------------------
+;; Rule:Err-Cooccur (G2-34; G2-DESIGN §3.6 "Static rule err-cooccur", §6.4 QM-19; DSL-KERNEL
+;; `sql-errors`). A DML statement evaluates to Ok or to SqlErr(S), S the non-empty SET of violated
+;; preconditions; which class the engine reports when |S| > 1 is not modelled. So the op's mapping
+;; (class -> response) must give one response for every reachable S with |S| > 1. `classes` is the
+;; statement's reachable class set (the caller derives it from the columns the statement writes,
+;; unless a type-level fact excludes a class; G2-34 op-elab); any two of them may co-occur, so the
+;; rule is: every reachable class is mapped, and when two or more are reachable they all map to the
+;; same response. `mapping` is an alist class -> response (an error name). The judgment is
+;; support-q, like the DML judgments above; op-elab is its caller.
+;; ---------------------------------------------------------------------------
+(define (reject-cooccur stmt msg)
+  (parameterize ([current-stage "dml-sequent"] [current-rule "err-cooccur"] [current-expr (~s stmt)])
+    (raise-diagnostic msg)))
+
+(define-rule (err-cooccur-rule G recur) (list 'err-cooccur stmt classes mapping) ()
+  => (begin
+       (for ([c classes])
+         (unless (assoc c mapping)
+           (reject-cooccur stmt (format "SQL error class ~a of ~a maps to no response" c stmt))))
+       (define rs (remove-duplicates (for/list ([c classes]) (cdr (assoc c mapping)))))
+       (when (> (length rs) 1)
+         (reject-cooccur stmt (format "co-occurring SQL error classes ~a of ~a map to different responses ~a"
+                                      classes stmt rs)))
+       (term 'err-cooccur-ok #t)))
+
+(define derive-err-cooccur (make-judgment (list err-cooccur-rule)))
+
+;; -> #t, or a diagnostic (stage dml-sequent, rule err-cooccur)
+(define (err-cooccur stmt classes mapping)
+  (term-value (expect (derive-err-cooccur #t (list 'err-cooccur stmt classes mapping) 4) 'err-cooccur-ok)))
+(provide err-cooccur)
+
+(module+ test
+  (define (cooccur-rule-of classes mapping)
+    (with-handlers ([exn:diagnostic? (lambda (e) (hash-ref (exn:diagnostic-payload e) 'rule))])
+      (err-cooccur 'ins classes mapping)
+      'pass))
+  ;; QM-19: a handler mapping too-long and not-null to different responses is rejected.
+  (test-case "QM-19 err-cooccur rejects co-occurring classes mapped to different responses"
+    (check-equal? (cooccur-rule-of '(too-long not-null) '((too-long . validation) (not-null . db-rejected))) "err-cooccur")
+    (check-equal? (cooccur-rule-of '(dup-key too-long not-null) '((dup-key . db-rejected) (too-long . db-rejected) (not-null . lock-busy)))
+                  "err-cooccur"))
+  (test-case "QM-19 twin: one response for every reachable class, or a single class, passes"
+    (check-equal? (cooccur-rule-of '(too-long not-null) '((too-long . db-rejected) (not-null . db-rejected) (dup-key . validation))) 'pass)
+    (check-equal? (cooccur-rule-of '(too-long) '((too-long . validation) (not-null . db-rejected))) 'pass)
+    (check-equal? (cooccur-rule-of '() '()) 'pass))
+  (test-case "err-cooccur: a reachable class with no response is rejected"
+    (check-equal? (cooccur-rule-of '(too-long fk-missing) '((too-long . db-rejected))) "err-cooccur")))
