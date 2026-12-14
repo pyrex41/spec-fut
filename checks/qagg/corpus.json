@@ -657,6 +657,126 @@
      30
     ]
    ]
+  ],
+  [
+   "left_scan_pk_dep",
+   [
+    [
+     "tenant_id",
+     "int",
+     10
+    ]
+   ]
+  ],
+  [
+   "left_scan_pk_dep",
+   [
+    [
+     "tenant_id",
+     "int",
+     20
+    ]
+   ]
+  ],
+  [
+   "left_scan_pk_dep",
+   [
+    [
+     "tenant_id",
+     "int",
+     30
+    ]
+   ]
+  ],
+  [
+   "left_group_dep",
+   [
+    [
+     "tenant_id",
+     "int",
+     10
+    ]
+   ]
+  ],
+  [
+   "left_group_dep",
+   [
+    [
+     "tenant_id",
+     "int",
+     20
+    ]
+   ]
+  ],
+  [
+   "left_group_dep",
+   [
+    [
+     "tenant_id",
+     "int",
+     30
+    ]
+   ]
+  ],
+  [
+   "left_nokeys_max",
+   [
+    [
+     "tenant_id",
+     "int",
+     10
+    ]
+   ]
+  ],
+  [
+   "left_nokeys_max",
+   [
+    [
+     "tenant_id",
+     "int",
+     20
+    ]
+   ]
+  ],
+  [
+   "left_nokeys_max",
+   [
+    [
+     "tenant_id",
+     "int",
+     30
+    ]
+   ]
+  ],
+  [
+   "left_nullkey_max",
+   [
+    [
+     "tenant_id",
+     "int",
+     10
+    ]
+   ]
+  ],
+  [
+   "left_nullkey_max",
+   [
+    [
+     "tenant_id",
+     "int",
+     20
+    ]
+   ]
+  ],
+  [
+   "left_nullkey_max",
+   [
+    [
+     "tenant_id",
+     "int",
+     30
+    ]
+   ]
   ]
  ],
  "must_reject": [
@@ -838,23 +958,211 @@
      ]
     ]
    ]
+  },
+  {
+   "name": "loose_left_nokeys",
+   "control": "QM-24",
+   "rule": "fd-group",
+   "params": [
+    [
+     "tenant_id",
+     "int"
+    ]
+   ],
+   "spec": [
+    "group",
+    [
+     "label"
+    ],
+    [
+     "n"
+    ],
+    [
+     [
+      "c",
+      [
+       "count"
+      ]
+     ]
+    ],
+    [
+     "left-join",
+     [
+      "filter",
+      [
+       "=",
+       "tenant_id",
+       [
+        "param",
+        "tenant_id",
+        "int"
+       ]
+      ],
+      [
+       "scan",
+       "issue"
+      ]
+     ],
+     [
+      "group",
+      [],
+      [],
+      [
+       [
+        "n",
+        [
+         "count"
+        ]
+       ]
+      ],
+      [
+       "filter",
+       [
+        "=",
+        "project_id",
+        3
+       ],
+       [
+        "filter",
+        [
+         "=",
+         "tenant_id",
+         [
+          "param",
+          "tenant_id",
+          "int"
+         ]
+        ],
+        [
+         "scan",
+         "issue"
+        ]
+       ]
+      ]
+     ],
+     [
+      "=",
+      [
+       "col",
+       "l",
+       "project_id"
+      ],
+      [
+       "col",
+       "r",
+       "n"
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "loose_left_nullkey",
+   "control": "QM-24",
+   "rule": "fd-group",
+   "params": [
+    [
+     "tenant_id",
+     "int"
+    ]
+   ],
+   "spec": [
+    "group",
+    [
+     "label"
+    ],
+    [
+     "n"
+    ],
+    [
+     [
+      "c",
+      [
+       "count"
+      ]
+     ]
+    ],
+    [
+     "left-join",
+     [
+      "filter",
+      [
+       "=",
+       "tenant_id",
+       [
+        "param",
+        "tenant_id",
+        "int"
+       ]
+      ],
+      [
+       "scan",
+       "project"
+      ]
+     ],
+     [
+      "group",
+      [
+       "label"
+      ],
+      [],
+      [
+       [
+        "n",
+        [
+         "count"
+        ]
+       ]
+      ],
+      [
+       "filter",
+       [
+        "=",
+        "tenant_id",
+        [
+         "param",
+         "tenant_id",
+         "int"
+        ]
+       ],
+       [
+        "scan",
+        "issue"
+       ]
+      ]
+     ],
+     [
+      "=",
+      [
+       "col",
+       "l",
+       "id"
+      ],
+      [
+       "col",
+       "r",
+       "n"
+      ]
+     ]
+    ]
+   ]
   }
  ],
  "hand_pg": [
   {
    "name": "loose_label",
    "sqlstate": "42803",
-   "sql": "SELECT project_id, label, COUNT(*) AS n FROM issue GROUP BY project_id"
+   "sql": "SELECT project_id, label, COUNT(*) AS n FROM issue WHERE tenant_id = 10 GROUP BY project_id"
   },
   {
    "name": "loose_join_left",
    "sqlstate": "42803",
-   "sql": "SELECT p.id AS r_id, i.label, COUNT(*) AS n FROM issue AS i INNER JOIN project AS p ON i.project_id = p.id GROUP BY p.id"
+   "sql": "SELECT p.id AS r_id, i.label, COUNT(*) AS n FROM issue AS i INNER JOIN project AS p ON i.project_id = p.id WHERE i.tenant_id = 10 GROUP BY p.id"
   },
   {
    "name": "pk_twin",
    "sqlstate": "00000",
-   "sql": "SELECT id, label, COUNT(*) AS n FROM issue GROUP BY id"
+   "sql": "SELECT id, label, COUNT(*) AS n FROM issue WHERE tenant_id = 10 GROUP BY id"
   }
  ]
 }

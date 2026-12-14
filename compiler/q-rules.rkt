@@ -486,9 +486,11 @@
 ;; Functional dependencies of q's result, (LHS . RHS) column-name lists: a scan's primary key
 ;; determines every column (a PK is NOT NULL and unique under key_c, so key_c-equal PK values are one
 ;; row); filter and distinct keep q's; project keeps those whose LHS it keeps (renamed; RHS cut to
-;; what it keeps); a join, inner or left, keeps both sides' (the right side renamed; a NULL-extended
-;; row is NULL across the right side, so its FDs still hold); a group's keys determine its output.
-;; Anything else (union-all, fixpoint) has none.
+;; what it keeps); an inner join keeps both sides' (the right side renamed); a left join keeps the
+;; left side's and only those right-side FDs whose LHS is non-empty and NOT NULL in every real right
+;; row (a NULL-extended row is NULL across the right side, so its LHS is NULL there and in no real
+;; row: the two never meet; an empty or nullable LHS would equate them); a group's keys determine its
+;; output. Anything else (union-all, fixpoint) has none.
 (define (fds q sch params)
   (match q
     [(list (app op-sym 'scan) t)
@@ -501,13 +503,18 @@
      (define (rn ns) (append* (for*/list ([n ns] [p ren] #:when (equal? (car p) n)) (list (cdr p)))))
      (filter-map (lambda (fd) (and (andmap (lambda (n) (assoc n ren)) (car fd)) (cons (rn (car fd)) (rn (cdr fd)))))
                  (fds rel sch params))]
-    [(list (app op-sym (or 'join 'left-join)) l r _)
+    [(list (app op-sym (and k (or 'join 'left-join))) l r _)
      (define lcols (infer-q-schema l sch params))
      (define rcols (infer-q-schema r sch params))
      (define rname (for/hash ([c rcols] [o (drop (join-output-cols lcols rcols) (length lcols))])
                      (values (q-col-name c) (q-col-name o))))
      (define (rn ns) (map (lambda (n) (hash-ref rname n)) ns))
-     (append (fds l sch params) (for/list ([fd (fds r sch params)]) (cons (rn (car fd)) (rn (cdr fd)))))]
+     (define (survives? lhs)
+       (or (eq? k 'join)
+           (and (pair? lhs)
+                (for/and ([n lhs]) (for/or ([c rcols]) (and (equal? (q-col-name c) n) (q-col-not-null? c)))))))
+     (append (fds l sch params)
+             (for/list ([fd (fds r sch params)] #:when (survives? (car fd))) (cons (rn (car fd)) (rn (cdr fd)))))]
     [(list (app op-sym (or 'group-sum 'group)) keys _ _ _) (list (cons keys (map q-col-name (infer-q-schema q sch params))))]
     [_ '()]))
 
@@ -1297,7 +1304,15 @@
     (check-equal? (grule `(group () ("x") (("n" (count))) (group () () (("x" (count))) ,AT)) TP as) "schema-check")
     ;; a projection that drops the key keeps no dependency; a union has none
     (check-equal? (grule `(group ("label") ("kind") (("n" (count))) (project ("label" "kind") ,AT)) TP as) "fd-group")
-    (check-equal? (grule `(group ("id") ("label") (("n" (count))) (union-all ,AT ,AT)) TP as) "fd-group"))
+    (check-equal? (grule `(group ("id") ("label") (("n" (count))) (union-all ,AT ,AT)) TP as) "fd-group")
+    ;; on the NULL-extended side of a left join an FD survives only with a non-empty NOT NULL LHS: a
+    ;; keyless group's empty LHS and a nullable group key would put real rows and NULL-extended rows
+    ;; in one group with different dependent values (q-render's GROUP BY on DEPS would split it)
+    (check-equal? (grule `(group ("label") ("n") (("c" (count))) (left-join ,AT (group () () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "n")))) TP as) "fd-group")
+    (check-equal? (grule `(group ("label") ("n") (("c" (count))) (left-join ,APT (group ("label") () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "n")))) TP as) "fd-group")
+    (check-equal? (grule `(group ("r_label" "r_kind") ("n") (("c" (count))) (left-join ,AT (group ("label" "kind") () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "n")))) TP as) "fd-group")
+    ;; a right-side left join's own right side is nullable in its output: its PK FD does not survive another left join
+    (check-equal? (grule `(group ("id" "r_id") ("label") (("c" (count))) (left-join ,APT (left-join ,APT ,AT (= (col "r" "project_id") (col "l" "id"))) (= (col "l" "id") (col "r" "id")))) TP as) "fd-group"))
   (test-case "QM-24 the must_reject entries of checks/qagg are rejected by their named rules (fd-group; schema-check with no keys); each 42803 hand_pg entry is one of them"
     (define c (call-with-input-file qagg-corpus read-json))
     (check-true (pair? (hash-ref c 'must_reject)))
@@ -1312,7 +1327,13 @@
     (check-equal? (grule `(group ("r_id") ("name" "cx") (("n" (count))) ,AJ) TP as) 'pass)
     (check-equal? (grule `(group ("pid") ("nm") (("n" (count))) (project ((as "r_id" "pid") (as "name" "nm")) ,AJ)) TP as) 'pass)
     (check-equal? (grule `(group ("id") ("name") (("i" (count-col "r_id"))) (left-join ,APT ,AT (= (col "r" "project_id") (col "l" "id")))) TP as) 'pass)
-    (check-equal? (grule `(group ("project_id") ("n") (("m" (max "n"))) (group ("project_id") () (("n" (count))) ,AT)) TP as) 'pass))
+    (check-equal? (grule `(group ("project_id") ("n") (("m" (max "n"))) (group ("project_id") () (("n" (count))) ,AT)) TP as) 'pass)
+    ;; left join: a right-side FD with a NOT NULL LHS survives (a scan's PK; a group keyed on a NOT NULL column)
+    (check-equal? (grule `(group ("id" "r_id") ("name" "label") (("c" (count))) (left-join ,APT ,AT (= (col "r" "project_id") (col "l" "id")))) TP as) 'pass)
+    (check-equal? (grule `(group ("id" "project_id") ("name" "n") (("c" (count))) (left-join ,APT (group ("project_id") () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "project_id")))) TP as) 'pass)
+    ;; the rejected left-join forms written with an aggregate over the dependent column are accepted
+    (check-equal? (grule `(group ("label") () (("c" (count)) ("m" (max "n"))) (left-join ,AT (group () () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "n")))) TP as) 'pass)
+    (check-equal? (grule `(group ("label") () (("c" (count)) ("m" (max "n"))) (left-join ,APT (group ("label") () (("n" (count))) ,AT) (= (col "l" "id") (col "r" "n")))) TP as) 'pass))
   (test-case "QM-36 min/max over an enum column are rejected by enum-agg-order"
     (check-equal? (grule `(group () () (("m" (max "prio"))) ,TT) TP gps) "enum-agg-order")
     (check-equal? (grule `(group ("id") () (("m" (min "prio"))) ,TT) TP gps) "enum-agg-order"))

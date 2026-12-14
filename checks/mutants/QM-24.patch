@@ -5,7 +5,7 @@ PostgreSQL refuses). Run by checks/check-q-mutants.sh (catcher `rules`, signatur
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -541,7 +541,7 @@
+@@ -548,7 +548,7 @@
         (for ([g (group-nodes ast schema params)])
           (match-define (cons (list _ keys deps _ rel) sch) g)
           (define d (fd-closure keys (fds rel sch params)))

@@ -5,7 +5,7 @@ enum-agg-order). Caught by the q-rules units "QM-36 ...". Run by checks/check-q-
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -558,7 +558,7 @@
+@@ -565,7 +565,7 @@
             (match a
               [(list _ (list (app op-sym (and fn (or 'min 'max))) c))
                (define-values (_i sc) (col-index-and-spec cols c))
