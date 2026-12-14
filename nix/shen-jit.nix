@@ -4,7 +4,7 @@
 # build (no curl, unlike shen-jit's tools/ci-deps.sh).
 #   1. kernel  ShenOSKernel-43.7.tar.gz, sha256 55911dd9...e487 (= shen-jit tools/ci-deps.sh
 #              KERNEL_SHA256 at 02c7dd31).
-#   2. source  tizoc/shen-jit at 02c7dd31ff9402c1e00f6bd2823bca591d5ddbb5 ("Release 0.12").
+#   2. source  tizoc/shen-jit at 9cde2bf541821cd09d3f0354a3f4a74f80798c62 ("Release 0.12").
 #   3. seed    route (a): the 0.12 release asset shen-jit-0.12.tar.gz (`make dist`), sha256
 #              71a895cb...59d5. Only its generated/ tree is used: it is copied into the git source,
 #              and `make check-generated` compares it against the SOURCE's generated.sha256, so a
@@ -35,12 +35,12 @@ let
   src = pkgs.fetchFromGitHub {
     owner = "tizoc";
     repo = "shen-jit";
-    rev = "02c7dd31ff9402c1e00f6bd2823bca591d5ddbb5";
-    hash = "sha256-91m0hTOAY/PaiTC/PwQZ3EVBog4YOQTYOhjqOOXNYI4=";
+    rev = "9cde2bf541821cd09d3f0354a3f4a74f80798c62";
+    hash = "sha256-f3uEKUlDI0ETIIdC3YeBTicAKCbfekdOIhQLLKLRVXk=";
   };
   seed = pkgs.fetchurl {
-    url = "https://github.com/tizoc/shen-jit/releases/download/v0.12/shen-jit-0.12.tar.gz";
-    sha256 = "71a895cbebb821413b6f016881bdb7edd69b42735a11b4f30d11a185b0de59d5";
+    url = "https://github.com/tizoc/shen-jit/releases/download/v0.16/shen-jit-0.16.tar.gz";
+    sha256 = "c346ec8ac32cd1dff096ddcb67cc1788f79529fd503faed416d71ecbf0c1e7fd";
   };
   kernel = pkgs.runCommand "shen-kernel-${kernelVersion}" { nativeBuildInputs = [ pkgs.coreutils pkgs.gnutar pkgs.gzip ]; } ''
     mkdir -p $out
@@ -57,7 +57,7 @@ let
   '';
   shen-jit = pkgs.stdenv.mkDerivation {
     pname = "shen-jit";
-    version = "0.12-kernel-${kernelVersion}";
+    version = "0.16-kernel-${kernelVersion}";
     inherit src;
     nativeBuildInputs = [ pkgs.coreutils pkgs.gnutar pkgs.gzip pkgs.gnumake ];
     dontConfigure = true;

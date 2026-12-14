@@ -10,7 +10,7 @@
 #      the seed); lib/thorn/THORN20.shen sha256 = ddc35784...3f9e3a (full hash below).
 #   2. seed: the manifest the build computed (`make check-generated`) equals the source's
 #      generated.sha256, and the build log says so.
-#   3. binaries: `(version)` = "43.7" and `(port)` = "0.12" from both shen-jit and
+#   3. binaries: `(version)` = "43.7" and `(port)` = "0.16" from both shen-jit and
 #      shen-jit-stlib; their sha256 is printed (recorded in evidence, not pinned: a pinned
 #      binary hash would be a new golden).
 #   4. known behaviour of the 43.7 pin, asserted so that a kernel or port bump that changes it is
@@ -36,7 +36,7 @@ SJ=$SHEN_PKG/bin/shen-jit
 SJS=$SHEN_PKG/bin/shen-jit-stlib
 THORN_SHA256=ddc357841491be70ecea12739d96b4156c4573881ae4955616653e83663f9e3a
 KERNEL_VERSION=43.7
-PORT=0.12
+PORT=0.16
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fail=0
