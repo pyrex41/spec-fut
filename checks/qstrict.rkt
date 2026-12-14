@@ -23,6 +23,23 @@
 ;;                     a non-empty file)
 ;;     Exit 2 when a class of kind stmt has no case whose `class` it is (one row per class).
 ;;
+;;   With "suite": "tx" (G2-39′; checks/qtx/corpus.json) the corpus is the transaction-semantics
+;;   corpus instead: keys may declare per-table "defaults" (identity, db-clock, {"lit": s}); no class
+;;   coverage and no env rows. After the seed the identity sequences are set (render-pg-setval, and
+;;   q-identity-sync on the model). Every statement is rendered #:result?, and its expected
+;;   "RESULT i affected last-id @clock<i>" comes from q-interp. A case holds either
+;;     "txs"       transactions run one after another from the seed (the identity draw of a rolled
+;;                 back one stands), statements numbered across them; the runner sleeps 1 ms before
+;;                 each statement so that statement_timestamp() is distinct at microseconds; or
+;;     "sessions"  steps on session A (the runner's main one) and B (a second connection):
+;;                 [A begin|begin-rr|commit], [A isolation] (A's transaction_isolation: q-render's
+;;                 pg-isolation, or "repeatable read" after begin-rr), [s ask SQL ROWS] (rows given
+;;                 literally: an engine observation), [s on SQL], [B dml STMT] (autocommit, q-dml on
+;;                 the committed state) and [A dump TABLE]. The dump's expected rows are this
+;;                 harness's isolation model over the q-dml states: READ COMMITTED reads the state
+;;                 committed when the statement starts, REPEATABLE READ the state at A's first
+;;                 statement in the transaction (A itself never writes in a session case).
+;;
 ;;   racket checks/qstrict.rkt lock-render SCHEMA CORPUS S0-LOCK-TIMEOUT OUT-DIR   (G2-40′)
 ;;     CORPUS checks/qlock/corpus.json: keys, seed, lock templates (name id lo hi wait-ms) and cases;
 ;;     a case has `elsewhere` (keys session B holds for the whole case), `tx` (q-tx-locks steps) and
@@ -38,14 +55,19 @@
 ;;     Line by line: a runner line "STMT i err SQLSTATE CONSTRAINT" equals an expected
 ;;     "STMT i err S" when q-render's pg-error-class of (SQLSTATE, CONSTRAINT) is in S (PG's class
 ;;     in classes(S)); every other line must be equal (outcome, probe, post-state rows). Prints one
-;;     MISMATCH line per difference; exit 0 when all cases are equal, 1 otherwise.
+;;     MISMATCH line per difference; exit 0 when all cases are equal, 1 otherwise. Before comparing,
+;;     each got RESULT line's clock (statement_timestamp(), timestamptz text) becomes @clock<i>, as
+;;     does every dump cell equal to it (with or without its "+00"); two statements with one clock
+;;     value are a MISMATCH (db_clock is per statement).
 (require racket/list racket/string racket/port racket/file racket/match json
          "../compiler/q-import.rkt"
-         (only-in "../compiler/q-interp.rkt" dcol dtable dtable-name dtable-cols dcol-type q-dml q-tx q-tx-locks)
+         (only-in "../compiler/q-interp.rkt" dcol dtable dtable-name dtable-cols dcol-type q-dml q-tx q-tx-locks
+                  q-identity-sync)
          (only-in "../compiler/q-dom.rkt" Q-conc)
          (only-in "../compiler/q-rules.rkt" check-dml-policy)
          (only-in "../compiler/q-render.rkt" render-pg-typed-ddl render-pg-keys render-pg-dml render-pg-tx
-                  sql-class-table pg-error-class pg-lock-key render-lock-ddl render-pg-op pg-lock-release-all))
+                  render-pg-setval pg-isolation sql-class-table pg-error-class pg-lock-key render-lock-ddl
+                  render-pg-op pg-lock-release-all))
 
 (define (fail fmt . a) (eprintf "qstrict: ~a\n" (apply format fmt a)) (exit 2))
 
@@ -68,6 +90,7 @@
 (define (cell-text col v)
   (cond
     [(eq? v 'null) "\\N"]
+    [(and (pair? v) (eq? (car v) 'db-clock)) (format "@clock~a" (cadr v))]
     [else
      (match (dcol-type col)
        [(list 'decimal _ s _)
@@ -82,13 +105,19 @@
        [(list 'timestamp _) (string-append v "+00")]
        [_ (if (number? v) (number->string v) v)])]))
 
-(define (dump-lines schema db)
-  (append*
-   (for/list ([tb schema])
-     (cons (format "TABLE ~a" (dtable-name tb))
-           (sort (for/list ([r (hash-ref db (dtable-name tb) '())])
-                   (string-join (for/list ([c (dtable-cols tb)] [v r]) (cell-text c v)) "|"))
-                 string<?)))))
+(define (table-lines tb db)
+  (cons (format "TABLE ~a" (dtable-name tb))
+        (sort (for/list ([r (hash-ref db (dtable-name tb) '())])
+                (string-join (for/list ([c (dtable-cols tb)] [v r]) (cell-text c v)) "|"))
+              string<?)))
+(define (dump-lines schema db) (append* (for/list ([tb schema]) (table-lines tb db))))
+
+(define (json->sexp x)                      ; JSON defaults: "identity" | "db-clock" | {"lit": s}
+  (match x
+    ["identity" 'identity]
+    ["db-clock" 'db-clock]
+    [(hash-table ('lit (? string? v))) (list 'lit v)]
+    [_ (fail "unknown default ~s" x)]))
 
 (define (strict-schema schema-path keys)   ; -> (values imported-tables dtable-schema raw-type)
   (define bs (call-with-input-file schema-path port->bytes))
@@ -115,7 +144,9 @@
                       (imp-col-nullable? c) (imp-col-charset c)))
               (hash-ref k 'primary)
               (for/list ([u (hash-ref k 'unique)]) (cons (car u) (cadr u)))
-              (hash-ref k 'fks))))
+              (hash-ref k 'fks)
+              (sort (for/list ([(c d) (hash-ref k 'defaults (hash))]) (cons (symbol->string c) (json->sexp d)))
+                    string<? #:key car))))
   (values tables schema raw-type))
 
 (define (render schema-path corpus-path out)
@@ -129,20 +160,101 @@
   (define seed-db
     (for/fold ([db (hash)]) ([s seed])
       (define-values (r db2) (q-dml Q-conc schema db s))
-      (unless (eq? r 'ok) (fail "seed statement ~s gives ~s" s r))
+      (unless (eq? (car r) 'ok) (fail "seed statement ~s gives ~s" s r))
       db2))
+  (define tx-suite? (equal? (hash-ref cj 'suite "strict") "tx"))
+  (define seed-db* (q-identity-sync schema seed-db))
   (define all-tables (string-join (for/list ([tb schema]) (format "\"~a\"" (dtable-name tb))) ", "))
   (define seed-lines
     (for/list ([s seed])
-      (define-values (sql ps) (render-pg-dml schema s))
+      (define-values (sql ps _pre) (render-pg-dml schema s))
       (string-join (append (list "SEED" sql (number->string (length ps)))
                            (for/list ([p ps]) (if (eq? p 'null) "\\N" p)))
                    "\t")))
+  (define setval-lines (for/list ([q (render-pg-setval schema)]) (string-append "EXEC\t" q)))
+  (define (dump-script) (for/list ([tb schema]) (format "DUMP\t~a\tSELECT * FROM \"~a\"" (dtable-name tb) (dtable-name tb))))
+  (define (tx-case c name)
+    ;; transactions in order from the seed state; the model threads q-tx's database, counters included
+    (for/fold ([db seed-db*] [first 1] [ex '()] [sc '()] #:result (values (append ex (dump-lines schema db)) sc))
+              ([tx (hash-ref c 'txs)])
+      (define prog (for/list ([st tx]) (rules! (cadr st)) st))
+      (define-values (trace outcome post) (q-tx Q-conc schema db prog #:first first))
+      (values post (+ first (length prog))
+              (append ex
+                      (append*
+                       (for/list ([t trace] [i (in-naturals first)])
+                         (if (eq? (car t) 'ok)
+                             (list (format "STMT ~a ok" i)
+                                   (format "RESULT ~a ~a ~a @clock~a" i (cadr t) (if (eq? (caddr t) 'null) "-" (caddr t)) i))
+                             (list (format "STMT ~a err ~a" i (string-join (map symbol->string (cdr t)) ","))))))
+                      (match outcome
+                        ['commit (list "OUTCOME commit")]
+                        [(list 'rollback i) (list "PROBE 25P02" (format "OUTCOME rollback ~a" i))]))
+              (append sc (list "BEGIN")
+                      (append* (for/list ([line (render-pg-tx schema prog #:first first #:result? #t)])
+                                 (list "EXEC\tSELECT pg_sleep(0.001)" line)))
+                      (list "COMMIT")))))
+  (define (session-case c name)
+    ;; committed: the committed state; snap: A's REPEATABLE READ snapshot (#f until A's first statement)
+    (define committed seed-db*)
+    (define rr? #f)
+    (define snap #f)
+    (define in-tx? #f)
+    (define (a-reads!) (when (and in-tx? rr? (not snap)) (set! snap committed)))
+    (define (view) (if (and in-tx? rr?) snap committed))
+    (define ex '())
+    (define sc '())
+    (define (emit! e s) (set! ex (append ex e)) (set! sc (append sc s)))
+    (for ([st (hash-ref c 'sessions)])
+      (match st
+        [(list "A" "begin") (set! in-tx? #t) (set! rr? #f) (set! snap #f) (emit! '() (list "ON\tA\tBEGIN"))]
+        [(list "A" "begin-rr") (set! in-tx? #t) (set! rr? #t) (set! snap #f)
+                               (emit! '() (list "ON\tA\tBEGIN ISOLATION LEVEL REPEATABLE READ"))]
+        [(list "A" "commit") (set! in-tx? #f) (emit! '() (list "ON\tA\tCOMMIT"))]
+        [(list "A" "isolation")
+         (a-reads!)
+         (emit! (list "ROWS A" (if rr? "repeatable read" pg-isolation))
+                (list "ASK\tA\tSELECT current_setting('transaction_isolation')"))]
+        [(list (and s (or "A" "B")) "ask" (? string? q) (list (? string? rows) ...))
+         (when (equal? s "A") (a-reads!))
+         (emit! (cons (format "ROWS ~a" s) (sort rows string<?)) (list (format "ASK\t~a\t~a" s q)))]
+        [(list (and s (or "A" "B")) "on" (? string? q))
+         (when (equal? s "A") (a-reads!))
+         (emit! '() (list (format "ON\t~a\t~a" s q)))]
+        [(list "B" "dml" stmt)
+         (rules! stmt)
+         (define-values (r db2) (q-dml Q-conc schema committed stmt))
+         (unless (eq? (car r) 'ok) (fail "case ~a: B statement ~s gives ~s" name stmt r))
+         (set! committed db2)
+         (define-values (sql ps pre) (render-pg-dml schema stmt))
+         (emit! '() (append (if pre (list (string-append "ON\tB\t" pre)) '())
+                            (list (string-join (append (list "BDML" sql (number->string (length ps)))
+                                                       (for/list ([p ps]) (if (eq? p 'null) "\\N" p)))
+                                               "\t"))))]
+        [(list "A" "dump" (? string? t))
+         (a-reads!)
+         (define tb (or (findf (lambda (x) (equal? (dtable-name x) t)) schema) (fail "case ~a: unknown table ~a" name t)))
+         (emit! (table-lines tb (view)) (list (format "DUMP\t~a\tSELECT * FROM \"~a\"" t t)))]
+        [_ (fail "case ~a: bad session step ~s" name st)]))
+    (when in-tx? (fail "case ~a: A's transaction is left open" name))
+    (values ex sc))
   (define covered (make-hasheq))
   (define coverage '())
   (define-values (expected script)
     (for/lists (e s) ([c (hash-ref cj 'cases)])
       (define name (hash-ref c 'name))
+      (define-values (tx-ex tx-sc)
+        (cond [(not tx-suite?) (values #f #f)]
+              [(hash-has-key? c 'txs) (tx-case c name)]
+              [(hash-has-key? c 'sessions) (session-case c name)]
+              [else (fail "case ~a: neither txs nor sessions" name)]))
+      (if tx-suite?
+          (values (append (list (format "CASE ~a" name)) tx-ex (list "END"))
+                  (append (list (format "CASE\t~a" name) (format "EXEC\tTRUNCATE ~a" all-tables))
+                          seed-lines setval-lines tx-sc
+                          (if (hash-has-key? c 'txs) (dump-script) '())
+                          (list "END")))
+      (let ()
       (define cls (let ([x (hash-ref c 'class)]) (and (string? x) (string->symbol x))))
       (define prog (for/list ([st (hash-ref c 'tx)]) (rules! (cadr st)) st))
       (define-values (trace outcome post) (q-tx Q-conc schema seed-db prog))
@@ -156,7 +268,7 @@
        (append
         (list (format "CASE ~a" name))
         (for/list ([t trace] [i (in-naturals 1)])
-          (if (eq? t 'ok)
+          (if (eq? (car t) 'ok)
               (format "STMT ~a ok" i)
               (format "STMT ~a err ~a" i (string-join (map symbol->string (cdr t)) ","))))
         (match outcome
@@ -171,9 +283,10 @@
         (render-pg-tx schema prog)
         (list "COMMIT")
         (for/list ([tb schema]) (format "DUMP\t~a\tSELECT * FROM \"~a\"" (dtable-name tb) (dtable-name tb)))
-        (list "END")))))
-  (for ([r sql-class-table] #:when (eq? (cadr r) 'stmt))
-    (unless (hash-ref covered (car r) #f) (fail "class ~a has no corpus row" (car r))))
+        (list "END")))))))
+  (unless tx-suite?
+    (for ([r sql-class-table] #:when (eq? (cadr r) 'stmt))
+      (unless (hash-ref covered (car r) #f) (fail "class ~a has no corpus row" (car r)))))
   (make-directory* out)
   (define (write-lines f ls) (call-with-output-file (build-path out f) #:exists 'truncate
                                (lambda (o) (for ([l ls]) (write-string l o) (newline o)))))
@@ -183,7 +296,7 @@
   (write-lines "expected.txt" (append* expected))
   (write-lines "coverage.txt" (reverse coverage))
   (write-lines "env.sql"
-               (for*/list ([r sql-class-table]
+               (for*/list ([r (if tx-suite? '() sql-class-table)]
                            [pc (in-list
                                 (let ([conds (cdr (or (assq (car r) pg-conditions) (fail "no condition names for ~a" (car r))))])
                                   (unless (= (length conds) (length (cadddr r)))
@@ -191,7 +304,8 @@
                                   (map cons (cadddr r) conds)))])
                  (format "DO $$ BEGIN RAISE SQLSTATE '~a'; EXCEPTION WHEN ~a THEN NULL; END $$; -- ~a"
                          (car (car pc)) (cdr pc) (car r))))
-  (printf "qstrict: ~a cases, ~a tables, every stmt class covered\n" (length (hash-ref cj 'cases)) (length schema)))
+  (printf (if tx-suite? "qstrict: ~a cases, ~a tables (suite tx)\n" "qstrict: ~a cases, ~a tables, every stmt class covered\n")
+          (length (hash-ref cj 'cases)) (length schema)))
 
 (define (lock-render schema-path corpus-path s0-lt out)
   (define cj (call-with-input-file corpus-path read-json))
@@ -205,12 +319,12 @@
   (define seed-db
     (for/fold ([db (hash)]) ([s seed])
       (define-values (r db2) (q-dml Q-conc schema db s))
-      (unless (eq? r 'ok) (fail "seed statement ~s gives ~s" s r))
+      (unless (eq? (car r) 'ok) (fail "seed statement ~s gives ~s" s r))
       db2))
   (define all-tables (string-join (for/list ([tb schema]) (format "\"~a\"" (dtable-name tb))) ", "))
   (define seed-lines
     (for/list ([s seed])
-      (define-values (sql ps) (render-pg-dml schema s))
+      (define-values (sql ps _pre) (render-pg-dml schema s))
       (string-join (append (list "SEED" sql (number->string (length ps)))
                            (for/list ([p ps]) (if (eq? p 'null) "\\N" p)))
                    "\t")))
@@ -251,7 +365,7 @@
         (match (list-ref prog (sub1 i))
           [(list (or "savepoint" "release" "rollback-to")) (format "TX ~a ok" i)]
           [_ (match t
-               ['ok (format "STMT ~a ok" i)]
+               [(cons 'ok _) (format "STMT ~a ok" i)]
                [(list 'lock v) (format "LOCK ~a ~a" i v)]
                [(cons 'err cs) (format "STMT ~a err ~a" i (string-join (map symbol->string cs) ","))])]))
       (define end-probes
@@ -312,7 +426,31 @@
     (define name (car eb))
     (define gb (or (assoc name got) (list name)))
     (define el (cdr eb))
-    (define gl (cdr gb))
+    ;; db_clock: each got RESULT's clock becomes @clock<i>, in the RESULT line and in dump cells
+    (define clocks (make-hash))
+    (for ([g (cdr gb)])
+      (match (regexp-match #px"^RESULT ([0-9]+) \\S+ \\S+ (.+)$" g)
+        [(list _ i c)
+         (if (hash-ref clocks c #f)
+             (mismatch name (format "a db_clock per statement (RESULT ~a)" i) (format "the clock of statement ~a again: ~a" (hash-ref clocks c) c))
+             (hash-set! clocks c i))]
+        [_ (void)]))
+    (define (tok cell)
+      (define i (or (hash-ref clocks cell #f) (hash-ref clocks (string-append cell "+00") #f)))
+      (if i (format "@clock~a" i) cell))
+    (define gl0
+      (for/list ([g (cdr gb)])
+        (match (regexp-match #px"^(RESULT [0-9]+ \\S+ \\S+) (.+)$" g)
+          [(list _ head c) (format "~a ~a" head (tok c))]
+          [_ (if (zero? (hash-count clocks)) g (string-join (map tok (string-split g "|" #:trim? #f)) "|"))])))
+    ;; rows are sorted again after the substitution (the runner sorted the raw text)
+    (define gl (let loop ([ls gl0] [acc '()])
+                 (cond [(null? ls) (reverse acc)]
+                       [(regexp-match? #px"^(TABLE|ROWS) " (car ls))
+                        (define-values (rows rest)
+                          (splitf-at (cdr ls) (lambda (l) (not (regexp-match? #px"^(CASE|STMT|RESULT|OUTCOME|PROBE|TABLE|ROWS|END)( |$)" l)))))
+                        (loop rest (append (reverse (sort rows string<?)) (list (car ls)) acc))]
+                       [else (loop (cdr ls) (cons (car ls) acc))])))
     (for ([i (in-range (max (length el) (length gl)))])
       (define e (and (< i (length el)) (list-ref el i)))
       (define g (and (< i (length gl)) (list-ref gl i)))

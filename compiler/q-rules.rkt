@@ -515,7 +515,7 @@
 
 (define (dml-exprs stmt)
   (match stmt
-    [(list (app op-sym 'update) _ (list _ pred) (list* _ as))
+    [(list* (app op-sym (or 'update 'update-dirty)) _ (list _ pred) (list* _ as) _)
      (cons pred (for/list ([a as]) (if (and (list? a) (= (length a) 2)) (cadr a) a)))]
     [_ '()]))
 
@@ -633,7 +633,7 @@
 (define-rule (unsigned-arith-proved G recur) (list 'unsigned-arith-proved stmt schema) ()
   => (begin
        (match stmt
-         [(list (app op-sym 'update) t (list _ pred) (list* _ as))
+         [(list* (app op-sym (or 'update 'update-dirty)) t (list _ pred) (list* _ as) _)
           (define tb (findf (lambda (x) (equal? (dtable-name x) t)) schema))
           (unless tb (reject-dml "unsigned-arith-proved" stmt (format "unknown table ~s" t)))
           (define (col-type c) (let ([d (dml-col tb c)]) (and d (dcol-type d))))
@@ -839,7 +839,7 @@
     (list (dtable "item" (list (dcol "id" '(int 32 #f) #f #f) (dcol "qty" '(int 32 #t) #f #f)
                                (dcol "level" '(int 8 #f) #t #f) (dcol "big" '(int 64 #f) #t #f)
                                (dcol "name" '(text "varchar" 5) #t "utf8mb4"))
-                  '("id") '() '())))
+                  '("id") '() '() '())))
   (define (dml-rule-of stmt)
     (with-handlers ([exn:diagnostic? (lambda (e) (hash-ref (exn:diagnostic-payload e) 'rule))])
       (check-dml-policy stmt dsch)
@@ -848,6 +848,7 @@
   ;; (not by no-int-slash, which judges queries; `div` and `mod` are no query rule's).
   (test-case "QM-32 division in a DML expression rejected by no-div-in-dml"
     (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("level" (div "level" 2))))) "no-div-in-dml")
+    (check-equal? (dml-rule-of '(update-dirty "item" (where (= "id" 1)) (assign ("level" (div "level" 2))) (touch ("big" 1)))) "no-div-in-dml")
     (check-equal? (dml-rule-of '(update "item" (where (= (mod "id" 2) 0)) (assign ("level" 1)))) "no-div-in-dml")
     (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("qty" (/ "qty" 2))))) "no-div-in-dml"))
   (test-case "QM-32 twin: a DML statement with no division is not this rule's"
@@ -856,6 +857,7 @@
   ;; QM-33: unsigned or BIGINT arithmetic the WHERE does not bound is rejected.
   (test-case "QM-33 unproved unsigned or BIGINT arithmetic rejected by unsigned-arith-proved"
     (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("qty" (sub "qty" 1))))) "unsigned-arith-proved")
+    (check-equal? (dml-rule-of '(update-dirty "item" (where (= "id" 1)) (assign ("qty" (sub "qty" 1))))) "unsigned-arith-proved")
     (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("big" (add "big" 1))))) "unsigned-arith-proved")
     (check-equal? (dml-rule-of '(update "item" (where (< "qty" 10)) (assign ("level" (add "qty" 200))))) "unsigned-arith-proved")
     ;; review of 795a4d4: a WHERE on NULL-ness or on a non-int column made the proof vacuous
@@ -879,7 +881,7 @@
     (check-equal? (dml-rule-of '(update "item" (where (= "id" 1)) (assign ("name" (lit "a"))))) 'pass))
   ;; q-dml refuses a schema whose primary-key column is nullable (PG would give 23502 on NULL)
   (test-case "q-dml refuses a nullable primary-key column"
-    (define nsch (list (dtable "t" (list (dcol "k" '(int 32 #f) #t #f)) '("k") '() '())))
+    (define nsch (list (dtable "t" (list (dcol "k" '(int 32 #f) #t #f)) '("k") '() '() '())))
     (check-exn exn:fail:user? (lambda () (q-dml (make-Q-sym 0) nsch (hash) '(insert "t" ("k") ((null)))))))
 
   ;; 14. G2-22b′ collation judgments over the collation corpus schema (checks/qcoll/schema.json):
@@ -1156,4 +1158,36 @@
         (define cur (for/list ([n names]) `(param ,(string-append "p_" n) "int")))
         (keyset-lemma! `(keyset ,keys (,side ,@cur) 1 0 (scan "t")) cols)
         1))
-    (check-equal? proved 76)))
+    (check-equal? proved 76))
+  ;; G2-39′ transaction semantics (q-interp.rkt q-dml / q-tx, under Q-conc)
+  (test-case "G2-39′ identity counter, defaults, db-clock, changed rows, update-dirty"
+    (local-require (only-in "q-interp.rkt" q-tx q-identity-sync) (only-in "q-dom.rkt" Q-conc))
+    (define ts (list (dtable "t" (list (dcol "id" '(int 32 #f) #f #f) (dcol "k" '(int 32 #f) #f #f)
+                                       (dcol "s" '(int 8 #f) #f #f) (dcol "v" '(text "varchar" 3) #t "utf8mb4")
+                                       (dcol "m" '(datetime 6) #t #f))
+                             '("id") '(("t_k" "k")) '()
+                             '(("id" . identity) ("s" . (lit "1")) ("m" . db-clock)))))
+    (define-values (r0 db0) (q-dml Q-conc ts (hash) '(insert "t" ("id" "k" "m") (("4" "1" null)))))
+    (define db (q-identity-sync ts db0))
+    (check-equal? (hash-ref db '("identity" . "t") #f) #f)
+    (check-equal? (hash-ref db (cons 'identity "t")) 4)
+    ;; a failed insert draws (QM-41's twin: a rollback keeps the draw)
+    (define-values (tr out post)
+      (q-tx Q-conc ts db '((continue (insert "t" ("k") (("1")))) (continue (insert "t" ("k") (("2")))) (fail (insert "t" ("k") (("1")))))))
+    (check-equal? tr '((err dup-key) (ok 1 6) (err dup-key)))
+    (check-equal? out '(rollback 3))
+    (check-equal? (hash-ref post (cons 'identity "t")) 7)
+    (check-equal? (hash-ref post "t") '((4 1 1 null null)))
+    ;; defaults: s takes "1", m the statement's db_clock; explicit ids are refused in a transaction
+    (define-values (tr2 _o2 post2) (q-tx Q-conc ts db '((continue (insert "t" ("k") (("2")))))))
+    (check-equal? (cadr (hash-ref post2 "t")) '(5 2 1 null (db-clock 1)))
+    (check-exn exn:fail:user? (lambda () (q-tx Q-conc ts db '((continue (insert "t" ("id" "k") (("9" "2"))))))))
+    ;; changed rows (QM-42's twin) and update-dirty: same stored value -> 0 rows, no touch
+    (define-values (tr3 _o3 post3)
+      (q-tx Q-conc ts db '((continue (update "t" (where (= "id" 4)) (assign ("s" (lit "1")))))
+                           (continue (update-dirty "t" (where (= "id" 4)) (assign ("v" (lit "   "))) (touch ("m" (db-clock)))))
+                           (continue (update-dirty "t" (where (= "id" 4)) (assign ("v" (lit "     "))) (touch ("m" (db-clock)))))
+                           (continue (update "t" (where (= "id" 4)) (assign ("s" (lit "1"))) (touch ("m" (db-clock))))))))
+    (check-equal? tr3 '((ok 0 null) (ok 1 null) (ok 0 null) (ok 1 null)))
+    (check-equal? (hash-ref post3 "t") '((4 1 1 "   " (db-clock 4))))
+    (check-exn exn:fail:user? (lambda () (q-dml Q-conc ts db '(update "t" (where (= "id" 4)) (assign ("s" 2)) (touch ("m" "s"))))))))

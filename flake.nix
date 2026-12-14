@@ -405,6 +405,8 @@
           ./checks/mutants/CP-1.patch ./checks/pg-coll-diff.rkt ./checks/check-pg-coll.sh
           # G2-24′: the pagination legs' harness and driver (classified untrusted), for the same test.
           ./checks/qpage.rkt ./checks/check-pg-page.sh
+          # G2-39′: the transaction corpus (classified out), for the same test.
+          ./checks/qtx/schema.json ./checks/qtx/corpus.json
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -568,6 +570,9 @@
         # G2-24′ (checks/check-pg-page.sh): the 2002-row pagination corpus Q-conc == PostgreSQL == SQLite
         # as lists, enum and collated-key ordering (PG), the EXPLAIN pin explain-pg.txt; QM-07,
         # QM-20a-d, QM-35, QM-08p killed.
+        # QM-38, QM-39p, LT-1, LK-X killed. G2-39′: the transaction corpus (checks/qtx: identity
+        # draws, defaults, db_clock per statement, changed rows, update-dirty, two sessions under
+        # READ COMMITTED) and QM-41, QM-42, QM-49, PGI-1 killed. See checks/check-postgres.sh.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
@@ -598,6 +603,10 @@
           ./checks/check-pg-page.sh ./checks/qpage.rkt ./checks/golden/explain-pg.txt
           ./checks/mutants/QM-07.patch ./checks/mutants/QM-20a.patch ./checks/mutants/QM-20b.patch
           ./checks/mutants/QM-20c.patch ./checks/mutants/QM-20d.patch ./checks/mutants/QM-35.patch ./checks/mutants/QM-08p.patch
+          # G2-39′: the transaction corpus and the row's must-fail controls.
+          ./checks/qtx/schema.json ./checks/qtx/corpus.json
+          ./checks/mutants/QM-41.patch ./checks/mutants/QM-42.patch ./checks/mutants/QM-49.patch
+          ./checks/mutants/PGI-1.patch
         ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.

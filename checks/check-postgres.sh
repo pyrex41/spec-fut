@@ -319,12 +319,13 @@ echo "PASS Part L: legacy audits equal the labels for LR-01..12, LR-14, LR-15; s
 #   coverage.txt  cases whose declared class is in no statement's S (must be empty).
 # q_pg_runner --tx runs the script (SQLSTATE and constraint name per error); `compare` requires
 # PG's class in classes(S) and every other line equal (outcome, probe, post-state rows).
-# strict_run ROOT DB DIR returns 0 (equal), 1 (a MISMATCH printed) or 2 (harness).
+# strict_run ROOT DB DIR [CORPUS-DIR] returns 0 (equal), 1 (a MISMATCH printed) or 2 (harness);
+# CORPUS-DIR (default checks/qstrict) holds schema.json and corpus.json.
 # ---------------------------------------------------------------------------
 strict_run() {
-  root=$1 db=$2 d=$3 rc=0
+  root=$1 db=$2 d=$3 cdir=${4:-checks/qstrict} rc=0
   mkdir -p "$d"
-  (cd "$root" && racket checks/qstrict.rkt render "$SRC/checks/qstrict/schema.json" "$SRC/checks/qstrict/corpus.json" "$d") \
+  (cd "$root" && racket checks/qstrict.rkt render "$SRC/$cdir/schema.json" "$SRC/$cdir/corpus.json" "$d") \
     > "$d/render.out" 2>&1 || { cat "$d/render.out"; return 2; }
   cat "$d/render.out"
   if [ -s "$d/coverage.txt" ]; then cat "$d/coverage.txt"; rc=1; fi
@@ -360,7 +361,7 @@ echo "PASS strict corpus: $(grep -c '^CASE ' "$out/qstrict/expected.txt") cases 
 #   SC-1    compiler/sql-classes.rktd gives dup-key a wrong SQLSTATE: PG's 23505 is in no class;
 #   PGA-1   q-render renders add/sub without the numeric casts: PG adds in the operand type
 #           (int4 + int4 overflows, 22003) where q-interp adds exactly (case int_sum_exact).
-strict_mutant() { # ID PATCH TARGET SIGNATURE
+strict_mutant() { # ID PATCH TARGET SIGNATURE [CORPUS-DIR]
   M="$out/m-$1"
   mkdir -p "$M"
   cp -R compiler checks specs "$M/"
@@ -369,10 +370,10 @@ strict_mutant() { # ID PATCH TARGET SIGNATURE
   [ "$(diff -rq "$SRC/compiler" "$M/compiler"; diff -rq "$SRC/checks" "$M/checks")" = "Files $SRC/$3 and $M/$3 differ" ] ||
     { echo "FAIL postgres: $2 changed more than $3" >&2; exit 1; }
   mrc=0
-  strict_run "$M" "qs_$(printf '%s' "$1" | tr 'A-Z-' 'a-z_')" "$M/qs" > "$M/run.out" 2>&1 || mrc=$?
+  strict_run "$M" "qs_$(printf '%s' "$1" | tr 'A-Z-' 'a-z_')" "$M/qs" "${5:-checks/qstrict}" > "$M/run.out" 2>&1 || mrc=$?
   grep -E '^(MISMATCH|qstrict)' "$M/run.out" | head -8 | sed "s/^/  $1: /"
   if [ $mrc -eq 1 ] && grep -Fq -- "$4" "$M/run.out"; then
-    echo "KILLED $1: strict corpus red ($(grep -c '^MISMATCH' "$M/run.out") mismatch line(s))"
+    echo "KILLED $1: ${5:-checks/qstrict} red ($(grep -c '^MISMATCH' "$M/run.out") mismatch line(s))"
   else
     echo "FAIL postgres: NOT KILLED $1 (rc=$mrc; signature '$4')" >&2; exit 1
   fi
@@ -467,9 +468,42 @@ sh checks/check-pg-coll.sh "$out/q-pg" "$out/coll"
 command -v sqlite3 >/dev/null 2>&1 || { echo "FAIL postgres: the pagination legs need sqlite3" >&2; exit 1; }
 sh checks/check-pg-page.sh "$out/q-pg" "$out/q-sqlite" "$out/page"
 
+# ---------------------------------------------------------------------------
+# G2-39′ transaction corpus (checks/qtx; G2-DAG-PG row G2-39′): the same harness, suite tx.
+# q-interp q-tx under Q-conc vs PostgreSQL 19 under S0-pg (READ COMMITTED), each statement rendered
+# #:result? (affected = changed rows, last-id, the statement's db_clock):
+#   identity draws on every attempt and never rolls back (failed_then_good, rollback_then_insert,
+#   out_of_range_consumes: DECIDE OPEN 8 for the target, both where PG's type and where the __range
+#   CHECK rejects); PATCH with the stored value (patch_identical, patch_dirty: affected 0, no touch);
+#   a db_clock per statement (clock_per_statement); column defaults (literal_default); the
+#   two-session read -> lock -> MAX under the pinned isolation and its REPEATABLE READ non-vacuity
+#   twin (read_lock_max_rc / _rr); c7-code-twice (RC, quiet, RR), c7-max-vs-desc-first and LR-09c
+#   as engine observations. Must-fail controls, each in a scratch copy as above:
+#   QM-41   q-interp rolls the counter back with the transaction;
+#   QM-42   q-interp counts matched rows as `affected`;
+#   QM-49   q-render renders the db-clock default as now() (the transaction start);
+#   PGI-1   q-render draws the identity by DEFAULT inside the insert (PG folds a literal's
+#           conversion at plan time, before nextval: no draw on that error).
+# ---------------------------------------------------------------------------
+trc=0
+strict_run "$SRC" qtx "$out/qtx" checks/qtx > "$out/qtx.out" 2>&1 || trc=$?
+cat "$out/qtx.out"
+[ $trc -eq 0 ] || { echo "FAIL postgres: transaction corpus (rc=$trc)" >&2; exit 1; }
+grep -q '^RESULT [0-9]* 0 ' "$out/qtx/pg.out" && grep -q '^RESULT [0-9]* [1-9][0-9]* [0-9]' "$out/qtx/pg.out" ||
+  { echo "FAIL postgres: the transaction corpus shows no changed-rows 0 or no drawn id (vacuous)" >&2; exit 1; }
+[ "$(grep -A1 -x 'ROWS A' "$out/qtx/pg.out" | grep -cx 'read committed')" -ge 3 ] ||
+  { echo "FAIL postgres: the session cases did not assert READ COMMITTED" >&2; exit 1; }
+[ -n "$(sed -n '/^CASE read_lock_max_rc$/,/^END$/p' "$out/qtx/expected.txt" | grep '^7|1|7|')" ] ||
+  { echo "FAIL postgres: read_lock_max_rc does not read the concurrently committed row" >&2; exit 1; }
+echo "PASS transaction corpus: $(grep -c '^CASE ' "$out/qtx/expected.txt") cases equal (identity, defaults, db_clock, changed rows, update-dirty, two sessions under $(psql -X -A -t -d qtx -c 'SHOW default_transaction_isolation'))"
+strict_mutant QM-41 QM-41.patch compiler/q-interp.rkt '[rollback_then_insert] RESULT 3 1 7 @clock3 | got: RESULT 3 1 9 @clock3' checks/qtx
+strict_mutant QM-42 QM-42.patch compiler/q-interp.rkt '[patch_identical] RESULT 1 1 - @clock1 | got: RESULT 1 0 - @clock1' checks/qtx
+strict_mutant QM-49 QM-49.patch compiler/q-render.rkt '[clock_per_statement] 7|1|4|9|\N|1|\N|\N|@clock1|@clock3 | got: 7|1|4|9|\N|1|\N|\N|2' checks/qtx
+strict_mutant PGI-1 PGI-1.patch compiler/q-render.rkt '[out_of_range_consumes] RESULT 3 1 9 @clock3 | got: RESULT 3 1 8 @clock3' checks/qtx
+
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
-echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1, lock corpus, QM-37p, QM-38, QM-39p, LT-1, LK-X, collation, pagination)"
+echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1, lock corpus, QM-37p, QM-38, QM-39p, LT-1, LK-X, collation, pagination, transaction corpus, QM-41, QM-42, QM-49, PGI-1)"
 unset PGOPTIONS
 
 # ---------------------------------------------------------------------------

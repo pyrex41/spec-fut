@@ -1,0 +1,17 @@
+QM-49 (G2-DAG-PG row G2-39′; Critic C19): a db-clock default rendered as now(), the
+transaction start, instead of statement_timestamp() (compiler/q-render.rkt render-pg-keys).
+Killed by the transaction corpus checks/qtx in checks/check-postgres.sh: in case
+clock_per_statement the created_at cells carry the BEGIN time, which is no statement's db_clock.
+Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -648,7 +648,7 @@
+            ['db-clock
+             (unless (member ty '((datetime 6) (timestamp 6)))
+               (error 'q-render "~a.~a: a db-clock default needs datetime(6) or timestamp(6)" (dtable-name tb) (car d)))
+-            (format "ALTER TABLE ~a ALTER COLUMN ~a SET DEFAULT statement_timestamp();\n" t c)]
++            (format "ALTER TABLE ~a ALTER COLUMN ~a SET DEFAULT now();\n" t c)]
+            [(list (app op-sym 'lit) (? string? v))
+             (format "ALTER TABLE ~a ALTER COLUMN ~a SET DEFAULT CAST(~a AS ~a);\n" t c (sql-string v) (pg-cast-type ty))]
+            [x (error 'q-render "~a.~a: unknown default ~s" (dtable-name tb) (car d) x)])))))))

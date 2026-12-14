@@ -1,0 +1,17 @@
+QM-42 (G2-DAG-PG row G2-39′; Critic C7, A7): `affected` = matched rows (compiler/q-interp.rkt
+q-dml update: every selected row counts, changed or not). Killed by the transaction corpus
+checks/qtx in checks/check-postgres.sh: in case patch_identical PG's changed-rows emulation
+reports 0 for a PATCH with the stored value where q-interp now says 1. Applied in a scratch copy
+by check-postgres.sh.
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -709,7 +709,7 @@
+              (for/list ([r old] [n ok-new]) (or n r))
+              (filter values ok-new)
+              (append-map car (filter values new))
+-             (list 'ok (for/sum ([r old] [n ok-new]) (if (and n (not (equal? n r))) 1 0)) 'null)
++             (list 'ok (for/sum ([r old] [n ok-new]) (if n 1 0)) 'null)
+              db)]
+     [_ (refuse "unknown DML statement ~s" stmt)]))
+ 

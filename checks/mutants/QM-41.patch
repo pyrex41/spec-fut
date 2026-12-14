@@ -1,0 +1,15 @@
+QM-41 (G2-DAG-PG row G2-39′; Critic C6): the identity counter rolled back on rollback
+(compiler/q-interp.rkt q-tx: a transaction that fails the op returns the pre-transaction database,
+counters included, instead of keeping the draw). Killed by the transaction corpus checks/qtx in
+checks/check-postgres.sh: in case rollback_then_insert PG's second transaction gets id 9 where
+q-interp now says 7. Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/q-interp.rkt
++++ b/compiler/q-interp.rkt
+@@ -740,5 +740,5 @@
+        (define-values (r post) (q-dml D schema cur stmt #:clock (list 'db-clock i)))
+        (cond [(eq? (car r) 'ok) (loop rest (add1 i) post (cons r trace))]
+              [(eq? mode 'continue) (loop rest (add1 i) post (cons r trace))]
+-             [else (values (reverse (cons r trace)) (list 'rollback i) (keep-counters post db))])]
++             [else (values (reverse (cons r trace)) (list 'rollback i) db)])]
+       [_ (refuse "malformed transaction step ~s" (car ss))])))

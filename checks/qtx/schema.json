@@ -1,0 +1,29 @@
+{
+ "source": "synthetic transaction-semantics corpus schema for G2-39′ (checks/qtx); C7-shaped, not the v3 schema (lane rule, G2-DAG §0.8). q-import format; keys and defaults are declared in corpus.json",
+ "tables": {
+  "project": {
+   "columns": [
+    {"name": "id", "type": "int", "nullable": false},
+    {"name": "default_issue_code", "type": "varchar(10)", "nullable": false}
+   ],
+   "charset": "utf8mb3",
+   "collation": null
+  },
+  "issue": {
+   "columns": [
+    {"name": "id", "type": "int", "nullable": false},
+    {"name": "project_id", "type": "int", "nullable": false},
+    {"name": "seq_num", "type": "int", "nullable": false},
+    {"name": "proj_seq_num", "type": "int", "nullable": true},
+    {"name": "name", "type": "varchar(20)", "nullable": true},
+    {"name": "state", "type": "tinyint", "nullable": false},
+    {"name": "title", "type": "varchar(5)", "nullable": true},
+    {"name": "amount", "type": "decimal(5,1)", "nullable": true},
+    {"name": "created_at", "type": "datetime(6)", "nullable": true},
+    {"name": "modified", "type": "datetime(6)", "nullable": true}
+   ],
+   "charset": "utf8mb3",
+   "collation": null
+  }
+ }
+}

@@ -1,0 +1,18 @@
+PGI-1 (G2-DAG-PG row G2-39′; DECIDE OPEN 8 for the target): the identity drawn by the column
+DEFAULT inside the insert instead of by a statement of its own (compiler/q-render.rkt
+render-pg-dml). PG folds a literal's conversion at plan time, before the DEFAULT's nextval, so an
+insert that PG's type rejects draws nothing. Killed by the transaction corpus checks/qtx in
+checks/check-postgres.sh: in case out_of_range_consumes the good insert gets id 8 where q-interp
+(a draw on every attempt) says 9. Applied in a scratch copy by check-postgres.sh.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -712,7 +712,7 @@
+        (define idc (identity-of tb))
+        (define draw? (and idc (not (member idc cs))))
+        ;; the draw runs in a statement of its own, before this one is planned (PGI-1: DEFAULT instead)
+-       (define pre-draw? draw?)
++       (define pre-draw? #f)
+        (when (and pre-draw? (not (= (length vss) 1)))
+          (error 'q-render "~a: a multi-row insert that draws the identity is not rendered" t))
+        (when pre-draw? (set! pre (format "SELECT nextval(~a)" (serial-seq tb))))

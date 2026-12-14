@@ -97,7 +97,7 @@
          dml-eval
          dml-where
          q-dml
-         q-tx q-tx-locks
+         q-tx q-tx-locks q-identity-sync
          order-spec order-before? row-expand)
 
 (current-bitwidth #f)
@@ -454,8 +454,8 @@
 ;; A written value is a literal under the column type (DECIDE: emulated prepares inline literals):
 ;; a string, SQL NULL, or an exact integer from arithmetic. Coercion gives the stored value or the
 ;; set of violated classes (compiler/sql-classes.rktd, kind stmt):
-;;   NULL          not-null on a NOT NULL column; a column an insert does not list is NULL (no
-;;                 defaults before G2-39′; MySQL 1364 is class not-null, E-4)
+;;   NULL          not-null on a NOT NULL column; a column an insert does not list takes its
+;;                 default (G2-39′, below), else NULL (MySQL 1364 is class not-null, E-4)
 ;;   int family    [+-]digits in the MySQL type's range, else out-of-range; no digit: bad-param
 ;;   decimal(p,s)  [+-]digits[.digits], rounded half away from zero to s places, then |v| < 10^(p-s)
 ;;                 and v >= 0 when unsigned, else out-of-range; no digit: bad-param
@@ -484,8 +484,28 @@
 ;; SqlErr, `continue` (a swallow, or an on arm that is neither fail nor abort) keeps the statement
 ;; post-state (the statement wrote nothing) and goes on; `fail` ends the op and rolls the whole
 ;; transaction back.
+;; Transaction semantics (G2-39′; G2-DAG-PG row G2-39′, Critic C6, C7, C19, RATIFY Q1):
+;;   defaults      a dtable's ((col . spec) ...): `identity` (at most one, an int primary-key column),
+;;                 `db-clock`, or (lit "s"), coerced as a written literal. An insert that does not
+;;                 list a column takes its default.
+;;   counter       each identity table has a counter, kept in the database under (identity . T) and
+;;                 0 when absent. An insert draws one value per row (first + 1, ...) on EVERY attempt:
+;;                 the draw stands when the statement fails and when the transaction rolls back
+;;                 (q-tx keeps it). Explicit ids are a load only (q-dml; q-identity-sync then sets the
+;;                 counter to the greatest id, PG's setval); q-tx refuses them.
+;;   db-clock      statement i of a q-tx reads its own db_clock input, the opaque value (db-clock i)
+;;                 (PG statement_timestamp(); never the transaction start). It is written only to a
+;;                 datetime(6) / timestamp(6) column, unchecked (an assumption: the clock is in range).
+;;   affected      Ok(affected, last-id): an insert's rows; an update's CHANGED rows, those whose
+;;                 stored tuple differs (equal?, so text compares as binary, PG "C") (A7). last-id is
+;;                 the first identity value an insert drew, else NULL.
+;;   update-dirty  (update-dirty T (where P) (assign ...) [(touch ...)]): as update, but a matched row
+;;                 whose assigned STORED values all equal the pre-row's is left as it is, touch
+;;                 included. `update` (update-present) writes assign and touch on every matched row.
+;;                 Touch values are row-independent (literals, NULL, (db-clock)) and coerced on every
+;;                 matched row, as PG folds them at plan time whether or not the row is dirty.
 (struct dcol (name type nullable? charset) #:transparent)
-(struct dtable (name cols primary uniques fks) #:transparent)
+(struct dtable (name cols primary uniques fks defaults) #:transparent)
 
 (define (refuse fmt . args)
   (raise-user-error 'q-dml (apply format fmt args)))
@@ -533,6 +553,8 @@
   (define (spelling!) (refuse "~a: literal ~s is outside the modelled spellings for ~s" who v t))
   (cond
     [(sql-null? v) (if (dcol-nullable? col) (cons 'ok 'null) (err 'not-null))]
+    [(and (pair? v) (eq? (car v) 'db-clock))
+     (if (member t '((datetime 6) (timestamp 6))) (cons 'ok v) (refuse "~a: db-clock into ~s (fsp 6 only)" who t))]
     [(and (string? v) (not (eq? (car t) 'text)) (regexp-match? engine-words v)) (spelling!)]
     [else
      (match t
@@ -620,13 +642,14 @@
     (and (equal? (caddr fk) t) (member c (cadddr fk)) #t)))
 
 ;; E on the pre-row (works on Rosette integers too: q-rules' proof runs it under Q-sym)
-(define (dml-eval tb e row)
+(define (dml-eval tb e row [clock #f])
   (define (int-operand x)
     (when (and (string? x) (not (eq? (car (dcol-type (dcol-of tb x))) 'int)))
       (refuse "~a: arithmetic on non-integer column ~a" (dtable-name tb) x))
-    (dml-eval tb x row))
+    (dml-eval tb x row clock))
   (match e
     ['null 'null]
+    [(list (app op-sym 'db-clock)) (or clock (refuse "db-clock outside a transaction"))]
     [(? exact-integer? n) n]
     [(list (app op-sym 'lit) (? string? s)) s]
     [(list (app op-sym (and o (or 'add 'sub))) a b)
@@ -650,62 +673,119 @@
                  (values (list-ref row i) (car (dcol-type (list-ref (dtable-cols tb) i)))))))
   (car (->k3 ok)))
 
+;; the identity column of a table, or #f; it must be an int primary-key column
+(define (identity-col tb)
+  (define c (for/first ([d (dtable-defaults tb)] #:when (eq? (cdr d) 'identity)) (car d)))
+  (when (and c (not (and (member c (dtable-primary tb)) (eq? (car (dcol-type (dcol-of tb c))) 'int))))
+    (refuse "~a: identity column ~a is not an int primary-key column" (dtable-name tb) c))
+  c)
+
 (define (errs-of cells) (append* (for/list ([x cells] #:when (eq? (car x) 'err)) (cdr x))))
 
-;; -> (values 'ok db') | (values (cons 'err S) db), S a sorted list of classes
-(define (q-dml D schema db stmt)
+;; -> (values (list 'ok affected last-id) db') | (values (cons 'err S) db*), S a sorted list of
+;; classes, db* the database with only the identity draw applied (it never rolls back)
+(define (q-dml D schema db stmt #:clock [clock #f])
   ;; PG makes every primary-key column NOT NULL; a schema saying otherwise is refused, not read
   (for* ([tb schema] [c (dtable-primary tb)] #:when (dcol-nullable? (dcol-of tb c)))
     (refuse "~a: primary-key column ~a is declared nullable" (dtable-name tb) c))
-  (define (finish tb rows written errs)
-    (define post (hash-set db (dtable-name tb) rows))
+  (define (finish tb rows written errs result db0)
+    (define post (hash-set db0 (dtable-name tb) rows))
     (define S (sort (remove-duplicates
                      (append errs
                              (if (dup-key? tb rows) '(dup-key) '())
                              (if (fk-missing? schema post tb written) '(fk-missing) '())))
                     symbol<?))
-    (if (null? S) (values 'ok post) (values (cons 'err S) db)))
+    (if (null? S) (values result post) (values (cons 'err S) db0)))
   (match stmt
     [(list (app op-sym 'insert) t (? list? cs) (? list? vss))
      (define tb (dtable-of schema t))
      (for ([c cs]) (dcol-pos tb c))
      (unless (= (length cs) (length (remove-duplicates cs))) (refuse "~a: a column listed twice" t))
+     (define idc (identity-col tb))
+     (define draw? (and idc (not (member idc cs))))
+     (define n0 (hash-ref db (cons 'identity t) 0))
      (define coerced
-       (for/list ([vs vss])
+       (for/list ([vs vss] [k (in-naturals 1)])
          (unless (and (list? vs) (= (length vs) (length cs))) (refuse "~a: row ~s does not match ~s" t vs cs))
          (for/list ([c (dtable-cols tb)])
            (define i (index-of cs (dcol-name c)))
-           (dml-coerce c (if i (list-ref vs i) 'null)))))
+           (define d (assoc (dcol-name c) (dtable-defaults tb)))
+           (dml-coerce c (cond [i (list-ref vs i)]
+                               [(not d) 'null]
+                               [(eq? (cdr d) 'identity) (+ n0 k)]
+                               [(eq? (cdr d) 'db-clock) (or clock (refuse "db-clock outside a transaction"))]
+                               [else (match (cdr d)
+                                       [(list (app op-sym 'lit) (? string? s)) s]
+                                       [x (refuse "~a.~a: unknown default ~s" t (dcol-name c) x)])])))))
      (define good (for/list ([r coerced] #:when (null? (errs-of r))) (map cdr r)))
-     (finish tb (append (hash-ref db t '()) good) good (append-map errs-of coerced))]
-    [(list (app op-sym 'update) t (list (app op-sym 'where) pred) (list* (app op-sym 'assign) as))
+     (finish tb (append (hash-ref db t '()) good) good (append-map errs-of coerced)
+             (list 'ok (length good) (if (and draw? (pair? vss)) (add1 n0) 'null))
+             (if draw? (hash-set db (cons 'identity t) (+ n0 (length vss))) db))]
+    [(list* (app op-sym (and kind (or 'update 'update-dirty))) t (list (app op-sym 'where) pred)
+            (list* (app op-sym 'assign) as) more)
      (define tb (dtable-of schema t))
-     (define asg
-       (for/list ([a as])
+     (define (pairs xs what)
+       (for/list ([a xs])
          (match a
            [(list (? string? c) e)
             (when (or (member c (dtable-primary tb)) (ormap (lambda (u) (member c (cdr u))) (dtable-uniques tb))
                       (referenced? schema t c))
               (refuse "~a: update of key or referenced column ~a" t c))
             (cons (dcol-pos tb c) e)]
-           [_ (refuse "~a: bad assign ~s" t a)])))
+           [_ (refuse "~a: bad ~a ~s" t what a)])))
+     (define asg (pairs as "assign"))
+     (define tch (match more
+                   ['() '()]
+                   [(list (list* (app op-sym 'touch) ts)) (pairs ts "touch")]
+                   [_ (refuse "~a: bad update clauses ~s" t more)]))
+     (unless (= (length (append asg tch)) (length (remove-duplicates (map car (append asg tch)))))
+       (refuse "~a: a column written twice" t))
+     (for ([p tch])
+       (unless (match (cdr p) ['null #t] [(? exact-integer?) #t] [(list (app op-sym 'lit) (? string?)) #t]
+                 [(list (app op-sym 'db-clock)) #t] [_ #f])
+         (refuse "~a: touch value ~s is not row-independent" t (cdr p))))
+     (define (cells ps r)
+       (for/list ([p ps])
+         (cons (car p) (dml-coerce (list-ref (dtable-cols tb) (car p)) (dml-eval tb (cdr p) r clock)))))
+     (define old (hash-ref db t '()))
+     ;; per row: #f when not selected, else (errors new-row)
      (define new
-       (for/list ([r (hash-ref db t '())])
+       (for/list ([r old])
          (and (dml-where D tb pred r)
-              (for/list ([v r] [c (dtable-cols tb)] [i (in-naturals)])
-                (define a (assv i asg))
-                (if a (dml-coerce c (dml-eval tb (cdr a) r)) (cons 'ok v))))))
-     (define ok-new (for/list ([n new]) (and n (null? (errs-of n)) (map cdr n))))
+              (let* ([a (cells asg r)]
+                     [h (cells tch r)]
+                     [dirty? (or (eq? kind 'update)
+                                 (for/or ([x a]) (not (equal? (cdr x) (cons 'ok (list-ref r (car x)))))))]
+                     [ws (if dirty? (append a h) '())])
+                (list (append (errs-of (map cdr a)) (errs-of (map cdr h)))
+                      (for/list ([v r] [i (in-naturals)])
+                        (let ([w (assv i ws)]) (if w (cddr w) v))))))))
+     (define ok-new (for/list ([n new]) (and n (null? (car n)) (cadr n))))
      (finish tb
-             (for/list ([r (hash-ref db t '())] [n ok-new]) (or n r))
+             (for/list ([r old] [n ok-new]) (or n r))
              (filter values ok-new)
-             (append-map errs-of (filter values new)))]
+             (append-map car (filter values new))
+             (list 'ok (for/sum ([r old] [n ok-new]) (if (and n (not (equal? n r))) 1 0)) 'null)
+             db)]
     [_ (refuse "unknown DML statement ~s" stmt)]))
 
-;; prog: ((fail|continue STMT) ...) -> (values trace outcome db'): trace is 'ok or (err . S) per
-;; executed statement; outcome 'commit, or (rollback i) with i the statement that failed the op.
-(define (q-tx D schema db prog)
-  (define-values (trace outcome post _held) (q-tx-locks D schema db prog))
+;; the database `db` with the identity counters of `from` (a rollback keeps the draw)
+(define (keep-counters from db)
+  (for/fold ([d db]) ([(k v) (in-hash from)] #:when (pair? k)) (hash-set d k v)))
+
+;; after a load with explicit ids: each counter is the table's greatest id, or 0 (PG's setval)
+(define (q-identity-sync schema db)
+  (for/fold ([d db]) ([tb schema] #:when (identity-col tb))
+    (define i (dcol-pos tb (identity-col tb)))
+    (hash-set d (cons 'identity (dtable-name tb))
+              (apply max 0 (for/list ([r (hash-ref db (dtable-name tb) '())]) (list-ref r i))))))
+
+;; prog: ((fail|continue STMT) ...) -> (values trace outcome db'): trace is (ok affected last-id) or
+;; (err . S) per executed statement; outcome 'commit, or (rollback i) with i the statement that
+;; failed the op. Statements are numbered from `first`; statement i reads db_clock (db-clock i).
+;; q-tx is q-tx-locks' lock-free projection.
+(define (q-tx D schema db prog #:first [first 1])
+  (define-values (trace outcome post _held) (q-tx-locks D schema db prog #:first first))
   (values trace outcome post))
 
 ;; Locks (G2-40′; G2-DAG-PG row G2-40′; A2 as retargeted by E-6). A template is
@@ -719,7 +799,8 @@
 ;; and ROLLBACK free them all, so after the outermost end no lock is held. Other sessions are an
 ;; environment input, `elsewhere`: the (name param) keys they hold for the whole transaction.
 ;; Op savepoints: (savepoint), (release), (rollback-to) nest; rollback-to restores the database
-;; of its savepoint; a `fail` statement inside one is refused (not modelled).
+;; of its savepoint but keeps the identity counters (G2-39′: a draw is never rolled back); a `fail`
+;; statement inside one is refused (not modelled).
 (define (int4? x) (and (exact-integer? x) (<= (- (expt 2 31)) x (sub1 (expt 2 31)))))
 
 (define (lock-key tpls name p)
@@ -730,13 +811,14 @@
      (cons id p)]
     [_ (refuse "lock ~a: no template (name int4-id int4-lo int4-hi wait-ms>=1)" name)]))
 
-;; -> (values trace outcome db' held): trace per executed step ('ok, (err . S), (lock 0|1)), held
-;; the lock counts (a hash key -> n) after each executed step.
-(define (q-tx-locks D schema db prog #:templates [tpls '()] #:elsewhere [busy '()])
+;; -> (values trace outcome db' held): trace per executed step ((ok affected last-id) or 'ok for an
+;; op savepoint step, (err . S), (lock 0|1)), held the lock counts (a hash key -> n) after each
+;; executed step. Steps are numbered from `first`; a statement at step i reads (db-clock i).
+(define (q-tx-locks D schema db prog #:templates [tpls '()] #:elsewhere [busy '()] #:first [first 1])
   (define ids (map cadr tpls))
   (unless (= (length ids) (length (remove-duplicates ids))) (refuse "two lock templates share an id"))
   (define others (for/list ([b busy]) (lock-key tpls (car b) (cadr b))))
-  (let loop ([ss prog] [i 1] [cur db] [sps '()] [held (hash)] [trace '()] [hs '()])
+  (let loop ([ss prog] [i first] [cur db] [sps '()] [held (hash)] [trace '()] [hs '()])
     (define (next r db2 sps2 held2) (loop (cdr ss) (add1 i) db2 sps2 held2 (cons r trace) (cons held2 hs)))
     (match ss
       ['() (unless (null? sps) (refuse "~a op savepoint(s) left open" (length sps)))
@@ -748,13 +830,19 @@
       [(cons (list (app op-sym 'savepoint)) _) (next 'ok cur (cons cur sps) held)]
       [(cons (list (app op-sym (and e (or 'release 'rollback-to)))) _)
        (when (null? sps) (refuse "~a without an open op savepoint" e))
-       (next 'ok (if (eq? e 'release) cur (car sps)) (cdr sps) held)]
+       (next 'ok (if (eq? e 'release) cur (keep-counters cur (car sps))) (cdr sps) held)]
       [(cons (list (app op-sym (and mode (or 'fail 'continue))) stmt) _)
        (when (and (eq? mode 'fail) (pair? sps)) (refuse "a fail statement inside an op savepoint"))
-       (define-values (r post) (q-dml D schema cur stmt))
-       (cond [(eq? r 'ok) (next r post sps held)]
-             [(eq? mode 'continue) (next r cur sps held)]
-             [else (values (reverse (cons r trace)) (list 'rollback i) db (reverse (cons held hs)))])]
+       (match stmt
+         [(list (app op-sym 'insert) t (? list? cs) _)
+          (define idc (identity-col (dtable-of schema t)))
+          (when (and idc (member idc cs)) (refuse "~a: explicit ~a in a transaction (the identity is drawn)" t idc))]
+         [_ (void)])
+       (define-values (r post) (q-dml D schema cur stmt #:clock (list 'db-clock i)))
+       (cond [(eq? (car r) 'ok) (next r post sps held)]
+             [(eq? mode 'continue) (next r post sps held)]
+             [else (values (reverse (cons r trace)) (list 'rollback i) (keep-counters post db)
+                           (reverse (cons held hs)))])]
       [_ (refuse "malformed transaction step ~s" (car ss))])))
 
 ;; ---------------------------------------------------------------------------
@@ -855,12 +943,12 @@
 
 (module+ test
   (require rackunit)
-  (define sch (list (dtable "t" (list (dcol "id" '(int 32 #f) #f #f)) '("id") '() '())))
+  (define sch (list (dtable "t" (list (dcol "id" '(int 32 #f) #f #f)) '("id") '() '() '())))
   (define tpls '(("seq" 1 0 100 200) ("other" 3 -5 5 200)))
   (define (run prog [busy '()]) (call-with-values (lambda () (q-tx-locks #f sch (hash) prog #:templates tpls #:elsewhere busy)) list))
   ;; busy -> 0, a value; the next statement runs; a free key and another template's same param -> 1
   (match-define (list tr oc db hs) (run '((lock "seq" 7) (fail (insert "t" ("id") (("1")))) (lock "other" 1) (lock "seq" 1)) '(("seq" 7) ("other" 2))))
-  (check-equal? tr '((lock 0) ok (lock 1) (lock 1)))
+  (check-equal? tr '((lock 0) (ok 1 null) (lock 1) (lock 1)))
   (check-equal? oc 'commit)
   (check-equal? (hash-ref (last hs) (cons 1 1)) 1)
   (check-false (hash-ref (car hs) (cons 1 7) #f))
@@ -885,4 +973,15 @@
   (match-define (list tr3 oc3 db3 _) (run '((lock "seq" 5) (fail (insert "t" ("id") (("1") ("1")))) (lock "seq" 6))))
   (check-equal? tr3 '((lock 1) (err dup-key)))
   (check-equal? oc3 '(rollback 2))
-  (check-equal? db3 (hash)))
+  (check-equal? db3 (hash))
+  ;; G2-39′ x G2-40′: rollback-to restores the rows but keeps the identity draw (PG's sequence is
+  ;; not transactional); the next insert draws the following id
+  (define isch (list (dtable "s" (list (dcol "id" '(int 32 #f) #f #f) (dcol "v" '(int 32 #f) #f #f))
+                             '("id") '() '() '(("id" . identity)))))
+  (define-values (itr ioc idb _ih)
+    (q-tx-locks #f isch (hash) '((savepoint) (continue (insert "s" ("v") (("1")))) (rollback-to)
+                                 (fail (insert "s" ("v") (("2")))))))
+  (check-equal? itr '(ok (ok 1 1) ok (ok 1 2)))
+  (check-equal? ioc 'commit)
+  (check-equal? (hash-ref idb "s") '((2 2)))
+  (check-equal? (hash-ref idb (cons 'identity "s")) 2))

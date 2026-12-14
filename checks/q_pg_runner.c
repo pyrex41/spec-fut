@@ -187,6 +187,14 @@ static void print_sorted_rows(PGresult *res) {
  *   QB label sql              run sql on session B, print "label <its one cell>"
  *   QA label sql              run sql on this session, print "label <its one cell>"
  *   AFTER sql                 run sql on this session after the case's outcome (both paths)
+ * G2-39′ (checks/qstrict.rkt, suite tx):
+ *   a STMT whose sql returns one row (render-pg-dml #:result?) also prints
+ *                             "RESULT i c1 c2 c3" after "STMT i ok" (SQL NULL as "-")
+ *   BEGIN                     also clears the aborted mark (a case may hold several transactions)
+ *   ON s sql                  run sql on session s (A, the main one, or B, a second connection
+ *                             opened on first use, S0-pg asserted on it too); it must succeed
+ *   ASK s sql                 print "ROWS s" and sql's rows on session s (print_sorted_rows)
+ *   BDML sql n p1..pn         run sql with parameters on session B (autocommit); it must succeed
  * Parameters are bound with no type (paramTypes NULL): the rendered CAST gives each its type. */
 static void exec_ok(PGconn *conn, const char *sql) {
   PGresult *res = PQexec(conn, sql);
@@ -301,6 +309,35 @@ static int run_tx(const char *conninfo, const char *script) {
       PQclear(res);
     } else if (strcmp(d, "BEGIN") == 0 && n == 1) {
       exec_ok(conn, "BEGIN");
+      aborted = 0;
+    } else if ((strcmp(d, "ON") == 0 || strcmp(d, "ASK") == 0) && n == 3) {
+      PGconn *c = conn;
+      if (strcmp(toks[1], "B") == 0) {
+        c = session_b(conninfo, &b);
+      } else if (strcmp(toks[1], "A") != 0) {
+        die("unknown session");
+      }
+      if (d[0] == 'O') {
+        exec_ok(c, toks[2]);
+      } else {
+        PGresult *res = PQexec(c, toks[2]);
+        if (PQresultStatus(res) != PGRES_TUPLES_OK) {
+          fprintf(stderr, "q_pg_runner --tx: ASK failed: %s\nSQL: %s\n", PQerrorMessage(c), toks[2]);
+          exit(1);
+        }
+        printf("ROWS %s\n", toks[1]);
+        print_sorted_rows(res);
+        PQclear(res);
+      }
+    } else if (strcmp(d, "BDML") == 0) {
+      PGconn *cb = session_b(conninfo, &b);
+      PGresult *res = exec_with_params(cb, toks, n, 1);
+      ExecStatusType bst = PQresultStatus(res);
+      if (bst != PGRES_COMMAND_OK && bst != PGRES_TUPLES_OK) {
+        fprintf(stderr, "q_pg_runner --tx: BDML failed: %s\nSQL: %s\n", PQerrorMessage(cb), toks[1]);
+        exit(1);
+      }
+      PQclear(res);
     } else if (strcmp(d, "STMT") == 0) {
       if (n < 8) die("malformed STMT line");
       if (aborted) continue;
@@ -310,6 +347,12 @@ static int run_tx(const char *conninfo, const char *script) {
       ExecStatusType st = PQresultStatus(res);
       if (st == PGRES_COMMAND_OK || st == PGRES_TUPLES_OK) {
         printf("STMT %s ok\n", i);
+        if (st == PGRES_TUPLES_OK && PQntuples(res) == 1) {
+          printf("RESULT %s", i);
+          for (int c = 0; c < PQnfields(res); c++)
+            printf(" %s", PQgetisnull(res, 0, c) ? "-" : PQgetvalue(res, 0, c));
+          printf("\n");
+        }
         PQclear(res);
         if (strcmp(ok, "-") != 0) exec_ok(conn, ok);
       } else {
