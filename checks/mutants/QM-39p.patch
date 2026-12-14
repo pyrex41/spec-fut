@@ -6,7 +6,7 @@ says 1. File name QM-39p.patch. Applied in a scratch copy by check-postgres.sh.
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -919,7 +919,7 @@
+@@ -1031,7 +1031,7 @@
  ;;                        A DML step is render-pg-tx's STMT line; (lock name p) is
  ;;                        LOCK <i> SELECT q_lock($1, $2, $3) 3 <id> <p> <wait-ms>; (savepoint),
  ;;                        (release), (rollback-to) are TX <i> <sql> on the op savepoint q_op.

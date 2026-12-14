@@ -7,7 +7,7 @@ checks/check-postgres.sh: in case out_of_range_consumes the good insert gets id 
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -712,7 +712,7 @@
+@@ -938,7 +938,7 @@
         (define idc (identity-of tb))
         (define draw? (and idc (not (member idc cs))))
         ;; the draw runs in a statement of its own, before this one is planned (PGI-1: DEFAULT instead)

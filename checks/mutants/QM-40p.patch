@@ -7,13 +7,15 @@ check-postgres.sh.
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -889,8 +889,7 @@
-     (define-values (sql params) (render-pg-dml schema stmt))
+@@ -999,10 +999,7 @@
+     (define-values (sql params draw) (render-pg-dml schema stmt #:result? result?))
      (define-values (catch pre ok err)
        (case mode
--        [(continue) (values (string-join stmt-class-sqlstates ",") "SAVEPOINT q_sp" "RELEASE SAVEPOINT q_sp"
+-        [(continue) (values (string-join stmt-class-sqlstates ",")
+-                            (string-append "SAVEPOINT q_sp" (if draw (string-append "; " draw) ""))
+-                            "RELEASE SAVEPOINT q_sp"
 -                            "ROLLBACK TO SAVEPOINT q_sp; RELEASE SAVEPOINT q_sp")]
-+        [(continue) (values (string-join stmt-class-sqlstates ",") "-" "-" "-")]
-         [(fail) (values "-" "-" "-" "-")]
++        [(continue) (values (string-join stmt-class-sqlstates ",") (or draw "-") "-" "-")]
+         [(fail) (values "-" (or draw "-") "-" "-")]
          [else (error 'q-render "unknown statement mode ~s" mode)]))
      (string-join (append (list "STMT" (~a i) catch pre ok err sql (~a (length params)))

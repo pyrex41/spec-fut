@@ -6,7 +6,7 @@ Applied in a scratch copy by check-postgres.sh.
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -648,7 +648,7 @@
+@@ -873,7 +873,7 @@
             ['db-clock
              (unless (member ty '((datetime 6) (timestamp 6)))
                (error 'q-render "~a.~a: a db-clock default needs datetime(6) or timestamp(6)" (dtable-name tb) (car d)))

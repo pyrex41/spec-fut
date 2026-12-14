@@ -6,7 +6,7 @@ q-interp now says 7. Applied in a scratch copy by check-postgres.sh.
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -788,7 +788,7 @@
+@@ -844,7 +844,7 @@
         (define-values (r post) (q-dml D schema cur stmt #:clock (list 'db-clock i)))
         (cond [(eq? (car r) 'ok) (next r post sps held)]
               [(eq? mode 'continue) (next r post sps held)]

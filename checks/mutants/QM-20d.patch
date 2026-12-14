@@ -4,7 +4,7 @@ cursor) and by the keyset lemma.
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -1188,5 +1188,5 @@
+@@ -1330,5 +1330,5 @@
                        full))                                             ; NULLs first, non-NULL cursor (FG backward; QM-20c)
       (define p-null (if (not nf?)
                          `(and (is-null ,c1) ,rest)                       ; NULLs last, NULL cursor (FG forward; QM-20b)

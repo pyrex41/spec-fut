@@ -7,7 +7,7 @@ row '\u4100\u4100' (weights 4100 4100, bytes 41 00 41 00) contains 'A' (weight 0
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -271,7 +271,8 @@
+@@ -298,7 +298,8 @@
      [(list (app op-sym 'contains) a b)
       (unless (compare-coll (list a b) resolve-sql-col) (error 'q-render "contains without a collation: ~s" expr))
       (define ops (operands (list a b)))

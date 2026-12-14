@@ -4,7 +4,7 @@ high). Caught by the page leg of checks/check-pg-page.sh (created_asc: q-interp 
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -569,7 +569,7 @@
+@@ -596,7 +596,7 @@
           (for/list ([k keys])
             (define c (cref-col (resolve (car k))))
             (define-values (desc? nf?) (key-scan k back?))

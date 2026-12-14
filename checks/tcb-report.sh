@@ -339,7 +339,8 @@
 # changed-rows wrapper and the dialect record's isolation; q-rules (support-q) applies its DML
 # judgments to update-dirty. New mutants QM-41, QM-42 (q-interp), QM-49 and PGI-1 (q-render) are
 # killed by checks/check-postgres.sh on the transaction corpus checks/qtx/*.json (`out`), run by the
-# same untrusted harness checks/qstrict.rkt. TCB-Q 1661 -> 1719 (+58, 3.5%; ratchet 25%, cap 2000).
+# same untrusted harness checks/qstrict.rkt. Stacked on G2-24′ (5eb49bd): TCB-Q 1874 -> 1932 (+58,
+# 3.1%; ratchet 25%, cap 2000); TCB-K does not move.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
