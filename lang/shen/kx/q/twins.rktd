@@ -154,15 +154,30 @@
    (group-sum ("code") "seq_num" "s" (scan "issue")) (("p" "int")))
   (sum-text-fail fail sum-int g2s.q.qx
    "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys i.seq_num) (aggs (s (sum i.code))))) (result (record)) (cardinality many))"
-   (group-sum ("seq_num") "code" "s" (scan "issue")) (("p" "int"))))
+   (group-sum ("seq_num") "code" "s" (scan "issue")) (("p" "int")))
+  ;; G2-25': group with aggregates (q-core / q-interp group): the whole-table (keys) form and a
+  ;; nullable sum, both Q-IR-narrower under group-sum (k-group-nokeys, k-sum-nullable), type here
+  (agg-pass pass agg-int
+   "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys) (aggs (n (count)) (c (count-col i.pseq)) (s (sum i.pseq)) (m (max i.seq_num))))) (result (record)) (cardinality one))"
+   (group () () (("n" (count)) ("c" (count-col "pseq")) ("s" (sum "pseq")) ("m" (max "seq_num"))) (scan "issue")) (("p" "int")))
+  (agg-keyed-pass pass agg-int
+   "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys i.project_id) (aggs (m (min i.pseq))))) (result (record)) (cardinality many))"
+   (group ("project_id") () (("m" (min "pseq"))) (scan "issue")) (("p" "int")))
+  (agg-sum-text-fail fail agg-int g2s.q.qx
+   "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys) (aggs (s (sum i.code))))) (result (record)) (cardinality one))"
+   (group () () (("s" (sum "code"))) (scan "issue")) (("p" "int"))))
  (neighbours
   (isnull-nn-fail isnull-nl-pass) (notnull-nn-fail notnull-nl-pass) (lj-preserved-fail antijoin-pass)
   (lj-on-fail lj-on-pass) (isnull-op-fail isnull-nl-pass) (db-fail join-pass) (eq-type-fail eq-pass)
   (cmp-bool-fail cmp-int-pass) (not-bool-fail not-pass) (and-bool-fail and-pass) (in-type-fail in-pass)
   (filter-bool-fail where-bool-pass) (join-bool-fail join-pass) (unk-col-fail eq-pass) (unk-table-fail scan-pass)
   (unk-param-fail eq-pass) (dup-param-fail eq-pass) (sel-dup-fail sel-pass) (sel-empty-fail sel-pass)
-  (sum-text-fail sum-pass))
+  (sum-text-fail sum-pass) (agg-sum-text-fail agg-pass))
  (known
+  (k-agg-max-text pass agg-int
+   "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys) (aggs (m (max i.code))))) (result (record)) (cardinality one))"
+   (group () () (("m" (max "code"))) (scan "issue")) (("p" "int"))
+   "the DSL orders text (ordable) for min/max; Q-IR's group takes min/max over int (and enum, rejected by enum-agg-order) only: a collated text MAX needs a key-class representative PG would have to render (G2-25'). Q-IR narrower")
   ;; Q-IR is narrower than the DSL here (the Racket judgment has no schema for the construct yet)
   (k-text-order pass cmp-int
    "(query qx (db tenant) (params (p uid)) (body (where (from issue i) (< i.code i.code))) (result (record)) (cardinality many))"
@@ -230,6 +245,12 @@
   (fix-name "schema-check" "q-core: invalid fixpoint CTE name: ~s" no-schema "the DSL has no fixpoint form (DSL-KERNEL K8)")
   (fix-shadow "schema-check" "q-core: fixpoint name ~a shadows existing relation" no-schema "the DSL has no fixpoint form (DSL-KERNEL K8)")
   (fix-group "schema-check" "q-core: fixpoint step cannot contain non-monotone group-sum" no-schema "the DSL has no fixpoint form (DSL-KERNEL K8)")
+  (fd-group "fd-group" "group column ~a is neither a key, an aggregate nor determined by the keys ~a" no-schema "G2-25': the DSL group has keys and aggregates only (DSL-KERNEL: fd-group is Racket-only), so a dependent column has no DSL form; pinned by QM-24 in q-rules")
+  (enum-agg "enum-agg-order" "~a over the enum column ~a (MySQL compares an enum aggregate by label, ORDER BY by index)" no-schema "G2-25': the q twins' prelude derives no enum (q-type); the Shen ban on min/max over mysql-enum is labels.rktd QM-36 (kx cases qm36-fail / qm36-pass); pinned by QM-36 in q-rules")
+  (agg-shape "schema-check" "q-core: group expects key and dependent column names and aggregates (alias (count) | (count-col|sum|min|max col)): ~s" no-schema "G2-25': Q-IR AST shape; the DSL's aggs clause is typed by the kernel (terms.shen aggs)")
+  (agg-int "schema-check" "q-core: aggregate ~a expects an int column (min/max: or an enum): ~s" twin)
+  (agg-dup "schema-check" "q-core: duplicate group output column names: ~s" no-schema "G2-25': Q-IR output naming: DSL keys are expressions, not output names")
+  (group-concat "schema-check" "q-core: group-concat is unsupported (aggregate as a JSON array, or in the app): ~s" no-schema "G2-25' (G2-DAG-PG row G2-25', E-13): GROUP_CONCAT is dropped; the DSL's group-concat is later (g2s-constructs) and has no kernel rule")
   (offset-literal "no-offset-literal" "datetime literal with a UTC offset ~s" no-schema "G2-24': Q-IR reads a string as a column name and has no datetime literal; the Shen leg has no offset literal (DSL-KERNEL static bans); pinned by QM-26 in q-rules")
   (keyset-lemma "keyset-lemma" "the rendered successor predicate differs from the keyset meaning: ~a" no-schema "G2-24': a property of q-render's lowering, not of a query; every admitted shape is proved in the q-rules unit (arity 1-3), and QM-20a-d make it fire")
   (order-top "order-top" "order-by, limit and keyset stand only at the top of a query" no-schema "G2-24': order totality and the keyset lemma stay Racket-only (G2S-LANGUAGE K8, M1b); the q twins' Shen leg types an order's shape only")
