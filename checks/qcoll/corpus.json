@@ -1123,6 +1123,95 @@
     ]
    ],
    "note": "rejected by q-rules (the q-rules unit CP-4 reads this entry and checks the rule and q_conc); q_conc is Q-conc on seed, pg the rendered SQL's result (raw recursive UNION, then GROUP BY key showing MIN(col COLLATE \"C\")), so the two differ"
+  },
+  {
+   "name": "reach_src_nested_collate_bin",
+   "from": "round-3 review (general+plan-alignment, correctness-tcb), at c229998",
+   "params": [
+    [
+     "p",
+     "text",
+     "abc"
+    ]
+   ],
+   "seed": {
+    "edges": [
+     [
+      1,
+      "abc",
+      "x"
+     ],
+     [
+      2,
+      "ABC ",
+      "x"
+     ]
+    ]
+   },
+   "spec": [
+    "fixpoint",
+    "reach",
+    [
+     "project",
+     [
+      "src",
+      "dst"
+     ],
+     [
+      "scan",
+      "edges"
+     ]
+    ],
+    [
+     "project",
+     [
+      "dst",
+      "src"
+     ],
+     [
+      "filter",
+      [
+       "=",
+       [
+        "collate",
+        [
+         "collate",
+         "src",
+         "utf8mb3_general_ci"
+        ],
+        "utf8mb3_bin"
+       ],
+       [
+        "param",
+        "p",
+        "text"
+       ]
+      ],
+      [
+       "scan",
+       "reach"
+      ]
+     ]
+    ]
+   ],
+   "rule": "coll-fixpoint-step",
+   "q_conc": [
+    [
+     "ABC ",
+     "x"
+    ]
+   ],
+   "pg": [
+    [
+     "ABC ",
+     "x"
+    ],
+    [
+     "x",
+     "abc"
+    ]
+   ],
+   "note": "rejected by q-rules since CP-5 (a column under nested collates; the q-rules unit CP-4 reads this entry and checks the rule and q_conc); q_conc is Q-conc on seed, pg the rendered SQL's result (raw recursive UNION, then GROUP BY key showing MIN(col COLLATE \"C\")), so the two differ"
   }
  ]
 }

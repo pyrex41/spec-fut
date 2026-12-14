@@ -531,8 +531,9 @@
           ./checks/mutants/QM-01.patch ./checks/mutants/QM-02.patch ./checks/mutants/QM-27.patch ./checks/mutants/QM-28.patch
           ./checks/mutants/QM-29.patch
           ./checks/mutants/QM-32.patch ./checks/mutants/QM-33.patch
-          # G2-22b′: QM-11p, QM-30, QM-31, CP-4 (q-rules units) and CP-2 (the key-function gate).
+          # G2-22b′: QM-11p, QM-30, QM-31, CP-4, CP-5 (q-rules units) and CP-2 (the key-function gate).
           ./checks/mutants/QM-11p.patch ./checks/mutants/QM-30.patch ./checks/mutants/QM-31.patch ./checks/mutants/CP-4.patch
+          ./checks/mutants/CP-5.patch
           ./checks/mutants/CP-2.patch
         ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
         # G2-21′ (G2-DAG-PG row G2-21′): S0-pg set per session and asserted (a raw initdb session

@@ -134,15 +134,15 @@
 ;; ---- G2-22b′ collation judgments (G2-DAG-PG row G2-22b′, erratum E-12; G2-DESIGN §1.3, §3.3) ----
 ;; coll-uses lists every place a query compares or dedupes text, with the derived columns:
 ;;   (list 'cmp operands in-step?)  an = != or `in` in a filter or join ON (in-step?: inside a
-;;                         fixpoint step); each operand is
-;;                         (list 'explicit coll col-or-#f) for (collate e c), (list 'column col) for a
-;;                         column reference, or (list 'other) for a parameter, literal or NULL;
+;;                         fixpoint step); each operand is (list 'explicit coll col-or-#f) for (collate e c)
+;;                         (col: the column under e's collates, at any depth; the outer c decides, as
+;;                         q-interp), (list 'column col) for a column, or (list 'other) for a param/literal/NULL;
 ;;   (list 'dedupe cols)   distinct (every column), group-sum (its key columns), fixpoint (every column).
 (define (pred-cmps pred resolve)
   (define (operand e)
     (match e
       [(list (app op-sym 'collate) inner (? string? c))
-       (list 'explicit (string->symbol c) (match (operand inner) [(list 'column col) col] [_ #f]))]
+       (list 'explicit (string->symbol c) (match (operand inner) [(list 'column col) col] [(list 'explicit _ col) col] [_ #f]))]
       [(? string?) (list 'column (resolve e))]
       [(list (app op-sym 'col) _ ...) (list 'column (resolve e))]
       [_ (list 'other)]))
@@ -244,10 +244,10 @@
                    (format "column ~a is compared or deduped under an `ascii` collation without the ascii domain" (q-col-name c)))))
        (term 'q-ascii-ok #t)))
 
-;; the collation a comparison (coll-uses 'cmp operands) runs at, as q-interp compare-type and q-render
-;; compare-coll choose it: an explicit (collate e c) on ANY operand (a column, a parameter, a literal),
-;; else a collated column operand's own, else #f (exact). coll-explicit rejects two different explicit
-;; collations, so the first one is the comparison's.
+;; the collation a comparison (coll-uses 'cmp operands) runs at: an explicit (collate e c) on ANY operand,
+;; else a collated column operand's own, else #f (exact). It equals q-interp compare-type / q-render
+;; compare-coll ONLY because q-core types `in` members as plain (no collate member) and coll-explicit
+;; rejects two different explicit collations; so the first explicit one is the comparison's.
 (define (cmp-coll ops)
   (or (for/first ([o ops] #:when (eq? (car o) 'explicit)) (cadr o))
       (for/first ([o ops] #:when (and (eq? (car o) 'column) (cadr o) (type-collation (q-col-type (cadr o)))))
@@ -737,6 +737,9 @@
   (test-case "QM-30 an opaque_store column compared or deduped is rejected by opaque-store"
     (check-equal? (crule '(filter (= "note" (param "p" "text")) (scan "people"))) "opaque-store")
     (check-equal? (crule '(filter (= (collate "note" "utf8mb4_unicode_ci") "email") (scan "people"))) "opaque-store")
+    (check-equal? (crule '(project ("id") (filter (= (collate (collate "note" "utf8mb4_bin") "utf8mb4_bin") (param "p" "text"))
+                                                  (scan "people"))))
+                  "opaque-store")
     (check-equal? (crule '(distinct (project ("id" "note") (scan "people")))) "opaque-store")
     (check-equal? (crule '(group-sum ("note") "score" "s" (scan "people"))) "opaque-store"))
   (test-case "QM-30 twin: an opaque_store column stored, projected or NULL-tested is accepted"
@@ -752,7 +755,10 @@
     (check-equal? (crule '(filter (= "x" (param "p" "text")) (scan "u")) us) "ascii-required")
     (check-equal? (crule '(distinct (project ("x") (scan "u"))) us) "ascii-required")
     (check-equal? (crule '(filter (= (collate "z" "utf8mb4_unicode_ci") (param "p" "text")) (scan "u")) us) "ascii-required")
-    (check-equal? (crule '(filter (= (collate "name" "utf8mb4_unicode_ci") "email") (scan "people"))) "ascii-required"))
+    (check-equal? (crule '(filter (= (collate "name" "utf8mb4_unicode_ci") "email") (scan "people"))) "ascii-required")
+    (check-equal? (crule '(filter (= (collate (collate "name" "utf8mb3_general_ci") "utf8mb4_unicode_ci") (param "p" "text"))
+                                  (scan "people")))
+                  "ascii-required"))
   (test-case "QM-31 twin: ascii or ascii_alnum columns under an ascii collation are accepted"
     (check-equal? (crule '(distinct (project ("y") (scan "u"))) us) 'pass)
     (check-equal? (crule '(filter (= (collate "y" "utf8mb4_unicode_ci") (param "p" "text")) (scan "u")) us) 'pass)
@@ -790,10 +796,12 @@
     (check-equal? (crule `(fixpoint "reach" ,reach-base
                                     (project ("src" "dst") (join (scan "reach") (scan "words")
                                                                  (= (col "l" "dst") (collate (col "r" "word") "utf8mb3_bin"))))))
+                  "coll-fixpoint-step")
+    (check-equal? (crule (reach-step '(= (col "l" "dst") (collate (collate (col "r" "src") "utf8mb3_general_ci") "utf8mb3_bin"))))
                   "coll-fixpoint-step"))
   (test-case "CP-4 the must_reject entries of checks/qcoll/corpus.json are rejected by coll-fixpoint-step, and Q-conc differs from the rendered SQL on their seeds"
     (define corpus (call-with-input-file qcoll-corpus-path read-json))
-    (check-equal? (length (hash-ref corpus 'must_reject)) 3)
+    (check-equal? (length (hash-ref corpus 'must_reject)) 4)
     (for ([m (hash-ref corpus 'must_reject)])
       (define ps (hash-ref m 'params))
       (check-equal? (with-handlers ([exn:diagnostic? (lambda (e) (hash-ref (exn:diagnostic-payload e) 'rule))])
@@ -805,6 +813,38 @@
       (define got (run-q-conc (hash-ref m 'spec) seed cs (for/hash ([p ps]) (values (car p) (caddr p)))))
       (check-equal? (bag got) (bag (hash-ref m 'q_conc)) (hash-ref m 'name))
       (check-not-equal? (bag got) (bag (hash-ref m 'pg)) (hash-ref m 'name))))
+  ;; CP-5 (round-3 review): a collate of a collate compares the innermost column under the OUTER
+  ;; collation (q-interp compare-type, q-render key-operand), so every judgment over coll-uses must
+  ;; see that column through any depth of collates
+  (define (nest e cs) (for/fold ([e e]) ([c cs]) `(collate ,e ,c)))
+  (test-case "CP-5 a column under nested collates is checked by coll-fixpoint-step, opaque-store and ascii-required"
+    (check-equal? (crule `(fixpoint "reach" ,reach-base
+                                    (project ("dst" "src")
+                                             (filter (= ,(nest "src" '("utf8mb3_general_ci" "utf8mb3_bin")) (param "p" "text"))
+                                                     (scan "reach")))))
+                  "coll-fixpoint-step")
+    (check-equal? (crule `(fixpoint "reach" ,reach-base
+                                    (project ("dst" "src")
+                                             (filter (= ,(nest "src" '("utf8mb3_bin" "utf8mb3_general_ci" "utf8mb3_bin")) (param "p" "text"))
+                                                     (scan "reach")))))
+                  "coll-fixpoint-step")
+    (check-equal? (crule `(project ("id") (filter (= ,(nest "note" '("utf8mb3_bin" "utf8mb3_bin")) (param "p" "text")) (scan "people"))))
+                  "opaque-store")
+    (check-equal? (crule `(project ("id") (filter (= ,(nest "note" '("utf8mb4_bin" "utf8mb4_bin" "utf8mb4_bin")) (param "p" "text"))
+                                                  (scan "people"))))
+                  "opaque-store")
+    (check-equal? (crule `(filter (= ,(nest "label" '("latin1_swedish_ci" "utf8mb4_unicode_ci")) (param "p" "text")) (scan "people")))
+                  "ascii-required")
+    (check-equal? (crule `(filter (= ,(nest "x" '("utf8mb3_general_ci" "utf8mb3_bin" "utf8mb4_0900_ai_ci")) (param "p" "text")) (scan "u")) us)
+                  "ascii-required"))
+  (test-case "CP-5 twin: a nested collate at the column's own collation in a step, or an ascii column, is accepted"
+    (check-equal? (crule `(fixpoint "reach" ,reach-base
+                                    (project ("dst" "src")
+                                             (filter (= ,(nest "src" '("utf8mb3_bin" "utf8mb3_general_ci")) (param "p" "text"))
+                                                     (scan "reach")))))
+                  'pass)
+    (check-equal? (crule `(filter (= ,(nest "email" '("utf8mb3_bin" "utf8mb4_unicode_ci")) (param "p" "text")) (scan "people")))
+                  'pass))
   (test-case "coll-fixpoint-step twin: own collation in a step, or another collation outside any step, is accepted"
     (check-equal? (crule `(fixpoint "reach" ,reach-base
                                     (project ("dst" "src") (filter (= "src" (collate (param "p" "text") "utf8mb3_general_ci"))

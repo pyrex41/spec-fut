@@ -1,0 +1,18 @@
+CP-5 (G2-22b′ round-3 review): pred-cmps' `operand` keeps the column under a collate only one level
+deep (compiler/q-rules.rkt): a column under nested collates becomes (explicit c #f), so
+coll-fixpoint-step, opaque-store and ascii-required no longer see it. Caught by the q-rules unit
+"CP-5 a column under nested collates ..." (also the nested units of CP-4, QM-30, QM-31 and the
+must_reject entry reach_src_nested_collate_bin). Run by checks/check-q-mutants.sh (catcher `rules`,
+signature CP-5).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -142,7 +142,7 @@
+   (define (operand e)
+     (match e
+       [(list (app op-sym 'collate) inner (? string? c))
+-       (list 'explicit (string->symbol c) (match (operand inner) [(list 'column col) col] [(list 'explicit _ col) col] [_ #f]))]
++       (list 'explicit (string->symbol c) (match (operand inner) [(list 'column col) col] [_ #f]))]
+       [(? string?) (list 'column (resolve e))]
+       [(list (app op-sym 'col) _ ...) (list 'column (resolve e))]
+       [_ (list 'other)]))
