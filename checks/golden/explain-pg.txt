@@ -1,0 +1,38 @@
+CASE rank_fwd tenant_id=10,c=3,i=700,lim=10
+Limit
+  ->  Sort
+        Sort Key: pages.rnk NULLS FIRST, pages.id NULLS FIRST
+        ->  Bitmap Heap Scan on pages
+              Recheck Cond: (ROW(rnk, id) > ROW(?, ?))
+              Filter: (tenant_id = ?)
+              ->  Bitmap Index Scan on pages_rnk_id
+                    Index Cond: (ROW(rnk, id) > ROW(?, ?))
+END
+CASE rank_bwd tenant_id=10,c=3,i=700,lim=10
+Limit
+  ->  Sort
+        Sort Key: pages.rnk DESC NULLS LAST, pages.id DESC NULLS LAST
+        ->  Bitmap Heap Scan on pages
+              Recheck Cond: (ROW(rnk, id) < ROW(?, ?))
+              Filter: (tenant_id = ?)
+              ->  Bitmap Index Scan on pages_rnk_id
+                    Index Cond: (ROW(rnk, id) < ROW(?, ?))
+END
+CASE page_fwd tenant_id=10,c=40,i=1640,lim=10
+Limit
+  ->  Incremental Sort
+        Sort Key: pages.created DESC NULLS LAST, pages.id DESC NULLS LAST
+        Presorted Key: pages.created
+        ->  Index Scan using pages_created_id on pages
+              Filter: ((tenant_id = ?) AND ((ROW(created, id) < ROW(?, ?)) OR (created IS NULL)))
+END
+CASE page_fwd tenant_id=10,c=null,i=1500,lim=10
+Limit
+  ->  Sort
+        Sort Key: pages.created DESC NULLS LAST, pages.id DESC NULLS LAST
+        ->  Bitmap Heap Scan on pages
+              Recheck Cond: ((created IS NULL) AND (id < ?))
+              Filter: (tenant_id = ?)
+              ->  Bitmap Index Scan on pages_created_id
+                    Index Cond: ((created IS NULL) AND (id < ?))
+END

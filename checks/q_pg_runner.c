@@ -438,10 +438,19 @@ int main(int argc, char **argv) {
       const char *colon = strchr(spec, ':');
       if (!colon) die("malformed param spec");
       param_types[i] = param_oid(spec, (size_t)(colon - spec));
-      param_values[i] = param_value(param_types[i], colon + 1);
+      /* G2-24′: \N is an SQL NULL parameter (a keyset cursor in the NULL tail) */
+      param_values[i] = strcmp(colon + 1, "\\N") == 0 ? NULL : param_value(param_types[i], colon + 1);
     }
 
-    const char *sql = find_query(qname);
+    /* G2-24′: Q_ORDERED keeps the engine's row order (ordered queries compare as lists, not bags);
+     * Q_EXPLAIN runs EXPLAIN (COSTS OFF) of the query instead, with the same typed parameters
+     * (a custom plan: PG plans with the bound values), and prints the plan lines in order. */
+    const char *sql0 = find_query(qname);
+    int explain = getenv("Q_EXPLAIN") != NULL;
+    char *xsql = malloc(strlen(sql0) + 32);
+    if (!xsql) die("out of memory");
+    snprintf(xsql, strlen(sql0) + 32, "%s%s", explain ? "EXPLAIN (COSTS OFF) " : "", sql0);
+    const char *sql = xsql;
     PGresult *res = PQexecParams(conn, sql, nparams, nparams > 0 ? param_types : NULL,
                                  nparams > 0 ? param_values : NULL,
                                  NULL, NULL, 0);
@@ -480,8 +489,9 @@ int main(int argc, char **argv) {
       rows[r] = rbuf;
     }
     PQclear(res);
+    free(xsql);
 
-    if (nrows > 1) qsort(rows, (size_t)nrows, sizeof(char *), cmp_str_ptr);
+    if (nrows > 1 && !explain && !getenv("Q_ORDERED")) qsort(rows, (size_t)nrows, sizeof(char *), cmp_str_ptr);
     printf("CASE %s %s\n", qname, label);
     for (int i = 0; i < nrows; i++) {
       puts(rows[i]);

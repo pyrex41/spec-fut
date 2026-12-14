@@ -140,7 +140,9 @@ int main(int argc, char **argv) {
       if (!colon) die("malformed param spec");
       const char *val = colon + 1;
       int rc = SQLITE_OK;
-      if (strncmp(spec, "int:", 4) == 0 || strncmp(spec, "bool:", 5) == 0) {
+      if (strcmp(val, "\\N") == 0) { /* G2-24′: \N is an SQL NULL parameter */
+        rc = sqlite3_bind_null(stmt, i + 1);
+      } else if (strncmp(spec, "int:", 4) == 0 || strncmp(spec, "bool:", 5) == 0) {
         rc = sqlite3_bind_int64(stmt, i + 1, strtoll(val, NULL, 10));
       } else if (strncmp(spec, "text:", 5) == 0) {
         rc = sqlite3_bind_text(stmt, i + 1, val, -1, SQLITE_TRANSIENT);
@@ -191,7 +193,8 @@ int main(int argc, char **argv) {
     }
     sqlite3_finalize(stmt);
 
-    if (nrows > 1) qsort(rows, nrows, sizeof(char *), cmp_str_ptr);
+    /* G2-24′: Q_ORDERED keeps the engine's row order (ordered queries compare as lists) */
+    if (nrows > 1 && !getenv("Q_ORDERED")) qsort(rows, nrows, sizeof(char *), cmp_str_ptr);
     printf("CASE %s %s\n", qname, label);
     for (size_t i = 0; i < nrows; i++) {
       puts(rows[i]);

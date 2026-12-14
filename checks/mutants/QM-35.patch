@@ -1,0 +1,15 @@
+QM-35 (G2-DAG-PG row G2-24′; G2-DAG G2-24 [CRITIC-PATCH C16]): Q-conc orders an enum by its label
+(string order) instead of its declaration index (compiler/q-dom.rkt conc-le). Caught by the pg leg of
+checks/check-pg-page.sh (by_prio: PG orders a native enum in declaration order, corpus 7b).
+
+--- a/compiler/q-dom.rkt
++++ b/compiler/q-dom.rkt
+@@ -107,7 +107,7 @@
+ 
+ (define (conc-le a b type)
+   (define ls (type-enum-labels type))
+-  (cond [ls (<= (index-of ls a) (index-of ls b))]                  ; G2-24′ declaration order
++  (cond [ls (string<=? a b)]                  ; G2-24′ declaration order
+         [(type-collation type) (coll-le (type-collation type) a b)] ; G2-24′ pad-compare (== __k order on no_ctl)
+         [(string? a) (string<=? a b)]
+         [else (<= a b)]))

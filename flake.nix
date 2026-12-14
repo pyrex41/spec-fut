@@ -44,7 +44,12 @@
       # cases and dup-key rows), read by checks/check-pg-coll.sh (postgres) and the q-rules/q-render
       # unit tests; classified `out` in tcb-report.sh.
       qcoll = [ ./checks/qcoll/schema.json ./checks/qcoll/queries.json ./checks/qcoll/corpus.json ];
-      qcore = qnull ++ qcoll ++ [
+      # G2-24′: the pagination corpora (2002 rows, SQLite + PG; enum and collated keys, PG only; the EXPLAIN
+      # cases), read by checks/check-pg-page.sh (postgres) and the q-rules unit tests (must_reject);
+      # classified `out` in tcb-report.sh.
+      qpage = [ ./checks/qpage/schema.json ./checks/qpage/queries.json ./checks/qpage/corpus.json
+        ./checks/qpage/pg-schema.json ./checks/qpage/pg-queries.json ./checks/qpage/pg-corpus.json ./checks/qpage/explain.json ];
+      qcore = qnull ++ qcoll ++ qpage ++ [
         ./specs/q-schema.json ./specs/queries.json ./compiler/q-schema.rkt ./compiler/q-core.rkt
         ./compiler/q-interp.rkt ./compiler/q-dom.rkt ./compiler/q-rules.rkt ./compiler/q-datalog.rkt ./compiler/q-compiler.rkt
         ./compiler/sequent.rkt ./compiler/vc-scope.rkt ./compiler/diagnostics.rkt ./compiler/store-schema.rkt
@@ -395,6 +400,8 @@
           # G2-22b′: coll-pg's mutant and the collation legs' harness and driver (classified untrusted),
           # for tcb-report's existence test only (postgres runs them).
           ./checks/mutants/CP-1.patch ./checks/pg-coll-diff.rkt ./checks/check-pg-coll.sh
+          # G2-24′: the pagination legs' harness and driver (classified untrusted), for the same test.
+          ./checks/qpage.rkt ./checks/check-pg-page.sh
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt
@@ -538,6 +545,8 @@
           ./checks/mutants/CP-2.patch
           # G2-26′: QM-16 (q-coll.rkt) and QM-34 (q-rules.rkt), killed by the q-rules units.
           ./checks/mutants/QM-16.patch ./checks/mutants/QM-34.patch
+          # G2-24′: QM-13, QM-23, QM-26 (q-rules units).
+          ./checks/mutants/QM-13.patch ./checks/mutants/QM-23.patch ./checks/mutants/QM-26.patch
         ]) ([ p.pkg-config ] ++ sqliteDeps p) (sqliteDeps p) "sh checks/check-q-mutants.sh";
         # G2-21′ (G2-DAG-PG row G2-21′): S0-pg set per session and asserted (a raw initdb session
         # must fail it), Q-conc == PostgreSQL 19 == SQLite on queries.json and the NULL corpus with
@@ -553,6 +562,9 @@
         # generated key functions (checked) against q-coll, no_ctl ordering, the collation corpus
         # Q-conc == PostgreSQL (raw), dup-key 23505 on <col>__k; CP-1, QM-03, QM-05, QM-44, CP-3 killed.
         # G2-26′: the corpus's `contains` cases and QM-16b (straddling weights) killed.
+        # G2-24′ (checks/check-pg-page.sh): the 2002-row pagination corpus Q-conc == PostgreSQL == SQLite
+        # as lists, enum and collated-key ordering (PG), the EXPLAIN pin explain-pg.txt; QM-07,
+        # QM-20a-d, QM-35, QM-08p killed.
         postgres = check "postgres-check" (qcore ++ core ++ rollout ++ posix ++ runtime ++ [
           ./runtime/ledger_pg_port.erl ./runtime/pg_port.c
           ./checks/check-postgres.sh ./checks/q-oracle.rkt ./checks/q_pg_runner.c
@@ -578,6 +590,11 @@
           ./checks/mutants/CP-3.patch
           # G2-26′: QM-16b (q-render.rkt: contains over concatenated binary weights), killed by the corpus.
           ./checks/mutants/QM-16b.patch
+          # G2-24′: the pagination legs (checks/check-pg-page.sh, checks/qpage.rkt), the pin
+          # checks/golden/explain-pg.txt, and QM-07, QM-20a-d, QM-08p (q-render.rkt), QM-35 (q-dom.rkt).
+          ./checks/check-pg-page.sh ./checks/qpage.rkt ./checks/golden/explain-pg.txt
+          ./checks/mutants/QM-07.patch ./checks/mutants/QM-20a.patch ./checks/mutants/QM-20b.patch
+          ./checks/mutants/QM-20c.patch ./checks/mutants/QM-20d.patch ./checks/mutants/QM-35.patch ./checks/mutants/QM-08p.patch
         ]) ([ p.beam27Packages.erlang p.pkg-config p.patch ] ++ pgDeps p ++ sqliteDeps p)
            (pgDeps p ++ sqliteDeps p) "sh checks/check-postgres.sh";
         # G2-02: the sandboxes start from the cached pre-initialized data dirs.

@@ -1,0 +1,15 @@
+QM-08p (QM-08′, G2-DAG-PG row G2-24′): the PG keyset's row comparison is printed as the
+expanded OR chain (q-interp row-expand, the same meaning) instead of SQL's row form. Caught by the explain
+leg of checks/check-pg-page.sh: checks/golden/explain-pg.txt's Index Cond on ROW(rnk, id) is gone.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -265,7 +265,7 @@
+     ;; G2-24′: SQL's row comparison (q-interp row-expand); each pair keyed as its own comparison
+     [(list (app op-sym (and o (or 'row< 'row>))) (? pair? as) (? pair? bs))
+      (define ps (for/list ([a as] [b bs]) (operands (list a b))))
+-     (format "((~a) ~a (~a))" (string-join (map car ps) ", ") (if (eq? o 'row<) "<" ">") (string-join (map cadr ps) ", "))]
++     (ev (row-expand o as bs))]
+     [ref (cref-sql (resolve-sql-col ref))]))
+ 
+ (define (render-sql-query q schema params dialect)

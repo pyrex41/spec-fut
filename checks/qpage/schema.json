@@ -1,0 +1,41 @@
+{
+ "context": {
+  "tenant": {
+   "param": "tenant_id",
+   "type": "int",
+   "tag": "tenant-key"
+  }
+ },
+ "tables": [
+  {
+   "name": "pages",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "primary_key": true
+    },
+    {
+     "name": "tenant_id",
+     "type": "int",
+     "tags": [
+      "tenant-key"
+     ]
+    },
+    {
+     "name": "created",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "rnk",
+     "type": "int"
+    },
+    {
+     "name": "name",
+     "type": "text"
+    }
+   ]
+  }
+ ]
+}

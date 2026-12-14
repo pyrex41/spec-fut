@@ -1,5 +1,5 @@
 #lang racket
-(require json racket/match racket/set (only-in "q-coll.rkt" coll-named))
+(require json racket/match racket/set racket/string (only-in "q-coll.rkt" coll-named))
 
 (provide (struct-out q-col)
          (struct-out q-table)
@@ -20,7 +20,8 @@
          text-type?
          type-collation
          collated-text-type
-         text-domains)
+         text-domains
+         enum-type type-enum-labels)
 
 (struct q-col (name type not-null? tags check pk? domains) #:transparent)
 (struct q-table (name cols) #:transparent)
@@ -61,6 +62,20 @@
        (let ([m (regexp-match #px"^text:(.+)$" (symbol->string t))]) (and m (string->symbol (cadr m))))))
 (define (text-type? t) (or (eq? t 'text) (and (type-collation t) #t)))
 
+;; G2-24′ (G2-DESIGN §1.2, erratum E-9): an ordered enum column, "type": "enum" with "labels" in
+;; declaration order. Its type is the interned symbol enum:<l1>,<l2>,...; a cell is its label (Q-conc)
+;; or its declaration index (Q-sym). = compares labels; ORDER BY orders by declaration index (PG: a
+;; native enum). Enum is not a parameter type, so a query only projects, compares two enum columns of
+;; one type, and orders by it.
+(define (enum-type labels)
+  (unless (and (list? labels) (pair? labels) (= (length labels) (length (remove-duplicates labels)))
+               (andmap (lambda (l) (and (string? l) (regexp-match? #px"^[A-Za-z0-9_]+$" l))) labels))
+    (error 'q-schema "enum labels must be a non-empty list of distinct [A-Za-z0-9_]+ strings: ~s" labels))
+  (string->symbol (string-append "enum:" (string-join labels ","))))
+(define (type-enum-labels t)
+  (and (symbol? t)
+       (let ([m (regexp-match #px"^enum:(.+)$" (symbol->string t))]) (and m (string-split (cadr m) ",")))))
+
 ;; Text domains a column may declare (G2-DESIGN §1.3): `ascii` (printable U+0020..U+007E),
 ;; `ascii_alnum` ([0-9A-Za-z], implies ascii), `no_ctl` (no code point below U+0020) and
 ;; `opaque_store` (storage only: q-rules rejects any compare, dedupe or group on it).
@@ -86,7 +101,8 @@
   (define name (hash-ref j 'name (lambda () (error 'q-schema "column missing name"))))
   (unless (valid-ident? name)
     (error 'q-schema "invalid column identifier: ~s" name))
-  (define type (parse-q-type (hash-ref j 'type (lambda () (error 'q-schema "column ~a missing type" name)))))
+  (define raw-type (hash-ref j 'type (lambda () (error 'q-schema "column ~a missing type" name))))
+  (define type (if (equal? raw-type "enum") (enum-type (hash-ref j 'labels #f)) (parse-q-type raw-type)))
   ;; G2-20: nullable columns (3VL). `not_null` is a JSON boolean, default true;
   ;; a context key (any `<x>-key` tag, G2-27) must be NOT NULL (non-interference
   ;; reads it as a value).

@@ -114,7 +114,7 @@
     (match-define (list qname params) tc)
     (define parts
       (append (list qname (case-label params) (~a (length params)))
-              (for/list ([p params]) (format "~a:~a" (second p) (third p)))))
+              (for/list ([p params]) (format "~a:~a" (second p) (if (eq? (third p) 'null) "\\N" (third p))))))
     (displayln (string-join parts "\t"))))
 
 (define (format-row tup)
@@ -125,7 +125,7 @@
            [else (~a v)]))
    "|"))
 
-(define (emit-expected schema-path queries-path)
+(define (emit-expected schema-path queries-path #:ordered? [ordered-mode? #f])
   (define schema (load-q-schema schema-path))
   (define raw (call-with-input-file queries-path read-json))
   (define entries (hash-ref raw 'queries))
@@ -139,8 +139,11 @@
     (define ast (hash-ref ast-map qname))
     (define pmap (for/hash ([p params]) (values (first p) (third p))))
     (define rows (run-q-conc ast seed-db schema pmap))
-    ;; Sort rows while preserving duplicates -> exact canonical bag representation.
-    (define lines (sort (map format-row rows) string<?))
+    ;; Sort rows while preserving duplicates -> exact canonical bag representation. G2-24′: with
+    ;; --ordered every query must be ordered at its top and its rows keep q-interp's order (a list).
+    (when (and ordered-mode? (not (memq (string->symbol (format "~a" (car ast))) '(order-by limit keyset))))
+      (error 'q-oracle "--ordered: query ~a is not ordered at its top" qname))
+    (define lines (if ordered-mode? (map format-row rows) (sort (map format-row rows) string<?)))
     (printf "CASE ~a ~a\n" qname (case-label params))
     (for ([ln lines]) (displayln ln))
     (displayln "END")))
@@ -156,5 +159,6 @@
        [(list "--seed-sql" schema-path) (emit-seed-sql schema-path)]
        [(list "--plan") (emit-plan)]
        [(list "--expected" schema-path queries-path) (emit-expected schema-path queries-path)]
-       [other (error 'q-oracle "usage: q-oracle.rkt --corpus <corpus.json> (--seed-sql <schema> | --plan | --expected <schema> <queries>), got ~s" other)])]
+       [(list "--ordered" schema-path queries-path) (emit-expected schema-path queries-path #:ordered? #t)]
+       [other (error 'q-oracle "usage: q-oracle.rkt --corpus <corpus.json> (--seed-sql <schema> | --plan | --expected <schema> <queries> | --ordered <schema> <queries>), got ~s" other)])]
     [other (error 'q-oracle "usage: q-oracle.rkt (--seed-sql <schema> | --plan | --expected <schema> <queries>), got ~s" other)]))

@@ -39,7 +39,7 @@
 ;; `in` compare keys (c__k on a base-table scan, fg_key_<c>(e) elsewhere, the parameter keyed too);
 ;; DISTINCT, GROUP BY and a fixpoint's result dedupe by key (GROUP BY on the key); a deduped
 ;; collated column shows q-interp's class-rep, MIN(col COLLATE "C"), the code point minimum over the
-;; class, so the differential compares raw. Q-IR has no ORDER BY before G2-24′: ordering on c__k (COLLATE "C") is
+;; class, so the differential compares raw. G2-24′ orders a collated column by its key (COLLATE "C"), which is
 ;; for no_ctl text only, and the cross-check measures it. citext is never rendered (G2-DESIGN §3.3).
 ;; SQLite collation is unsupported: any collated column on the sqlite dialect is an error.
 ;; G2-26′: (contains e p) renders strpos(<key e>, <key p>) > 0 at the comparison's collation (exact
@@ -74,7 +74,7 @@
          racket/list
          racket/runtime-path
          "q-schema.rkt"
-         (only-in "q-interp.rkt" op-sym assert-concrete-ast! col-index-and-spec join-output-cols
+         (only-in "q-interp.rkt" op-sym assert-concrete-ast! col-index-and-spec join-output-cols row-expand
                   resolve-join-col resolve-single-col parse-project-item
                   dcol-name dcol-type dtable-name dtable-cols dtable-primary dtable-uniques dtable-fks)
          (only-in "q-core.rkt" normalize-params infer-q-schema)
@@ -93,7 +93,8 @@
          render-pg-tx
          sql-class-table
          pg-error-class
-         stmt-class-sqlstates pg-lock-key render-lock-ddl render-pg-op pg-lock-release-all)
+         stmt-class-sqlstates pg-lock-key render-lock-ddl render-pg-op pg-lock-release-all
+         keyset-pred)
 
 (define q-hi (sub1 (expt 2 63)))
 (define q-lo (- (expt 2 63)))
@@ -159,7 +160,7 @@
            (define key? (key-col? c))
            (cons
             (string-append
-             "  " cname " " (sql-type-name (q-col-type c) name)
+             "  " cname " " (col-type-sql tname c name)
              (if (q-col-not-null? c) " NOT NULL" "")
              (if (and (q-col-pk? c) (not key?)) " PRIMARY KEY" "")
              (if (and (dialect-bool-check? d) (eq? (q-col-type c) 'bool))
@@ -183,6 +184,7 @@
        (apply string-append key-indexes))))
   (string-append
    (pg-key-functions-sql colls)
+   (enum-ddl schema name)
    (apply string-append table-ddls)
    (if (dialect-store-ddl? d)
        (string-append "\n" store:schema)
@@ -270,6 +272,10 @@
      (unless (compare-coll (list a b) resolve-sql-col) (error 'q-render "contains without a collation: ~s" expr))
      (define ops (operands (list a b)))
      (format "(strpos(~a, ~a) > 0)" (car ops) (cadr ops))]
+    ;; G2-24′: SQL's row comparison (q-interp row-expand); each pair keyed as its own comparison
+    [(list (app op-sym (and o (or 'row< 'row>))) (? pair? as) (? pair? bs))
+     (define ps (for/list ([a as] [b bs]) (operands (list a b))))
+     (format "((~a) ~a (~a))" (string-join (map car ps) ", ") (if (eq? o 'row<) "<" ">") (string-join (map cadr ps) ", "))]
     [ref (cref-sql (resolve-sql-col ref))]))
 
 (define (render-sql-query q schema params dialect)
@@ -540,7 +546,35 @@
                    (format "SELECT ~a FROM ~a" (string-join col-names ", ") name))
                bcols)]))
 
-  (define-values (main-sql _out-cols) (render-node q schema))
+  ;; G2-24′: order-by, limit and keyset at the top (q-interp order-top): the inner relation as a
+  ;; subquery, ORDER BY in the scan order with explicit NULLS FIRST/LAST, the keyset's successor
+  ;; predicate (keyset-pred), LIMIT n (+ probe).
+  (define (render-top q)
+    (define-values (keys rel n probe cur)
+      (match q
+        [(list (app op-sym 'order-by) keys rel) (values keys rel #f 0 #f)]
+        [(list (app op-sym 'limit) n (list _ keys rel)) (values keys rel n 0 #f)]
+        [(list (app op-sym 'keyset) keys cur n probe rel) (values keys rel n probe cur)]
+        [_ (values #f q #f 0 #f)]))
+    (define-values (sub cols) (render-node rel schema))
+    (cond
+      [(not keys) (values sub cols)]
+      [else
+       (define (resolve ref) (let-values ([(_i c) (resolve-single-col ref cols)]) (cref (format "_o.~a" (q-col-name c)) c #f)))
+       (define back? (and cur (eq? (op-sym (car cur)) 'before)))
+       (define lead-null? (not (q-col-not-null? (cref-col (resolve (caar keys))))))
+       (define where (if cur (format " WHERE ~a" (render-sql-expr (keyset-pred keys (op-sym (car cur)) (cdr cur) lead-null?)
+                                                                   param-idx-map dialect resolve)) ""))
+       (define order
+         (for/list ([k keys])
+           (define c (cref-col (resolve (car k))))
+           (define-values (desc? nf?) (key-scan k back?))
+           (format "~a ~a NULLS ~a" (order-expr c (cref-sql (resolve (car k))) dialect) (if desc? "DESC" "ASC") (if nf? "FIRST" "LAST"))))
+       (define lim (if n (format " LIMIT ~a~a" (render-sql-expr n param-idx-map dialect resolve) (if (= probe 1) " + 1" "")) ""))
+       (values (format "SELECT ~a FROM (~a) AS _o~a ORDER BY ~a~a"
+                       (string-join (for/list ([c cols]) (format "_o.~a" (q-col-name c))) ", ") sub where (string-join order ", ") lim)
+               cols)]))
+  (define-values (main-sql _out-cols) (render-top q))
   (define cte-list (unbox ctes))
   (if (null? cte-list)
       main-sql
@@ -1092,3 +1126,67 @@
   (check-exn #rx"outside the declared int4 template" (lambda () (render-pg-op lsch tpls '((lock "seq" 101)))))
   (check-exn #rx"outside the declared int4 template" (lambda () (render-pg-op lsch '(("seq" 1 0 100 0)) '((lock "seq" 1)))))
   (check-exn #rx"no template" (lambda () (render-pg-op lsch tpls '((lock "x" 1))))))
+
+;; ---------------------------------------------------------------------------
+;; G2-24′ order, limit and keyset (G2-DAG-PG row G2-24′; G2-DESIGN §3.4; semantics q-interp order-top)
+;; ---------------------------------------------------------------------------
+;; An enum column (q-schema enum-type) is a native PostgreSQL enum, labels in declaration order, so
+;; PG's ORDER BY is declaration order (corpus 7b); SQLite has none (unsupported).
+(define (enum-ddl schema name)
+  (string-append*
+   (for*/list ([t (q-schema-tables schema)] [c (q-table-cols t)] #:when (type-enum-labels (q-col-type c)))
+     (when (eq? name 'sqlite) (error 'q-render "enum columns are unsupported on sqlite (G2-24′): ~a" (q-col-name c)))
+     (format "CREATE TYPE ~a AS ENUM (~a);\n" (enum-type-name (q-table-name t) (q-col-name c))
+             (string-join (map sql-string (type-enum-labels (q-col-type c))) ", ")))))
+(define (col-type-sql tname c name)
+  (if (type-enum-labels (q-col-type c)) (enum-type-name tname (q-col-name c)) (sql-type-name (q-col-type c) name)))
+
+;; A key's direction and NULL placement in the scan order (the order for after / order-by / limit,
+;; its reverse for before): NULL sorts first iff it is lowest (nulls_low, the default) and the key
+;; ascends.
+(define (key-scan k back?)
+  (define desc? (not (eq? (eq? (op-sym (cadr k)) 'desc) back?)))
+  (define low? (not (and (pair? (cddr k)) (eq? (op-sym (caddr k)) 'nulls_high))))
+  (values desc? (eq? low? (not desc?))))
+
+;; The sort expression: a collated column (no_ctl, q-rules order-total) by its key under "C", plain
+;; text by code point (COLLATE "C"; SQLite's BINARY), an enum (PG) and an int by the value.
+(define (order-expr c sql dialect)
+  (define coll (coll-of c))
+  (cond [coll (no-sqlite-collation! dialect "ORDER BY a collated column") (render-key coll sql)]
+        [(and (eq? (q-col-type c) 'text) (eq? dialect 'pg)) (format "~a COLLATE \"C\"" sql)]
+        [else sql]))
+
+;; The keyset successor predicate, a Q-IR predicate over the key columns and the cursor params `cur`
+;; (one per key): rows strictly after (side 'after) or before ('before) the cursor in the order
+;; `keys`. q-rules keyset-total admits at most one nullable key, the leading one; the keyset lemma
+;; (q-rules) proves this predicate equal to q-interp's keyset meaning under Q-sym. The NOT NULL
+;; part is SQL's row comparison over each maximal run of keys with one scan direction (the PG row
+;; form, an index condition); the leading key's NULLs are explicit branches, guarded on its cursor
+;; param, FG's four cases [V CursorPaginator.php:229-323] for (created desc nulls_low, id desc).
+(define (keyset-pred keys side cur lead-null?)
+  (define ks (for/list ([k keys]) (let-values ([(desc? _nf) (key-scan k (eq? side 'before))]) (cons (car k) desc?))))
+  (define (conj xs) (if (null? (cdr xs)) (car xs) (list 'and (car xs) (conj (cdr xs)))))
+  (define (chain ks ps)
+    (define d (cdar ks))
+    (define n (or (for/first ([k ks] [i (in-naturals)] #:unless (eq? (cdr k) d)) i) (length ks)))
+    (define cmp (list (if d 'row< 'row>) (map car (take ks n)) (take ps n)))
+    (if (= n (length ks))
+        cmp
+        (list 'or cmp (list 'and (conj (for/list ([k (take ks n)] [p (take ps n)]) (list '= (car k) p)))
+                            (chain (drop ks n) (drop ps n))))))
+  (define full (chain ks cur))
+  (cond
+    [(not lead-null?) full]
+    [else
+     (define c1 (caar ks))
+     (define p1 (car cur))
+     (define rest (chain (cdr ks) (cdr cur)))
+     (define-values (_d nf?) (key-scan (car keys) (eq? side 'before)))
+     (define p-nn (if (not nf?)
+                      `(or ,full (is-null ,c1))                          ; NULLs last, non-NULL cursor (FG forward; QM-20a)
+                      full))                                             ; NULLs first, non-NULL cursor (FG backward; QM-20c)
+     (define p-null (if (not nf?)
+                        `(and (is-null ,c1) ,rest)                       ; NULLs last, NULL cursor (FG forward; QM-20b)
+                        `(or (not-null ,c1) (and (is-null ,c1) ,rest)))) ; NULLs first, NULL cursor (FG backward; QM-20d)
+     `(or (and (not-null ,p1) ,p-nn) (and (is-null ,p1) ,p-null))]))

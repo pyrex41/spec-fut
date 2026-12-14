@@ -1,0 +1,16 @@
+QM-13 (G2-DAG-PG row G2-24′; G2-DESIGN §6.4): keyset-total accepts a nullable key with no nulls_low /
+nulls_high (compiler/q-rules.rkt order-total). Caught by the q-rules units "QM-13 ..." (incl. the must_reject
+entry keyset_nullable_no_nulls of checks/qpage/corpus.json). Run by checks/check-q-mutants.sh (catcher
+`rules`, signature QM-13).
+
+--- a/compiler/q-rules.rkt
++++ b/compiler/q-rules.rkt
+@@ -443,7 +443,7 @@
+                (reject "keyset-total" ast (format "keyset key ~a must be an int or a collated text" (car k))))
+              (unless (q-col-not-null? c)
+                (unless (= i 0) (reject "keyset-total" ast (format "nullable keyset key ~a is not the leading key" (car k))))
+-               (unless (= (length k) 3) (reject "keyset-total" ast (format "nullable keyset key ~a has no nulls_low / nulls_high" (car k)))))))
++               (unless #t (reject "keyset-total" ast (format "nullable keyset key ~a has no nulls_low / nulls_high" (car k)))))))
+          (define total?
+            (for/or ([uk (unique-keys rel schema params)])
+              (for/and ([n uk]) (and (member n names) (let-values ([(_i c) (col-index-and-spec cols n)]) (q-col-not-null? c))))))

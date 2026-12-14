@@ -12,7 +12,8 @@
          "q-render.rkt"
          (only-in "q-import.rkt" import-schema-bytes)
          "q-rules.rkt"
-         "q-datalog.rkt")
+         "q-datalog.rkt"
+         (only-in "q-interp.rkt" op-sym))
 
 (provide compile-query-entry
          compile-queries
@@ -48,6 +49,8 @@
     (void (check-query-policy scope spec-ast schema norm-params #:refined (params-refined params)))
     ;; 2. If an optimized rewrite `opt` is provided, verify policies + Cosette bag equivalence!
     (define opt-ast (hash-ref entry 'opt #f))
+    (when (and opt-ast (memq (op-sym (car spec-ast)) '(order-by limit keyset)))
+      (error 'q-compiler "~a: an ordered query has no `opt` (bag equivalence ignores order; G2-24′)" name))
     (define chosen-ast
       (if opt-ast
           (begin

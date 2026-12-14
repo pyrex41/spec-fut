@@ -320,6 +320,17 @@
 # strpos over the two keys, differential the collation corpus (checks/qcoll, `out`), mutant
 # checks/mutants/QM-16b.patch. TCB-Q 1739 -> 1759 (+20 code lines, within the 25% ratchet and
 # TCB-Q <= 2000); TCB-K does not move.
+# G2-24′ (G2-DAG-PG row G2-24′): order-by, limit and keyset. Trusted-q growth: q-interp.rkt (order-top:
+# rank over a total order, keyset cursor filter, row-expand = SQL's row comparison), q-core.rkt
+# (their typing, top-level walkers), q-schema.rkt (the enum type), q-dom.rkt (le_c at enum and
+# collated types), q-compiler.rkt (no `opt` on an ordered query). q-rules.rkt (support-q) gains
+# no-offset-literal (QM-26) and order-total (derived uniqueness, keyset-total QM-13,
+# limit-needs-total-order QM-23, the keyset lemma per keyset). q-render.rkt (checked, unchanged row)
+# renders ORDER BY with explicit NULLS FIRST/LAST, the keyset successor predicate (PG row form) and
+# native enums; its differential grows by checks/check-pg-page.sh and checks/qpage.rkt (untrusted;
+# corpora checks/qpage/*.json `out`; pin checks/golden/explain-pg.txt) with QM-07, QM-20a-d, QM-08p
+# (and QM-35 on q-dom.rkt). Stacked on G2-26′ (f7fafb2): TCB-Q 1759 -> TBD (+TBD, under the 25%
+# ratchet and TCB-Q <= 2000); TCB-K does not move.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:
 #   q-core.rkt      trusted-q  typing, bag equivalence, NI over the schema's
@@ -623,6 +634,8 @@ out checks/qstrict/corpus.json
 out checks/qlock/corpus.json
 untrusted checks/pg-coll-diff.rkt
 untrusted checks/check-pg-coll.sh
+untrusted checks/qpage.rkt
+untrusted checks/check-pg-page.sh
 untrusted checks/q-ni-project.rkt
 out checks/q-ni-project.schema.json
 out checks/q-ni-project.queries.json
@@ -651,6 +664,13 @@ out checks/qnull/corpus.json
 out checks/qcoll/schema.json
 out checks/qcoll/queries.json
 out checks/qcoll/corpus.json
+out checks/qpage/schema.json
+out checks/qpage/queries.json
+out checks/qpage/corpus.json
+out checks/qpage/pg-schema.json
+out checks/qpage/pg-queries.json
+out checks/qpage/pg-corpus.json
+out checks/qpage/explain.json
 out compiler/rollout-compiler.rkt
 out compiler/layout.rkt
 out compiler/test-fixtures/legacy-signature.rkt

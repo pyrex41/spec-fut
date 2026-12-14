@@ -1,0 +1,68 @@
+{
+ "context": {
+  "tenant": {
+   "param": "tenant_id",
+   "type": "int",
+   "tag": "tenant-key"
+  }
+ },
+ "tables": [
+  {
+   "name": "tickets",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "primary_key": true
+    },
+    {
+     "name": "tenant_id",
+     "type": "int",
+     "tags": [
+      "tenant-key"
+     ]
+    },
+    {
+     "name": "prio",
+     "type": "enum",
+     "labels": [
+      "high",
+      "low",
+      "mid",
+      "critical"
+     ]
+    },
+    {
+     "name": "handle",
+     "type": "text",
+     "collation": "utf8mb3_general_ci",
+     "domains": [
+      "no_ctl"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "tickets2",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "primary_key": true
+    },
+    {
+     "name": "tenant_id",
+     "type": "int",
+     "tags": [
+      "tenant-key"
+     ]
+    },
+    {
+     "name": "handle2",
+     "type": "text",
+     "collation": "utf8mb3_general_ci"
+    }
+   ]
+  }
+ ]
+}

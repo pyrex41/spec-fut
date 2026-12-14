@@ -1,0 +1,15 @@
+QM-07 (G2-DAG-PG row G2-24′; G2-DESIGN §6.4): the PG/SQLite ORDER BY drops its explicit NULLS
+FIRST / LAST (compiler/q-render.rkt render-top), so each engine falls back to its own NULL order (PG: NULLs
+high). Caught by the page leg of checks/check-pg-page.sh (created_asc: q-interp sorts NULL lowest).
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -559,7 +559,7 @@
+          (for/list ([k keys])
+            (define c (cref-col (resolve (car k))))
+            (define-values (desc? nf?) (key-scan k back?))
+-           (format "~a ~a NULLS ~a" (order-expr c (cref-sql (resolve (car k))) dialect) (if desc? "DESC" "ASC") (if nf? "FIRST" "LAST"))))
++           (format "~a ~a" (order-expr c (cref-sql (resolve (car k))) dialect) (if desc? "DESC" "ASC"))))
+        (define lim (if n (format " LIMIT ~a~a" (render-sql-expr n param-idx-map dialect resolve) (if (= probe 1) " + 1" "")) ""))
+        (values (format "SELECT ~a FROM (~a) AS _o~a ORDER BY ~a~a"
+                        (string-join (for/list ([c cols]) (format "_o.~a" (q-col-name c))) ", ") sub where (string-join order ", ") lim)

@@ -7,9 +7,11 @@
          "vc-scope.rkt"
          "q-schema.rkt"
          (only-in "q-interp.rkt" op-sym resolve-single-col resolve-join-col
-                  dml-eval dml-where dtable-name dtable-cols dcol-name dcol-type dcol-nullable? sql-null?)
+                  dml-eval dml-where dtable-name dtable-cols dcol-name dcol-type dcol-nullable? sql-null?
+                  col-index-and-spec join-output-cols q-interp krow krow-mult)
          (only-in "q-dom.rkt" make-Q-sym)
-         (only-in "q-coll.rkt" coll-named coll-kind)
+         (only-in "q-coll.rkt" coll-named coll-kind coll-pad?)
+         (only-in "q-render.rkt" keyset-pred)
          "q-core.rkt")
 
 (provide schema-check
@@ -30,7 +32,9 @@
          like-param-refined
          no-div-in-dml
          unsigned-arith-proved
-         check-dml-policy)
+         check-dml-policy
+         no-offset-literal
+         order-total)
 
 (define fixed-scopes '("public" "analytics" "admin"))
 
@@ -125,7 +129,7 @@
             (bad x c))
           (walk l sch)
           (walk r sch)]
-         [(list (app op-sym (or 'project 'distinct 'group-sum)) _ ... rel) (walk rel sch)]
+         [(list (app op-sym (or 'project 'distinct 'group-sum 'order-by 'limit 'keyset)) _ ... rel) (walk rel sch)]
          [(list (app op-sym 'union-all) l r) (walk l sch) (walk r sch)]
          [(list (app op-sym 'fixpoint) name base step)
           (walk base sch)
@@ -177,6 +181,11 @@
        (define cols (infer-q-schema rel sch params))
        (cons (list 'dedupe (filter (lambda (c) (member (q-col-name c) keys)) cols)) (walk rel sch))]
       [(list (app op-sym 'project) _ rel) (walk rel sch)]
+      ;; G2-24′: the keys of an order compare text, as a dedupe does (opaque-store, ascii-required)
+      [(list (app op-sym (or 'order-by 'limit 'keyset)) _ ... rel)
+       (define keys (match node [(list _ _ (list _ ks _)) #:when (eq? (op-sym (car node)) 'limit) ks] [(list _ ks _ ...) ks]))
+       (define cols (infer-q-schema rel sch params))
+       (cons (list 'dedupe (filter (lambda (c) (assoc (q-col-name c) keys)) cols)) (walk rel sch))]
       [(list (app op-sym 'union-all) l r) (append (walk l sch) (walk r sch))]
       [(list (app op-sym 'fixpoint) name base step)
        (define bcols (infer-q-schema base sch params))
@@ -224,7 +233,7 @@
 ;; Rule:Ascii-Required (G2-22b′, QM-31; G2-DESIGN §1.3). utf8mb4_unicode_ci and utf8mb4_0900_ai_ci
 ;; have no concrete table (q-coll kind `ascii`): a column compared or deduped under one of them must
 ;; carry the `ascii` (or `ascii_alnum`) domain. (The `no_ctl` half, an ORDER BY / keyset / range key
-;; under a PAD collation, has no Q-IR surface before G2-24′.)
+;; under a PAD collation, is G2-24′'s order-total.)
 (define (ascii-kind? coll) (and (symbol? coll) (not (eq? coll 'exact)) (eq? (coll-kind (coll-named coll)) 'ascii)))
 (define (ascii-dom? c) (and (or (memq 'ascii (q-col-domains c)) (memq 'ascii_alnum (q-col-domains c))) #t))
 (define-rule (ascii-required G recur) (list 'ascii-required ast schema params) ()
@@ -341,10 +350,142 @@
          (verify-noninterference ast schema params ctx))
        (term 'q-isolation-ok #t)))
 
+;; ---- G2-24′ order judgments (G2-DAG-PG row G2-24′; G2-DESIGN §3.4, §6.2; G2-LANGUAGE §8.1, §8.3) ----
+;; Rule:No-Offset-Literal (QM-26; G2-LANGUAGE §8.1, DSL-KERNEL static bans, DIALECT §13). A datetime
+;; literal with a UTC offset ('2024-05-01 10:00:00+05:00', '...Z') anywhere in a query is rejected:
+;; MySQL applies the offset to a DATETIME and PG's ::timestamp drops it. As no-zero-date-literal,
+;; Q-IR has no datetime literal yet, so this rule names the ban before typing does.
+(define (offset-literal? x)
+  (and (string? x)
+       (regexp-match? #px"^[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$" x)))
+
+(define-rule (no-offset-literal G recur) (list 'no-offset-literal ast) ()
+  => (begin
+       (let walk ([x ast])
+         (cond [(pair? x) (walk (car x)) (walk (cdr x))]
+               [(offset-literal? x)
+                (reject "no-offset-literal" ast (format "datetime literal with a UTC offset ~s" x))]))
+       (term 'q-offset-ok #t)))
+
+;; Derived uniqueness (G2-DESIGN §3.4 keyset-total item 1): column-name sets unique in q's result. A
+;; scan has its primary key; filter keeps it; project keeps a key whose every column it keeps (renamed);
+;; distinct adds every column; group-sum its keys; a join the pairs of both sides' keys (so a join
+;; through a link table needs the link's key); union-all none; a fixpoint (deduped) every column.
+(define (unique-keys q sch params)
+  (match q
+    [(list (app op-sym 'scan) t)
+     (define pk (for/list ([c (q-table-cols (schema-table sch t))] #:when (q-col-pk? c)) (q-col-name c)))
+     (if (null? pk) '() (list pk))]
+    [(list (app op-sym 'filter) _ rel) (unique-keys rel sch params)]
+    [(list (app op-sym 'project) items rel)
+     (define ren (for/list ([it items]) (match it [(list _ src dst) (cons src dst)] [src (cons src src)])))
+     (filter-map (lambda (k) (and (andmap (lambda (n) (assoc n ren)) k) (map (lambda (n) (cdr (assoc n ren))) k)))
+                 (unique-keys rel sch params))]
+    [(list (app op-sym 'distinct) rel)
+     (cons (map q-col-name (infer-q-schema rel sch params)) (unique-keys rel sch params))]
+    [(list (app op-sym 'group-sum) keys _ _ _) (list keys)]
+    [(list (app op-sym (or 'join 'left-join)) l r _)
+     (define lcols (infer-q-schema l sch params))
+     (define rcols (infer-q-schema r sch params))
+     (define rname (for/hash ([c rcols] [o (drop (join-output-cols lcols rcols) (length lcols))])
+                     (values (q-col-name c) (q-col-name o))))
+     (for*/list ([lk (unique-keys l sch params)] [rk (unique-keys r sch params)])
+       (append lk (map (lambda (n) (hash-ref rname n)) rk)))]
+    [(list (app op-sym 'fixpoint) _ _ _) (list (map q-col-name (infer-q-schema q sch params)))]
+    [_ '()]))
+
+(define (nested-order? q)
+  (match q
+    [(list (app op-sym (or 'order-by 'limit 'keyset)) _ ...) #t]
+    [(list (app op-sym (or 'filter 'project 'distinct 'group-sum)) _ ... rel) (nested-order? rel)]
+    [(list (app op-sym (or 'join 'left-join)) l r _) (or (nested-order? l) (nested-order? r))]
+    [(list (app op-sym 'union-all) l r) (or (nested-order? l) (nested-order? r))]
+    [(list (app op-sym 'fixpoint) _ b st) (or (nested-order? b) (nested-order? st))]
+    [_ #f]))
+
+;; The keyset lemma (G2-DESIGN §3.4) for this keyset's order: under Q-sym at bound 1 (one symbolic
+;; row of the key columns' types and nullability; a symbolic cursor, NULL or not on a nullable key),
+;; q-interp keeps the row under the predicate q-render prints (keyset-pred) exactly when its keyset
+;; meaning does (strictly after / before the cursor). Proved by Z3 per query; the bound is the
+;; obligation's (a one-row property).
+(define (keyset-lemma! ast cols)
+  (match-define (list _ keys (list side cur ...) _ _ _) ast)
+  (define kcols
+    (for/list ([k keys])
+      (define-values (_i c) (col-index-and-spec cols (car k)))
+      (q-col (q-col-name c) (q-col-type c) (q-col-not-null? c) '() #f #f (q-col-domains c))))
+  (define sch (q-schema (list (q-table "ks" kcols)) (hash "ks" (q-table "ks" kcols)) (hash "ks" "tenant") (hash)))
+  (define (sym-cell nullable?)
+    (define-symbolic* v integer?)
+    (define-symbolic* n boolean?)
+    (if nullable? (if n 'null v) v))
+  (define row (krow (for/list ([c kcols]) (sym-cell (not (q-col-not-null? c)))) 1))
+  (define env (for/hash ([p cur] [c kcols]) (values (cadr p) (sym-cell (not (q-col-not-null? c))))))
+  (define Q (make-Q-sym 1))
+  (define (mult q) (krow-mult (car (q-interp Q q (hash "ks" (list row)) sch env))))
+  (define lead-null? (not (q-col-not-null? (car kcols))))
+  (define sol
+    (fresh-vc
+     (verify (assert (= (mult `(keyset ,keys (,side ,@cur) 1 0 (scan "ks")))
+                        (mult `(filter ,(keyset-pred keys (op-sym side) cur lead-null?) (scan "ks"))))))))
+  (unless (unsat? sol)
+    (reject "keyset-lemma" ast (format "the rendered successor predicate differs from the keyset meaning: ~a" sol))))
+
+;; Rule:Order-Total (G2-24′; G2-DESIGN §3.4, §6.2 keyset-total, limit-needs-total-order; Critic C14,
+;; C16). order-by, limit and keyset stand only at the top of a query (order-top). Their keys must make a
+;; total order, because the order is observable and changing the projection changed which rows a
+;; non-total LIMIT returned (DIALECT §12): the key columns contain a derived unique key whose columns
+;; are all NOT NULL. A key is an int, a plain text, an enum or a collated text that the collation can
+;; order (no_ctl, or ascii_alnum, under a PAD collation, where pad-compare and the __k order agree;
+;; ascii_alnum under an `ascii` collation, G2-DESIGN §1.3); never a bool or opaque_store. A keyset
+;; key is an int or a collated text; at most one is nullable, the leading one, and it says
+;; nulls_low or nulls_high (keyset-total item 2: a row comparison drops NULL rows, DIALECT §11). Each
+;; keyset's lemma is proved (keyset-lemma!).
+(define-rule (order-total G recur) (list 'order-total ast schema params) ()
+  => (let* ([kind (op-sym (car ast))]
+            [ordered? (memq kind '(order-by limit keyset))])
+       (define-values (keys rel)
+         (match ast
+           [(list (app op-sym 'limit) _ (list _ keys rel)) (values keys rel)]
+           [(list _ keys _ ... rel) #:when ordered? (values keys rel)]
+           [_ (values #f ast)]))
+       (when (nested-order? (if ordered? rel ast))
+         (reject "order-top" ast "order-by, limit and keyset stand only at the top of a query"))
+       (when ordered?
+         (define cols (infer-q-schema rel schema params))
+         (define names (map car keys))
+         (for ([k keys] [i (in-naturals)])
+           (define-values (_i c) (col-index-and-spec cols (car k)))
+           (define t (q-col-type c))
+           (define coll (type-collation t))
+           (define doms (q-col-domains c))
+           (unless (or (eq? t 'int) (text-type? t) (type-enum-labels t))
+             (reject "order-key-type" ast (format "order key ~a has type ~a" (car k) t)))
+           (when (and coll (not (if (eq? (coll-kind (coll-named coll)) 'ascii)
+                                    (memq 'ascii_alnum doms)
+                                    (or (not (coll-pad? (coll-named coll))) (memq 'no_ctl doms) (memq 'ascii_alnum doms)))))
+             (reject "order-key-domain" ast (format "order key ~a under ~a needs no_ctl (ascii_alnum under an ascii collation)" (car k) coll)))
+           (when (eq? kind 'keyset)
+             (unless (or (eq? t 'int) coll)
+               (reject "keyset-total" ast (format "keyset key ~a must be an int or a collated text" (car k))))
+             (unless (q-col-not-null? c)
+               (unless (= i 0) (reject "keyset-total" ast (format "nullable keyset key ~a is not the leading key" (car k))))
+               (unless (= (length k) 3) (reject "keyset-total" ast (format "nullable keyset key ~a has no nulls_low / nulls_high" (car k)))))))
+         (define total?
+           (for/or ([uk (unique-keys rel schema params)])
+             (for/and ([n uk]) (and (member n names) (let-values ([(_i c) (col-index-and-spec cols n)]) (q-col-not-null? c))))))
+         (unless total?
+           (reject (case kind [(limit) "limit-needs-total-order"] [(keyset) "keyset-total"] [else "order-total"]) ast
+                   (format "order keys ~a contain no derived NOT NULL unique key" names)))
+         (when (eq? kind 'keyset) (keyset-lemma! ast cols)))
+       (term 'q-order-ok #t)))
+
 (define-rule (check-query G recur) (list 'check-query scope ast schema params refined)
   ([_zd <- G (list 'no-zero-date-literal ast) 'q-zero-date-ok]
    [_is <- G (list 'no-int-slash ast) 'q-int-slash-ok]
+   [_ol <- G (list 'no-offset-literal ast) 'q-offset-ok]
    [cols <- G (list 'schema-check ast schema params) 'q-cols]
+   [_ot <- G (list 'order-total ast schema params) 'q-order-ok]
    [_nn <- G (list 'no-is-null-on-not-null ast schema params) 'q-null-test-ok]
    [_ce <- G (list 'coll-explicit ast schema params) 'q-coll-explicit-ok]
    [_os <- G (list 'opaque-store ast schema params) 'q-opaque-ok]
@@ -355,9 +496,9 @@
    [_iso <- G (list 'context-isolation scope ast schema params) 'q-isolation-ok])
   => (term 'q-verified (term-value cols)))
 
-(define q-rules (list check-query no-zero-date-literal no-int-slash schema-check no-is-null-on-not-null
-                      coll-explicit opaque-store ascii-required coll-fixpoint-step like-param-refined
-                      no-pii-leak context-isolation))
+(define q-rules (list check-query no-zero-date-literal no-int-slash no-offset-literal order-total schema-check
+                      no-is-null-on-not-null coll-explicit opaque-store ascii-required coll-fixpoint-step
+                      like-param-refined no-pii-leak context-isolation))
 (define derive-query (make-judgment q-rules))
 
 (define (check-query-policy scope ast schema params #:refined [refined '()])
@@ -932,3 +1073,87 @@
   (test-case "QM-16b the boundary-straddling row: weights 4100 4100 do not contain 0041"
     (check-equal? (run-q-conc (has-code '(param "code" "text")) (hash "issues" '((1 10 "\u4100\u4100" 1))) cs (hash "code" "A"))
                   '())))
+
+(module+ test
+  ;; G2-24′ order judgments over the pagination corpus schemas (checks/qpage: pages.created nullable,
+  ;; pages.id the primary key; pg-schema.json: an enum, a no_ctl collated handle).
+  (require rackunit racket/runtime-path json)
+  (define-runtime-path qpage-schema "../checks/qpage/schema.json")
+  (define-runtime-path qpage-corpus "../checks/qpage/corpus.json")
+  (define-runtime-path qpage-pg-schema "../checks/qpage/pg-schema.json")
+  (define-runtime-path qpage-pg-corpus "../checks/qpage/pg-corpus.json")
+  (define gs (load-q-schema qpage-schema))
+  (define gps (load-q-schema qpage-pg-schema))
+  (define (grule q ps [sch gs])
+    (with-handlers ([exn:diagnostic? (lambda (e) (hash-ref (exn:diagnostic-payload e) 'rule))])
+      (check-query-policy "tenant" q sch ps)
+      'pass))
+  (define T '(filter (= "tenant_id" (param "tenant_id" "int")) (scan "pages")))
+  (define TP '(("tenant_id" "int")))
+  (define KP '(("tenant_id" "int") ("c" "int") ("i" "int") ("lim" "int")))
+  (define (ks order side [rel T]) `(keyset ,order (,side (param "c" "int") (param "i" "int")) (param "lim" "int") 1 ,rel))
+  (test-case "QM-13 a nullable keyset key without nulls_low / nulls_high is rejected by keyset-total"
+    (check-equal? (grule (ks '(("created" "desc") ("id" "desc")) 'after) KP) "keyset-total"))
+  (test-case "QM-13 twin: with nulls_low it is accepted (its keyset lemma proved); a nullable key that does not lead is not"
+    (check-equal? (grule (ks '(("created" "desc" "nulls_low") ("id" "desc")) 'after) KP) 'pass)
+    (check-equal? (grule (ks '(("created" "asc" "nulls_high") ("id" "asc")) 'before) KP) 'pass)
+    (check-equal? (grule `(keyset (("rnk" "asc") ("created" "asc" "nulls_low") ("id" "asc"))
+                                  (after (param "c" "int") (param "x" "int") (param "i" "int")) 5 0 ,T)
+                         (append KP '(("x" "int"))))
+                  "keyset-total"))
+  (test-case "QM-23 limit over an order with no derived NOT NULL unique key is rejected by limit-needs-total-order"
+    (check-equal? (grule `(limit 5 (order-by (("rnk" "asc") ("created" "asc")) ,T)) TP) "limit-needs-total-order")
+    (check-equal? (grule `(limit 5 (order-by (("rnk" "asc") ("name" "asc")) (project ("rnk" "name") ,T))) TP)
+                  "limit-needs-total-order")
+    ;; a join keeps only the pairs of both sides' keys (a link table's key must be added)
+    (check-equal? (grule `(limit 5 (order-by (("id" "asc")) (join ,T ,T (= (col "l" "id") (col "r" "id"))))) TP)
+                  "limit-needs-total-order"))
+  (test-case "QM-23 twin: a key list holding the derived key (renamed through project, or both join keys) is accepted"
+    (check-equal? (grule `(limit 5 (order-by (("rnk" "asc") ("id" "asc")) ,T)) TP) 'pass)
+    (check-equal? (grule `(limit 5 (order-by (("rnk" "asc") ("ident" "asc")) (project ("rnk" (as "id" "ident")) ,T))) TP) 'pass)
+    (check-equal? (grule `(limit 5 (order-by (("id" "asc") ("r_id" "desc")) (join ,T ,T (= (col "l" "id") (col "r" "id"))))) TP)
+                  'pass))
+  (test-case "QM-23 QM-13 the must_reject entries of checks/qpage are rejected by their named rules"
+    (for ([f (list qpage-corpus qpage-pg-corpus)] [sch (list gs gps)])
+      (define ms (hash-ref (call-with-input-file f read-json) 'must_reject))
+      (check-true (pair? ms))
+      (for ([m ms])
+        (check-equal? (grule (hash-ref m 'spec) (for/list ([p (hash-ref m 'params)]) (list (car p) (cadr p))) sch)
+                      (hash-ref m 'rule) (hash-ref m 'name)))))
+  (test-case "QM-26 a datetime literal with a UTC offset is rejected by no-offset-literal"
+    (for ([d '("2024-05-01 10:00:00+05:00" "2024-05-01T10:00:00Z" "2024-05-01T10:00-0300" "2024-05-01 10:00:00.5+00")])
+      (check-equal? (grule `(filter (= "name" ,d) ,T) TP) "no-offset-literal" d)))
+  (test-case "QM-26 twin: a datetime literal without an offset is not this rule's"
+    (check-equal? (grule `(filter (= "name" "2024-05-01 10:00:00") ,T) TP) "schema-check"))
+  (test-case "order-total: top only, total even without limit, key types and domains"
+    (check-equal? (grule `(project ("id") (order-by (("id" "asc")) ,T)) TP) "order-top")
+    (check-equal? (grule `(order-by (("rnk" "asc")) ,T) TP) "order-total")
+    (check-equal? (grule `(order-by (("name" "asc") ("id" "asc")) ,T) TP) 'pass)
+    (check-equal? (grule (ks '(("name" "asc") ("id" "asc")) 'after) KP) "schema-check")
+    (define PT '(filter (= "tenant_id" (param "tenant_id" "int")) (scan "tickets")))
+    (check-equal? (grule `(order-by (("prio" "desc") ("id" "asc")) ,PT) TP gps) 'pass)
+    (check-equal? (grule `(keyset (("handle" "asc") ("id" "asc")) (after (param "h" "text") (param "i" "int")) 5 0 ,PT)
+                         '(("tenant_id" "int") ("h" "text") ("i" "int")) gps)
+                  'pass))
+  (test-case "a keyset over every tenant's rows leaks and is refuted by tenant-isolation"
+    (check-equal? (grule (ks '(("created" "desc" "nulls_low") ("id" "desc")) 'after '(scan "pages")) KP) "tenant-isolation")
+    (check-equal? (grule '(limit 3 (order-by (("id" "asc")) (scan "pages"))) TP) "tenant-isolation"))
+  ;; The keyset lemma for every shape q-rules admits up to arity 3: a leading key NOT NULL or
+  ;; nullable (nulls_low / nulls_high), every direction mix, after and before.
+  (test-case "keyset lemma: q-render keyset-pred == q-interp's keyset meaning, arity 1-3, every shape (Z3, Q-sym)"
+    (define lsch (parse-q-schema
+                  (hasheq 'tables (list (hasheq 'name "t" 'columns
+                                                (list (hasheq 'name "n" 'type "int" 'not_null #f) (hasheq 'name "a" 'type "int")
+                                                      (hasheq 'name "b" 'type "int") (hasheq 'name "id" 'type "int" 'primary_key #t)))))))
+    (define cols (q-table-cols (schema-table lsch "t")))
+    (define proved
+      (for*/sum ([arity '(1 2 3)] [lead '(none nulls_low nulls_high)] #:unless (and (= arity 1) (not (eq? lead 'none)))
+                 [dirs (let loop ([k arity]) (if (= k 0) '(()) (for*/list ([d '("asc" "desc")] [r (loop (sub1 k))]) (cons d r))))]
+                 [side '(after before)])
+        (define names (if (eq? lead 'none) (take '("a" "b" "id") arity) (cons "n" (take '("a" "id") (sub1 arity)))))
+        (define keys (for/list ([n names] [d dirs] [i (in-naturals)])
+                       (if (and (= i 0) (not (eq? lead 'none))) (list n d (symbol->string lead)) (list n d))))
+        (define cur (for/list ([n names]) `(param ,(string-append "p_" n) "int")))
+        (keyset-lemma! `(keyset ,keys (,side ,@cur) 1 0 (scan "t")) cols)
+        1))
+    (check-equal? proved 76)))

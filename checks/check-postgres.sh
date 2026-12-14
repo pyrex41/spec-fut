@@ -461,9 +461,15 @@ lock_mutant LK-X LK-X.patch compiler/q-render.rkt '[rollback_to_enclosing] HELD 
 # 23505 on <col>__k, and the mutants CP-1, QM-03, QM-05, QM-44, CP-3, QM-16b killed.
 sh checks/check-pg-coll.sh "$out/q-pg" "$out/coll"
 
+# G2-24′ order, keyset and LIMIT on PostgreSQL (checks/check-pg-page.sh): the 2002-row pagination corpus
+# checks/qpage Q-conc == PostgreSQL == SQLite as lists, the PG-only enum (7b) and collated-key corpus, the
+# pinned EXPLAIN shapes checks/golden/explain-pg.txt, and QM-07, QM-20a-d, QM-35, QM-08p killed.
+command -v sqlite3 >/dev/null 2>&1 || { echo "FAIL postgres: the pagination legs need sqlite3" >&2; exit 1; }
+sh checks/check-pg-page.sh "$out/q-pg" "$out/q-sqlite" "$out/page"
+
 echo "PASS NULL corpus: Q-conc == PostgreSQL$(command -v sqlite3 >/dev/null 2>&1 && echo ' == SQLite') on $(grep -c '^CASE ' "$n/oracle.out") cases"
 echo "PASS Part A: real PostgreSQL CHECK constraints and 100% exact bag equality (Postgres == SQLite == q-core)"
-echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1, lock corpus, QM-37p, QM-38, QM-39p, LT-1, LK-X, collation)"
+echo "postgres: Part A took $(( $(date +%s) - partA_t0 )) s (S0-pg, queries.json, NULL corpus, typed round trip, QM-10p, Part L legacy, strict corpus, QM-06, QM-15, QM-40p, SC-1, PGA-1, lock corpus, QM-37p, QM-38, QM-39p, LT-1, LK-X, collation, pagination)"
 unset PGOPTIONS
 
 # ---------------------------------------------------------------------------

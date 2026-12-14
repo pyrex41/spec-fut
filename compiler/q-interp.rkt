@@ -97,7 +97,8 @@
          dml-eval
          dml-where
          q-dml
-         q-tx q-tx-locks)
+         q-tx q-tx-locks
+         order-spec order-before? row-expand)
 
 (current-bitwidth #f)
 
@@ -319,6 +320,7 @@
     [(list (app op-sym '>) a b) (binop a b (lambda (x y t) (! (le x y t))))]
     [(list (app op-sym '>=) a b) (binop a b (lambda (x y t) (le y x t)))]
     [(list (app op-sym 'contains) a b) (binop a b (qdom-contains D))]
+    [(list (app op-sym (and o (or 'row< 'row>))) (? pair? as) (? pair? bs)) (ev (row-expand o as bs))]
     [ref (resolve-val ref)]))
 
 ;; Q-IR query -> list of krows. db maps each table name to its krows.
@@ -436,7 +438,7 @@
        (define all-rows
          ((qdom-fixpoint D) (= (count-scans name step) 1) brows step-of fp-dedupe))
        (values (if support-only? all-rows (fp-dedupe all-rows)) bcols)]))
-  (define-values (rows _cols) (go q db schema))
+  (define-values (rows _cols) (order-top D q params-env (lambda (n) (go n db schema))))
   rows)
 
 ;; ---------------------------------------------------------------------------
@@ -754,6 +756,102 @@
              [(eq? mode 'continue) (next r cur sps held)]
              [else (values (reverse (cons r trace)) (list 'rollback i) db (reverse (cons held hs)))])]
       [_ (refuse "malformed transaction step ~s" (car ss))])))
+
+;; ---------------------------------------------------------------------------
+;; Order, limit and keyset (G2-24′; G2-DAG-PG row G2-24′, G2-DESIGN §3.2, §3.4, G2-LANGUAGE §8.3)
+;; ---------------------------------------------------------------------------
+;; Only at the top of a query (q-rules order-top), each over an order the checker proves total
+;; (q-rules order-total: a derived NOT NULL unique key among the keys):
+;;   (order-by ((col asc|desc [nulls_low|nulls_high]) ...) rel)
+;;   (limit n (order-by keys rel))                 n an int literal or int param, >= 0
+;;   (keyset keys (after|before p ...) n probe rel) one cursor param per key, probe 0 or 1
+;; A key compares by le_c at its column type (int; plain text in code point order; a collated text
+;; by q-coll's order; an enum by declaration index) and key_c for a tie; NULL is lowest unless the
+;; key says nulls_high (G2-LANGUAGE §8.3). Rank of a live row = the multiplicity of the live rows
+;; strictly before it. order-by keeps every row; limit n keeps the rows of rank < n; keyset keeps
+;; the rows strictly after (after) or before (before) the cursor and, among them, those of rank <
+;; n + probe in its scan order: the order for after, the reversed order for before, so a backward
+;; page comes out in reversed order, probe row last (the page envelope reverses it, G2-34). A NULL
+;; cursor value on a NOT NULL key is refused (ERR-10 rejects it at decode). Rows come out by rank
+;; where the ranks are concrete (Q-conc; the order is observable there only), else in input order
+;; (Q-sym, whose results are bags). The concrete ranks are computed by a stable sort, which is the
+;; same count when the order is total.
+(define (order-spec keys cols)
+  (for/list ([k keys])
+    (match k
+      [(list* (? string? c) (app op-sym (and d (or 'asc 'desc))) more)
+       (define-values (i col) (col-index-and-spec cols c))
+       (define nulls (match more ['() 'nulls_low] [(list (app op-sym (and n (or 'nulls_low 'nulls_high)))) n]
+                       [_ (error 'q-interp "invalid order key ~s" k)]))
+       ;; (index type desc? null-first?): NULL sorts first iff it is lowest and the key ascends
+       (list i (q-col-type col) (eq? d 'desc) (eq? (eq? nulls 'nulls_low) (eq? d 'asc)))]
+      [_ (error 'q-interp "invalid order key ~s" k)])))
+
+(define (reverse-spec spec) (for/list ([k spec]) (list (first k) (second k) (not (third k)) (not (fourth k)))))
+
+;; t1 strictly before t2 (whole tuples) in the order spec: a D-bool
+(define (order-before? D spec t1 t2)
+  (let loop ([ks spec])
+    (if (null? ks)
+        #f
+        (match-let* ([(list i ty desc? nf?) (car ks)] [a (list-ref t1 i)] [b (list-ref t2 i)]
+                     [an (sql-null? a)] [bn (sql-null? b)])
+          (define lt (if (|| an bn) (if an (&& (! bn) nf?) (! nf?))
+                         (! ((qdom-le D) (if desc? a b) (if desc? b a) ty))))
+          (define eq (if (|| an bn) (&& an bn) ((qdom-key= D) a b ty)))
+          (|| lt (&& eq (loop (cdr ks))))))))
+
+;; SQL's row comparison, by its definition: OR_j (a_1 = b_1 AND ... a_{j-1} = b_{j-1} AND a_j op b_j)
+(define (row-expand o as bs)
+  (define op (if (eq? o 'row<) '< '>))
+  (let loop ([as as] [bs bs])
+    (define last (list op (car as) (car bs)))
+    (if (null? (cdr as)) last
+        (list 'or last (list 'and (list '= (car as) (car bs)) (loop (cdr as) (cdr bs)))))))
+
+(define (ranked D spec rows cut)
+  (define (before? a b) (order-before? D spec (krow-tuple a) (krow-tuple b)))
+  (define ranks
+    (if (concrete? (for/list ([r rows]) (cons (krow-mult r) (krow-tuple r))))
+        (let ([pos (for/fold ([acc (hasheq)] [prev #f] [n 0] #:result acc)
+                             ([r (sort (filter (lambda (r) (> (krow-mult r) 0)) rows) before?)])
+                     (values (hash-set acc r (if (and prev (not (before? prev r))) (hash-ref acc prev) n))
+                             r (+ n (krow-mult r))))])
+          (for/list ([r rows]) (hash-ref pos r 0)))
+        (for/list ([r rows])
+          (for/fold ([acc 0]) ([o rows] #:unless (eq? o r))
+            (+ acc (if (&& (> (krow-mult o) 0) (before? o r)) (krow-mult o) 0))))))
+  (define kept
+    (for/list ([r rows] [k ranks])
+      (krow (krow-tuple r) (if cut (if (< k cut) (min (krow-mult r) (- cut k)) 0) (krow-mult r)))))
+  (if (concrete? ranks) (map car (sort (map cons kept ranks) < #:key cdr)) kept))
+
+(define (order-top D q params-env go)
+  (define (num n)
+    (define v (match n [(? exact-integer?) n]
+                [(list (app op-sym 'param) name _) (hash-ref params-env (if (symbol? name) (symbol->string name) name))]))
+    (when (and (concrete? v) (or (not (exact-integer? v)) (negative? v))) (error 'q-interp "limit ~s is not an int >= 0" v))
+    v)
+  (match q
+    [(list (app op-sym 'order-by) keys rel)
+     (define-values (rows cols) (go rel))
+     (values (ranked D (order-spec keys cols) rows #f) cols)]
+    [(list (app op-sym 'limit) n (list (app op-sym 'order-by) keys rel))
+     (define-values (rows cols) (go rel))
+     (values (ranked D (order-spec keys cols) rows (num n)) cols)]
+    [(list (app op-sym 'keyset) keys (list (app op-sym (and side (or 'after 'before))) cur ...) n probe rel)
+     (define-values (rows cols) (go rel))
+     (define spec (order-spec keys cols))
+     (define ct (make-list (length cols) 'null))
+     (define c (for/fold ([t ct]) ([k spec] [p cur])
+                 (define v (hash-ref params-env (let ([nm (cadr p)]) (if (symbol? nm) (symbol->string nm) nm))))
+                 (when (and (sql-null? v) (q-col-not-null? (list-ref cols (first k))))
+                   (error 'q-interp "keyset: a NULL cursor value on NOT NULL key ~a" (q-col-name (list-ref cols (first k)))))
+                 (list-set t (first k) v)))
+     (define scan (if (eq? side 'after) spec (reverse-spec spec)))
+     (define past (for/list ([r rows]) (krow (krow-tuple r) (if (order-before? D scan c (krow-tuple r)) (krow-mult r) 0))))
+     (values (ranked D scan past (+ (num n) probe)) cols)]
+    [_ (go q)]))
 
 (module+ test
   (require rackunit)

@@ -140,6 +140,8 @@
      'bool]
     [ref (resolve-col-type ref)]))
 
+(define (no-col ref) (error 'q-core "expected a literal or a param, got ~s" ref))
+
 (define (infer-q-schema q schema params)
   (assert-concrete-ast! q)
   (define norm-params (normalize-params params))
@@ -248,6 +250,26 @@
                      cols cols*)
              cols*
              (loop cols*)))]
+      ;; G2-24′: order-by, limit and keyset (q-interp.rkt; top-level only and total, q-rules)
+      [(list (app op-sym 'order-by) keys rel)
+       (define cols (infer rel sch))
+       (unless (pair? keys) (error 'q-core "order-by needs at least one key: ~s" node))
+       (order-spec keys cols)
+       cols]
+      [(list (app op-sym 'limit) n (list (app op-sym 'order-by) keys rel))
+       (unless (or (exact-nonnegative-integer? n) (eq? (infer-expr-type n norm-params no-col) 'int))
+         (error 'q-core "limit expects an int >= 0 or an int param: ~s" n))
+       (infer (list 'order-by keys rel) sch)]
+      [(list (app op-sym 'keyset) keys (list (app op-sym (or 'after 'before)) cur ...) n probe rel)
+       (define cols (infer (list 'limit n (list 'order-by keys rel)) sch))
+       (unless (and (memv probe '(0 1)) (= (length cur) (length keys)))
+         (error 'q-core "keyset needs one cursor param per key and probe 0 or 1: ~s" node))
+       (for ([k (order-spec keys cols)] [p cur])
+         (define t (q-col-type (list-ref cols (first k))))
+         (unless (and (pair? p) (eq? (op-sym (car p)) 'param) (or (eq? t 'int) (text-type? t))
+                      (comparable-types? (infer-expr-type p norm-params no-col) t))
+           (error 'q-core "keyset cursor ~s must be a param of its key's type ~a" p t)))
+       cols]
       [_ (error 'q-core "unknown relational operator: ~s" node)])))
 
 (define (query-referenced-tables q [bound (set)])
@@ -265,6 +287,7 @@
     [(list (app op-sym 'fixpoint) name base step)
      (set-union (query-referenced-tables base bound)
                 (query-referenced-tables step (set-add bound name)))]
+    [(list (app op-sym (or 'order-by 'limit 'keyset)) _ ... rel) (query-referenced-tables rel bound)]
     [_ (set)]))
 
 (define (query-contains-fixpoint? q)
@@ -278,6 +301,7 @@
      (or (query-contains-fixpoint? lhs) (query-contains-fixpoint? rhs))]
     [(list (app op-sym 'union-all) lhs rhs)
      (or (query-contains-fixpoint? lhs) (query-contains-fixpoint? rhs))]
+    [(list (app op-sym (or 'order-by 'limit 'keyset)) _ ... rel) (query-contains-fixpoint? rel)]
     [_ #f]))
 
 (define (query-contains-group-sum? q)
@@ -292,6 +316,7 @@
      (or (query-contains-group-sum? lhs) (query-contains-group-sum? rhs))]
     [(list (app op-sym 'fixpoint) _ base step)
      (or (query-contains-group-sum? base) (query-contains-group-sum? step))]
+    [(list (app op-sym (or 'order-by 'limit 'keyset)) _ ... rel) (query-contains-group-sum? rel)]
     [_ #f]))
 
 ;; ---------------------------------------------------------------------------
@@ -312,7 +337,7 @@
 (define (make-symbolic-val type prefix)
   (define sym-name (string->symbol prefix))
   (cond
-    [(or (eq? type 'int) (text-type? type)) (constant sym-name integer?)]
+    [(or (eq? type 'int) (text-type? type) (type-enum-labels type)) (constant sym-name integer?)]
     [(eq? type 'bool) (constant sym-name boolean?)]))
 
 (define (make-symbolic-row tbl prefix)

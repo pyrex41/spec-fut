@@ -14,7 +14,9 @@
 ;;                      domain instance (so not injective: a proof holds for
 ;;                      every key function, the concrete one included);
 ;;          le_c        integer `<=` (at plain text: on the encoding, which a
-;;                      proof leaves free, so it covers code point order);
+;;                      proof leaves free, so it covers code point order); G2-24′:
+;;                      at a collated type `<=` of its key function, at an
+;;                      enum type `<=` of the declaration index (its encoding);
 ;;          dedupe      every row position kept, multiplicity 1 for the first
 ;;                      live occurrence of a tuple (under key_c) and 0 after;
 ;;                      the kept row shows q-interp's class-rep (G2-22b′).
@@ -27,7 +29,9 @@
 ;;          key_c       `equal?` (exact, binary); at a collated text type
 ;;                      text:<c> (G2-22b′), `equal?` of q-coll's coll-key under
 ;;                      c (q-coll fails closed outside the collation's domain);
-;;          le_c        integer `<=`; at plain text, code point order (string<=?);
+;;          le_c        integer `<=`; at plain text, code point order (string<=?); G2-24′:
+;;                      at a collated type q-coll's coll-le (pad-compare), at an enum
+;;                      type the declaration index;
 ;;          dedupe      the first live occurrence of each tuple (under key_c),
 ;;                      multiplicity 1, showing q-interp's class-rep (G2-22b′:
 ;;                      per collated column the code point minimum over the
@@ -46,7 +50,7 @@
 ;; run-q-conc is the concrete entry point of the differentials: a database of
 ;; plain tuples (a table absent from the hash is empty) in, the result bag out,
 ;; each tuple repeated by its multiplicity, in row order.
-(require racket/list "q-schema.rkt" "q-interp.rkt" (only-in "q-coll.rkt" coll-key coll-contains?))
+(require racket/list "q-schema.rkt" "q-interp.rkt" (only-in "q-coll.rkt" coll-key coll-le coll-contains?))
 (provide make-Q-sym Q-conc run-q-conc)
 
 (define (int-le a b _type) (<= a b))
@@ -59,11 +63,16 @@
   (define keys (make-hasheq))
   (define (key-of c)
     (hash-ref! keys c (lambda () (define-symbolic* key_c (~> integer? integer?)) key_c)))
-  (lambda (a b type)
-    (define c (type-collation type))
-    (cond [(eq? type 'bool) (<=> a b)]
-          [c (= ((key-of c) a) ((key-of c) b))]
-          [else (= a b)])))
+  (values
+   (lambda (a b type)
+     (define c (type-collation type))
+     (cond [(eq? type 'bool) (<=> a b)]
+           [c (= ((key-of c) a) ((key-of c) b))]
+           [else (= a b)]))
+   ;; G2-24′ le_c: at a collated type, <= of the same key (a total preorder consistent with key_c)
+   (lambda (a b type)
+     (define c (type-collation type))
+     (if c (<= ((key-of c) a) ((key-of c) b)) (<= a b)))))
 
 (define ((make-sym-dedupe sym-key=) rows types)
   (for/list ([ri rows] [i (in-naturals)])
@@ -96,8 +105,8 @@
      x p)))
 
 (define (make-Q-sym depth)
-  (define key= (make-sym-key=))
-  (qdom (sym-fixpoint depth) key= int-le (make-sym-contains) (make-sym-dedupe key=)))
+  (define-values (key= le) (make-sym-key=))
+  (qdom (sym-fixpoint depth) key= le (make-sym-contains) (make-sym-dedupe key=)))
 
 ;; ---- Q-conc ---------------------------------------------------------------
 
@@ -105,7 +114,12 @@
   (define c (type-collation type))
   (if c (equal? (coll-key c a) (coll-key c b)) (equal? a b)))
 
-(define (conc-le a b _type) (if (string? a) (string<=? a b) (<= a b)))
+(define (conc-le a b type)
+  (define ls (type-enum-labels type))
+  (cond [ls (<= (index-of ls a) (index-of ls b))]                  ; G2-24′ declaration order
+        [(type-collation type) (coll-le (type-collation type) a b)] ; G2-24′ pad-compare (== __k order on no_ctl)
+        [(string? a) (string<=? a b)]
+        [else (<= a b)]))
 
 (define (conc-dedupe rows types)
   (reverse

@@ -1,0 +1,13 @@
+QM-20d (G2-DAG-PG row G2-24′; G2-DAG G2-24 [CRITIC-PATCH C14]: one mutant per keyset case) q-render keyset-pred: backward from a NULL cursor uses the
+non-NULL form (an empty page). Caught by the page leg of checks/check-pg-page.sh (page_bwd from a NULL
+cursor) and by the keyset lemma.
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -1178,5 +1178,5 @@
+                       full))                                             ; NULLs first, non-NULL cursor (FG backward; QM-20c)
+      (define p-null (if (not nf?)
+                         `(and (is-null ,c1) ,rest)                       ; NULLs last, NULL cursor (FG forward; QM-20b)
+-                        `(or (not-null ,c1) (and (is-null ,c1) ,rest)))) ; NULLs first, NULL cursor (FG backward; QM-20d)
++                        full))                                           ; NULLs first, NULL cursor (FG backward; QM-20d)
+      `(or (and (not-null ,p1) ,p-nn) (and (is-null ,p1) ,p-null))]))

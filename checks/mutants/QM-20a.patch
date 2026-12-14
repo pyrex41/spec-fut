@@ -1,0 +1,15 @@
+QM-20a (G2-DAG-PG row G2-24′; G2-DAG G2-24 [CRITIC-PATCH C14]: one mutant per keyset case) q-render keyset-pred: forward from a non-NULL cursor (FG
+created desc nulls_low: NULLs last) drops the NULL-tail branch. Caught by the page leg of checks/check-pg-page.sh
+(page_fwd at the NULL boundary) and by the keyset lemma (q-compiler rejects page_fwd).
+
+--- a/compiler/q-render.rkt
++++ b/compiler/q-render.rkt
+@@ -1174,7 +1174,7 @@
+      (define rest (chain (cdr ks) (cdr cur)))
+      (define-values (_d nf?) (key-scan (car keys) (eq? side 'before)))
+      (define p-nn (if (not nf?)
+-                      `(or ,full (is-null ,c1))                          ; NULLs last, non-NULL cursor (FG forward; QM-20a)
++                      full                                               ; NULLs last, non-NULL cursor (FG forward; QM-20a)
+                       full))                                             ; NULLs first, non-NULL cursor (FG backward; QM-20c)
+      (define p-null (if (not nf?)
+                         `(and (is-null ,c1) ,rest)                       ; NULLs last, NULL cursor (FG forward; QM-20b)
