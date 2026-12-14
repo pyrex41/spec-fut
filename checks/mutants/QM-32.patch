@@ -5,7 +5,7 @@ expression rejected by no-div-in-dml": the statements then pass. Run by checks/c
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -388,7 +388,7 @@
+@@ -529,7 +529,7 @@
  ;; Rule:No-Div-In-DML (QM-32). Division by zero in a DML expression is an evaluation error (MySQL
  ;; 1365 under ERROR_FOR_DIVISION_BY_ZERO, PG 22012) that no column CHECK models, so the class is
  ;; made unreachable: a division form (/ div mod %) in an update's WHERE or assign values is rejected.

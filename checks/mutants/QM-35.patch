@@ -4,7 +4,7 @@ checks/check-pg-page.sh (by_prio: PG orders a native enum in declaration order, 
 
 --- a/compiler/q-dom.rkt
 +++ b/compiler/q-dom.rkt
-@@ -107,7 +107,7 @@
+@@ -116,7 +116,7 @@
  
  (define (conc-le a b type)
    (define ls (type-enum-labels type))

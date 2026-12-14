@@ -5,7 +5,7 @@ checks/check-q-mutants.sh (catcher `rules`, signature QM-34).
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -292,7 +292,7 @@
+@@ -301,7 +301,7 @@
             [(list (app op-sym 'contains) _ b)
              (match b
                [(list (app op-sym 'param) (app (lambda (n) (if (symbol? n) (symbol->string n) n)) n) _)

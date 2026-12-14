@@ -6,7 +6,7 @@ Run by checks/check-q-mutants.sh (catcher `rules`, signature QM-27).
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -57,7 +57,7 @@
+@@ -61,7 +61,7 @@
  ;; TODO(date type, owner of the 1525 row): once Q-IR has a typed date literal, add a
  ;; QM-27 case where this ban is the ONLY rejection (today schema-check also rejects).
  (define (zero-date-literal? x)

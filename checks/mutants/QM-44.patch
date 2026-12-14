@@ -4,7 +4,7 @@ of the collation corpus in checks/check-postgres.sh (reach: 25 raw rows, 19 key 
 
 --- a/compiler/q-interp.rkt
 +++ b/compiler/q-interp.rkt
-@@ -432,7 +432,7 @@
+@@ -434,7 +434,7 @@
           (define-values (step-rows _sc) (go step (hash-set cur-db name rows) ext-schema))
           step-rows)
         ;; G2-22b′: the fixpoint's dedupe, at every step and on the result, is key_c's (QM-44).

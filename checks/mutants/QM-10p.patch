@@ -7,7 +7,7 @@ QM-10p.patch (QM-10′; no prime in file names). Applied in a scratch copy by ch
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -570,7 +570,7 @@
+@@ -604,7 +604,7 @@
      ((24 #f) "integer" #t)
      ((24 #t) "integer" #t)
      ((32 #f) "integer" #f)

@@ -329,7 +329,7 @@
 # renders ORDER BY with explicit NULLS FIRST/LAST, the keyset successor predicate (PG row form) and
 # native enums; its differential grows by checks/check-pg-page.sh and checks/qpage.rkt (untrusted;
 # corpora checks/qpage/*.json `out`; pin checks/golden/explain-pg.txt) with QM-07, QM-20a-d, QM-08p
-# (and QM-35 on q-dom.rkt). Stacked on G2-26′ (f7fafb2): TCB-Q 1759 -> TBD (+TBD, under the 25%
+# (and QM-35 on q-dom.rkt). Stacked on G2-26′ (f7fafb2): TCB-Q 1759 -> 1874 (+115, 6.5%, under the 25%
 # ratchet and TCB-Q <= 2000); TCB-K does not move.
 #
 # Q-IR classification (G2-06a), first counted at 75554b7:

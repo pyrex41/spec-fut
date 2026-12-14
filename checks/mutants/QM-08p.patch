@@ -4,7 +4,7 @@ leg of checks/check-pg-page.sh: checks/golden/explain-pg.txt's Index Cond on ROW
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -265,7 +265,7 @@
+@@ -275,7 +275,7 @@
      ;; G2-24′: SQL's row comparison (q-interp row-expand); each pair keyed as its own comparison
      [(list (app op-sym (and o (or 'row< 'row>))) (? pair? as) (? pair? bs))
       (define ps (for/list ([a as] [b bs]) (operands (list a b))))

@@ -5,7 +5,7 @@ entry keyset_nullable_no_nulls of checks/qpage/corpus.json). Run by checks/check
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -443,7 +443,7 @@
+@@ -470,7 +470,7 @@
                 (reject "keyset-total" ast (format "keyset key ~a must be an int or a collated text" (car k))))
               (unless (q-col-not-null? c)
                 (unless (= i 0) (reject "keyset-total" ast (format "nullable keyset key ~a is not the leading key" (car k))))

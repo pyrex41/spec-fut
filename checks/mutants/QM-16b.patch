@@ -7,13 +7,13 @@ row '\u4100\u4100' (weights 4100 4100, bytes 41 00 41 00) contains 'A' (weight 0
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -269,7 +269,8 @@
+@@ -271,7 +271,8 @@
      [(list (app op-sym 'contains) a b)
       (unless (compare-coll (list a b) resolve-sql-col) (error 'q-render "contains without a collation: ~s" expr))
       (define ops (operands (list a b)))
 -     (format "(strpos(~a, ~a) > 0)" (car ops) (cadr ops))]
 +     (define (w k) (format "CASE WHEN ~a IS NULL THEN NULL ELSE coalesce((SELECT string_agg(decode(lpad(to_hex(ascii(t.c) - 65536), 4, '0'), 'hex'), ''::bytea ORDER BY t.i) FROM unnest(string_to_array(~a, NULL)) WITH ORDINALITY AS t(c, i)), ''::bytea) END" k k))
 +     (format "(position(~a in ~a) > 0)" (w (cadr ops)) (w (car ops)))]
-     [ref (cref-sql (resolve-sql-col ref))]))
- 
- (define (render-sql-query q schema params dialect)
+     ;; G2-24′: SQL's row comparison (q-interp row-expand); each pair keyed as its own comparison
+     [(list (app op-sym (and o (or 'row< 'row>))) (? pair? as) (? pair? bs))
+      (define ps (for/list ([a as] [b bs]) (operands (list a b))))

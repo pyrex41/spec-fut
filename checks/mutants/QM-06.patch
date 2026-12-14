@@ -6,7 +6,7 @@ too_long_fail). Applied in a scratch copy by check-postgres.sh.
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -757,7 +757,7 @@
+@@ -791,7 +791,7 @@
      [(list 'int bits u?) (let ([ty (cadr (assoc (list bits u?) pg-int-types))])
                             (if (string-prefix? ty "numeric") "numeric" ty))]
      [(list 'decimal _ _ _) "numeric"]

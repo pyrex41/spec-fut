@@ -7,7 +7,7 @@ checks/check-q-mutants.sh (catcher `rules`, signature CP-4).
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -269,7 +269,7 @@
+@@ -278,7 +278,7 @@
         (for ([u (coll-uses ast schema params)] #:when (and (eq? (car u) 'cmp) (caddr u)))
           (define coll (cmp-coll (cadr u)))
           (for ([o (cadr u)])
