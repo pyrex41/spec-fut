@@ -36,54 +36,73 @@ MODS="compiler/effect-sig.rkt compiler/protocol-rules.rkt compiler/test-fixtures
 MUTANTS="EM-01:EM-01 EM-07:EM-07 EM-LP1-rkt:EM-LP1 EM-02:EM-02 EM-03:EM-03 EM-04:EM-04 EM-05:EM-05 EM-06:EM-06 EM-08:EM-08 EM-09:EM-09 EM-10:EM-10"
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/em-mutants.XXXXXX") || exit 2
-trap 'rm -rf "$W"' EXIT
-# Compiled files go under $W/zo (rosette is a read-only source collection in the store, so
-# it cannot be compiled in place); racket's own collections are still read from `same`.
-# Every run uses the same tree path $W/t, so the base's compiled files stay valid for it.
-T="$W/t"; ZO="$W/zo"
-export PLTCOMPILEDROOTS="$ZO:same"
+trap 'chmod -R u+w "$W" 2>/dev/null; rm -rf "$W"' EXIT
+trap 'exit 130' INT TERM
+# Compiled files go under a per-run root (rosette is a read-only source collection in the store,
+# so it cannot be compiled in place). The trailing ':' keeps the installation's default roots
+# (same, and nix racket's lib/racket/compiled), so racket's own collections are never recompiled:
+# with "$ZO:same" every run recompiled ~290 collection modules (93 s against 18 s).
+# Each mutant runs in its own tree $W/t-ID with its own roots $W/zo-ID, seeded from the base's
+# compiled files (rosette's stay valid at any tree path; the tree's own modules recompile).
+JOBS=${EM_JOBS:-${NIX_BUILD_CORES:-4}}
+[ "$JOBS" -gt 0 ] 2>/dev/null || JOBS=4
+[ "$JOBS" -le 6 ] || JOBS=6
 mkdir "$W/src0"
 cp -Rp compiler specs lang "$W/src0/" || { echo "em-mutants: copy failed" >&2; exit 2; }
 chmod -R u+w "$W/src0"
-fresh() { rm -rf "$T" "$ZO"; cp -Rp "$W/src0" "$T"; if [ -d "$W/zo0" ]; then cp -Rp "$W/zo0" "$ZO"; fi; }
+# fresh ID: a copy of the source (and of the base's compiled files) for one run
+fresh() { T="$W/t-$1"; ZO="$W/zo-$1"; rm -rf "$T" "$ZO"; cp -Rp "$W/src0" "$T"; if [ -d "$W/zo0" ]; then cp -Rp "$W/zo0" "$ZO"; chmod -R u+w "$ZO"; fi; }
 
 echo "em-mutants: base"
-fresh
-if ! (cd "$T" && raco make $MODS && timeout $PER_TIMEOUT raco test $MODS) > "$W/base.log" 2>&1; then
+fresh base
+if ! (cd "$T" && PLTCOMPILEDROOTS="$ZO:" raco make $MODS && PLTCOMPILEDROOTS="$ZO:" timeout $PER_TIMEOUT raco test $MODS) > "$W/base.log" 2>&1; then
   tail -40 "$W/base.log" >&2
   echo "em-mutants: FAIL the unmutated tests do not pass" >&2
   exit 1
 fi
 cp -Rp "$ZO" "$W/zo0"
 
-# run ID SIG -> 0 killed, 1 not killed, 2 harness error
+# run ID SIG -> 0 killed, 1 not killed, 2 harness error; its report goes to $W/r-ID
 run() {
   id=$1; sig=$2; p="$SRC/checks/mutants/$id.patch"; log="$W/m-$id.log"
   test -f "$p" || { echo "  $id: missing $p" >&2; return 2; }
   n=$(grep -c '^+++ b/' "$p")
   [ "$n" -eq 1 ] || { echo "  $id: the patch must target exactly one file (has $n)" >&2; return 2; }
-  fresh
+  fresh "$id"
   patch -p1 -F0 -N -s -d "$T" -i "$p" > "$log" 2>&1 || { cat "$log" >&2; echo "  $id: patch does not apply" >&2; return 2; }
   rc=0
-  (cd "$T" && raco make $MODS && timeout $PER_TIMEOUT raco test $MODS) >> "$log" 2>&1 || rc=$?
-  if [ $rc -ne 0 ] && grep -Fq "$sig" "$log"; then
+  (cd "$T" && PLTCOMPILEDROOTS="$ZO:" raco make $MODS && PLTCOMPILEDROOTS="$ZO:" timeout $PER_TIMEOUT raco test $MODS) >> "$log" 2>&1 || rc=$?
+  chmod -R u+w "$T" "$ZO" 2>/dev/null; rm -rf "$T" "$ZO"
+  # killed only by a test FAILURE whose message names the id (the `ID:` prefix every must-fail
+  # message uses), so an unrelated breakage, or a diagnostic quoting the id, does not count
+  if [ $rc -ne 0 ] && grep -Fq "$sig:" "$log"; then
     echo "  $id: KILLED (rc=$rc; a failing test names $sig)"; return 0
   fi
   echo "  $id: NOT KILLED (rc=$rc)"; tail -20 "$log"; return 1
 }
+# job ID SIG: run in the background, report and status to files
+job() { run "$1" "$2" > "$W/r-$1" 2>&1; echo $? > "$W/s-$1"; }
 
+ALL="$MUTANTS emnoop:EM-NOOP-NEVER"
+i=0
+for m in $ALL; do
+  job "${m%%:*}" "${m#*:}" &
+  i=$((i+1))
+  [ $((i % JOBS)) -ne 0 ] || wait
+done
+wait
 fail=0
 for m in $MUTANTS; do
-  id=${m%%:*}; sig=${m#*:}
-  run "$id" "$sig"; r=$?
-  [ $r -eq 0 ] || { echo "em-mutants: $id NOT KILLED or harness error (r=$r)" >&2; fail=1; }
+  id=${m%%:*}
+  cat "$W/r-$id"; r=$(cat "$W/s-$id" 2>/dev/null || echo 2)
+  [ "$r" -eq 0 ] || { echo "em-mutants: $id NOT KILLED or harness error (r=$r)" >&2; fail=1; }
 done
 # The canary: a comment-only change, with a signature no test message contains.
-run emnoop "EM-NOOP-NEVER"; r=$?
-if [ $r -eq 1 ] && grep -q "tests passed" "$W/m-emnoop.log"; then
+r=$(cat "$W/s-emnoop" 2>/dev/null || echo 2)
+if [ "$r" -eq 1 ] && grep -q "tests passed" "$W/m-emnoop.log"; then
   echo "  emnoop: NOT KILLED (expected)"
 else
-  echo "em-mutants: the emnoop canary did not run clean (r=$r)" >&2; fail=1
+  cat "$W/r-emnoop"; echo "em-mutants: the emnoop canary did not run clean (r=$r)" >&2; fail=1
 fi
 if [ $fail -ne 0 ]; then echo "FAIL em-mutants" >&2; exit 1; fi
 echo "PASS em-mutants: 11 EM mutants KILLED, emnoop NOT KILLED"
