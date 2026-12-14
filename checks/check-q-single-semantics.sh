@@ -36,7 +36,8 @@
 # key_c is the meaning of text equality; its tables are read only by q-coll.rkt and
 # its PostgreSQL face is generated only by compiler/coll-pg.rkt:
 #   key-fn      an SQL function definition (CREATE [OR REPLACE] FUNCTION) in a .rkt
-#               under compiler/ only in compiler/coll-pg.rkt; and compiler/q-render.rkt
+#               under compiler/ only in compiler/coll-pg.rkt (one named exception: q_lock, G2-40's
+#               lock helper in q-render.rkt); and compiler/q-render.rkt
 #               (the renderer) never spells a hand-made key: citext, lower( upper(
 #               rtrim( ltrim( btrim( translate( unaccent (case-insensitive);
 #   coll-table  q-coll's table readers (coll-key/table, coll-compare/table,
@@ -94,7 +95,10 @@ fail=0
 nentry=0
 # G2-22b′ one key function (rules key-fn, coll-table), over the .rkt files under compiler/
 for f in $(printf '%s\n' $files | grep '^compiler/'); do
-  if [ "$f" != compiler/coll-pg.rkt ] && nocomment "$f" | grep -Eq "$p_fn"; then
+  # The one named exception: G2-40's advisory-lock helper q_lock in the renderer, which is not a
+  # key function (orchestrator ruling 2026-12-13). It is exempted by exact name, so any other SQL
+  # function definition outside coll-pg.rkt, a key function included (CP-2), still fails.
+  if [ "$f" != compiler/coll-pg.rkt ] && nocomment "$f" | { if [ "$f" = compiler/q-render.rkt ]; then grep -Ev 'CREATE (OR REPLACE )?FUNCTION q_lock\('; else cat; fi; } | grep -Eq "$p_fn"; then
     echo "check-q-single-semantics: FAIL key-fn $f (an SQL function definition outside compiler/coll-pg.rkt)"; fail=1
   fi
   if [ "$f" = compiler/q-render.rkt ] && nocomment "$f" | grep -Eiq "$p_handkey"; then
