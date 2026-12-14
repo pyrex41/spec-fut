@@ -182,7 +182,7 @@
   (define (expr! env e [cols '()])
     (match e
       [(? symbol? x)
-       (when (and (eq? (binding env x) 'sql-err) (not (memq x cols)))
+       (when (eq? (binding env x) 'sql-err)
          (reject "err-cooccur" "~a: the (on (sql-err ~a)) binder is read outside a (cause ~a) fail argument: the arm may not distinguish SQL error classes (QM-19, DSL-KERNEL K8 one handler)" name x x))
        (unless (or (bound? env x) (memq x cols)) (reject "scope" "~a: unbound name ~a" name x))]
       [(list (or 'text 'enum 'col) _ ...) (void)]
@@ -260,7 +260,7 @@
          (match y
            [(list 'values (list (? symbol? col) e) ...) (for ([v e]) (expr! env v)) col]
            [(list (or 'assign 'touch) (list (? symbol? col) e) ...) (for ([v e]) (expr! env v cols-of)) col]
-           [(list 'where p) '()]
+           [(list 'where p) (expr! env p cols-of) '()]
            [(list 'on _ ...) '()]
            [_ (reject "dml" "~a: ~a ~a: bad clause ~s" name kd x y)]))))
     (define classes (classes-of tb written))
@@ -380,7 +380,13 @@
       [(list 'fail (? symbol? e) args ...)
        (for ([a args]) (match a [(list 'cause (? symbol? x))
                                  (unless (binding env x) (reject "scope" "~a: unbound name ~a" name x))]
-                                [(list 'cause x) (expr! env x)] [_ (void)]))
+                                [(list 'cause x) (expr! env x)]
+                                ;; other args are labels ((field status), (rule required)), not reads, so no
+                                ;; scope check; but the sql-err binder may appear only under (cause s)
+                                [(or (? symbol? x) (list (? symbol?) (? symbol? x)))
+                                 (when (eq? (binding env x) 'sql-err)
+                                   (reject "err-cooccur" "~a: the (on (sql-err ~a)) binder is read outside a (cause ~a) fail argument (QM-19)" name x x))]
+                                [_ (void)]))
        (fail-target e c)]
       [(list 'abort _ ...) (respond (list 'abort) c)]
       [(list 'respond (? exact-integer? st) body _ ...)
@@ -678,11 +684,19 @@
   (for ([b (list "(if (has s (enum too-long)) (fail toolong) (fail rejected))"
                  "(when (has s (enum too-long)) (fail toolong)) (fail rejected)"
                  "(let z s) (fail rejected)"
-                 "(fail rejected (cause (pick s)))")])
+                 "(fail rejected (cause (pick s)))"
+                 "(fail rejected s)"
+                 "(fail rejected (detail s))")])
     (check-equal? (rule-of (mod #:body (arm b) #:sql qm19-sql)) "err-cooccur"
                   (format "QM-19: an on-arm that reads its sql-err binder outside (cause s) must be rejected: ~a" b)))
   (check-equal? (rule-of (mod #:body (arm "(fail rejected (cause s))") #:sql qm19-sql)) 'pass)
   (check-equal? (rule-of (mod #:body (arm "(fail rejected (cause q))") #:sql qm19-sql)) "scope")
+  ;; the where predicate of a DML statement in the arm is a read too (G2S-LANGUAGE §5A resolves the binder there)
+  (check-equal? (rule-of (mod #:body "(tx (savepoint sp) (insert ins t (values (id p) (name (ctor some \"a\"))) (on (sql-err s) (rollback-to sp) (update-present u t (where (has s (enum too-long))) (assign (name (ctor some \"b\")))) (when (= u.affected 1) (fail toolong)) (fail rejected)))) (respond 201 p)" #:sql qm19-sql))
+                "err-cooccur" "QM-19: an arm may not branch on s through a where predicate")
+  ;; where predicates are scope-checked: columns of the table and bound names only
+  (check-equal? (rule-of (mod #:body "(tx (update-present u t (where (= id zz)) (assign (name (ctor some \"b\"))))) (respond 201 p)")) "scope")
+  (check-equal? (rule-of (mod #:body "(tx (update-present u t (where (= id p)) (assign (name (ctor some \"b\"))))) (respond 201 p)")) 'pass)
 
   ;; ---- error cases, scope, port calls, locks, A6, respond
   (check-equal? (rule-of (mod #:body "(fail nope)")) "error-case")

@@ -5,7 +5,7 @@ order). Run by checks/check-em-mutants.sh (signature QM-48).
 
 --- a/compiler/lang/op-elab.rkt
 +++ b/compiler/lang/op-elab.rkt
-@@ -476,7 +476,7 @@
+@@ -482,7 +482,7 @@
                (define req (node-req n))
                (define read? (eq? (car req) 'Query))
                (define place? (and read? (pair? stack) (not snap)))

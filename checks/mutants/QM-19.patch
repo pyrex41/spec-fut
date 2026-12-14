@@ -5,7 +5,7 @@ mapped to different responses". Run by checks/check-q-mutants.sh (catcher `rules
 
 --- a/compiler/q-rules.rkt
 +++ b/compiler/q-rules.rkt
-@@ -1216,7 +1216,7 @@
+@@ -1373,7 +1373,7 @@
           (unless (assoc c mapping)
             (reject-cooccur stmt (format "SQL error class ~a of ~a maps to no response" c stmt))))
         (define rs (remove-duplicates (for/list ([c classes]) (cdr (assoc c mapping)))))
