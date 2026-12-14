@@ -18,7 +18,9 @@
 ;; G2E): each fallible step is a branch on an input word with its declared error. (dry-run ...
 ;; [(outer-tx)]) splits the machine on the input word `dry` (G2-DESIGN §5.2.4); on dry = 1:
 ;;  - with (outer-tx), an outer transaction `dry` opens at that step and rolls back at the end;
-;;  - every sql-commit is rewritten to sql-rollback (G2-DESIGN §5.2 item 5; the G2-29 advisory);
+;;  - no commit is outermost (G2-DESIGN §5.2 item 5; the G2-29 advisory): with (outer-tx) an op tx
+;;    is a savepoint in `dry` (DSL-KERNEL K9), whose close is a nested sql-commit (a release) while
+;;    `dry` rolls back; with no outer tx, the op tx's commit is rewritten to sql-rollback;
 ;;  - an emit on a `dry_run suppress` port is dropped (no request, no token; EM-05's use site).
 ;;
 ;; Judgments (each fails closed with a diagnostic, stage "op-elab"):
@@ -294,8 +296,11 @@
        (set! txn (add1 txn))
        (define t (format "tx~a" txn))
        (define inner (struct-copy ctx c [stack (cons t (ctx-stack c))] [optx (add1 (ctx-optx c))] [envs (remove-duplicates (append es (ctx-envs c)))]))
-       ;; G2-DESIGN §5.2 item 5: under dry-run every sql-commit is rewritten to sql-rollback
-       (define close (if (= (ctx-dry c) 1)
+       ;; G2-DESIGN §5.2 item 5: under dry-run the commit is rewritten to sql-rollback. Under
+       ;; (outer-tx) the op tx is a savepoint in the outer `dry` tx (DSL-KERNEL K9, terms.shen
+       ;; (in (s dz))): it closes with a nested commit (a release) and `dry` rolls back, so no
+       ;; commit is ever outermost; with no outer tx, the op tx's own commit is the rewritten one
+       (define close (if (and (= (ctx-dry c) 1) (null? (ctx-stack c)))
                          (new! 'req (list 'Rollback t) (list (list 'sql-rollback t)) (list (cons 'ok k)) (ctx-stack inner))
                          (new! 'req (list 'Commit t) (list (list 'sql-commit t)) (list (cons 'ok k)) (ctx-stack inner))))
        (define body (el (tx-body s) env inner close))
@@ -573,12 +578,15 @@
     (check-not-false (member resp (hash-ref r 'responses)) resp))
   (define progs (map (lambda (s) (read (open-input-string s))) (hash-ref r 'program-list)))
   (define (dry? p) (and (pair? p) (equal? (car p) '(sql-begin "dry"))))
-  ;; dry = 1: the outer tx rolls back last, no sql-commit survives the rewrite, the suppressed kick is
-  ;; dropped, and the read view precedes the lock (allowed by the module's legacy-snapshot only)
+  ;; dry = 1: the op tx is a savepoint in the outer tx (its close a nested commit), the outer tx
+  ;; rolls back last, so no commit is outermost; the suppressed kick is dropped; and the read view
+  ;; precedes the lock (allowed by the module's legacy-snapshot only)
   (for ([p progs] #:when (dry? p))
     (check-equal? (last p) '(sql-rollback "dry"))
-    (check-false (assq 'sql-commit p))
+    (check-false (member '(sql-commit "dry") p))
     (check-false (assq 'emit p)))
+  (check-not-false (member '((sql-begin "dry") (sql-snapshot) (sql-begin "tx2") (lock seq-lock) (sql-commit "tx2") (sql-rollback "dry")) progs)
+                   "dry = 1, 201: the op tx releases inside dry, so the reload sees its row")
   (check-not-false (member '((sql-begin "dry") (sql-snapshot) (sql-begin "tx2") (lock seq-lock) (sql-rollback "tx2") (sql-rollback "dry")) progs))
   ;; dry = 0: the lock comes first in the tx, the read view after it; the kick is in the tx
   (check-not-false (member '((sql-begin "tx1") (lock seq-lock) (sql-snapshot) (emit "issue_events" "created" "legacy_in_tx") (sql-commit "tx1")) progs))
