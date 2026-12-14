@@ -173,6 +173,12 @@
   (check-true ((qdom-contains Q-conc) "Fix gì-1" "GI" 'text:utf8mb3_general_ci))
   (check-false ((qdom-contains Q-conc) "Fix gì-1" "GI" 'text:utf8mb3_bin))
   (check-false ((qdom-contains Q-conc) "abc" "c " 'text:utf8mb3_general_ci))
+  ;; contains(NULL, p) = U (A9): neither contains nor its negation keeps the NULL row
+  (define-runtime-path qcoll6 "../checks/qcoll/schema.json")
+  (define idb (hash "issues" '((1 10 "abc" 1) (2 10 null 2))))
+  (define (cids p) (run-q-conc `(project ("id") (filter ,p (scan "issues"))) idb (load-q-schema qcoll6) (hash "c" "B")))
+  (check-equal? (cids '(contains "name" (param "c" "text"))) '((1)))
+  (check-equal? (cids '(not (contains "name" (param "c" "text")))) '())
   ;; 7. Q-sym and Q-conc dedupe agree on a concrete bag.
   (define rows (list (krow '(1) 1) (krow '(2) 0) (krow '(1) 2) (krow '(3) 1)))
   (check-equal? (map krow-tuple (filter (lambda (r) (> (krow-mult r) 0))

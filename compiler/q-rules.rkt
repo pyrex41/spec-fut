@@ -916,9 +916,8 @@
     (define (ids q pat) (run-q-conc q idb cs (hash "code" pat)))
     (check-equal? (ids (has-code '(param "code" "text")) "c ") '((2)))
     (check-equal? (ids (has-code '(param "code" "text")) "C") '((1) (2)))
-    ;; contains(NULL, p) = U: neither contains nor its negation keeps row 3
-    (check-equal? (ids '(project ("id") (filter (not (contains "name" (param "code" "text"))) (scan "issues"))) "x")
-                  '((1) (2)))
+    ;; (contains(NULL, p) = U is q-dom's unit 6 and the PG corpus's not_contains_name: this unit stays
+    ;; a QM-16 catcher that the 3VL mutants QM-01/QM-02 do not touch)
     ;; Q-sym: equal keys do not force equal contains (no key congruence)
     (define D (make-Q-sym 1))
     (define-symbolic a b pt integer?)
