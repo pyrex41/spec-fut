@@ -93,6 +93,10 @@
 (define (strict-schema schema-path keys)   ; -> (values imported-tables dtable-schema raw-type)
   (define bs (call-with-input-file schema-path port->bytes))
   (define tables (import-schema-bytes bs (hex (sha256-bytes bs)) "tenant" #f))
+  ;; keys come from one source (q-render "Keys"): corpus.json through render-pg-keys, so the typed
+  ;; DDL must render none
+  (for ([tb tables] #:when (or (pair? (imp-table-primary tb)) (pair? (imp-table-unique tb))))
+    (fail "table ~a: schema.json declares a primary or unique key; keys belong in corpus.json" (imp-table-name tb)))
   (define sj (with-input-from-bytes bs read-json))
   (define (raw-type t c)
     (hash-ref (findf (lambda (x) (equal? (hash-ref x 'name) c))

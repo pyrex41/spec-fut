@@ -44,9 +44,11 @@
 ;; SQLite collation is unsupported: any collated column on the sqlite dialect is an error.
 ;;
 ;; Keys: one design. A text column of a key is keyed on its generated <col>__k, which only the typed
-;; DDL renders (from the q-import keys, above). render-pg-keys (below) renders a dtable schema's keys
-;; as named ALTER TABLE constraints over int, decimal and date columns; it refuses a text key column,
-;; since a dtable carries no collation and so no <col>__k (the G2-23′ strict corpus has none).
+;; DDL renders (from the q-import keys, above), since a dtable carries no collation. render-pg-keys
+;; (below) renders a dtable schema's keys under the same names (<table>_pkey, the UNIQUE's own name)
+;; as ALTER TABLE statements (an FK needs both tables) over int, decimal and date columns, and
+;; refuses a text key column. A caller takes a table's keys from one of the two, never both
+;; (checks/qstrict.rkt refuses a q-import schema that declares keys).
 ;;
 ;; Strict DML (G2-23′; G2-DAG-PG row G2-23′; semantics q-interp.rkt q-dml / q-tx):
 ;;   render-pg-keys     named PRIMARY KEY, UNIQUE and FOREIGN KEY constraints of a dtable schema, as
@@ -772,7 +774,7 @@
           ""
           (begin (no-text-key! tb (dtable-primary tb))
                  (format "ALTER TABLE ~a ADD CONSTRAINT ~a PRIMARY KEY (~a);\n" t
-                         (pg-ident! (format "~a__pk" (dtable-name tb)) "key name") (ident-list (dtable-primary tb)))))
+                         (pg-ident! (format "~a_pkey" (dtable-name tb)) "key name") (ident-list (dtable-primary tb)))))
       (string-append*
        (for/list ([u (dtable-uniques tb)])
          (no-text-key! tb (cdr u))

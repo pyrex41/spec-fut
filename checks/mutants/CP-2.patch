@@ -5,7 +5,7 @@ extended grep gate checks/check-q-single-semantics.sh (rule key-fn), run by chec
 
 --- a/compiler/q-render.rkt
 +++ b/compiler/q-render.rkt
-@@ -123,6 +123,7 @@
+@@ -125,6 +125,7 @@
  ;; The one way a query reads a key: the stored key column when there is one, else coll-pg's function
  ;; (QM-05 renders citext here instead).
  (define (render-key coll sql [stored #f]) (or stored (pg-key-call coll sql)))
