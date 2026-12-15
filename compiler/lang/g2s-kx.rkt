@@ -1183,7 +1183,8 @@
 ;; ledger.json's exactly. (2) Every defn of every G-READ module has a verdict, covered or rejected,
 ;; equal to core-expected; every covered defn's words use only + - = != <= > and if (re-checked
 ;; here). (3) The must-fails (RD-4, RD-5, DV-1) are rejected with their reason and their pass
-;; neighbours are accepted.
+;; neighbours are accepted. ST-1 (G2-DAG-PG E-8): a module using a deferred (json-extract) or later
+;; (json-contains) construct, nested in a query, is not read at all (want (no-read RX)).
 (define core-expected
   '((covered next-seq next-pseq has-sub sub-or-zero has-text pick inc1 ok fit8)
     (rejected (pick2 "max2 has no K-IR availability") (pick3 "max2 has no K-IR availability")
@@ -1199,7 +1200,13 @@
     ("RD-5/pass" "(defn g {i64 --> i64} N -> (add N 1))\n(defn f {i64 --> i64} N -> (g (g N)))" covered)
     ("DV-1" "(defn half {i64 --> i64} N -> (div N 2))\n(op o (body (let x (half 4)) (respond 200 x)))" (no-core "defn half rejected: dsl-read: div has no K-IR availability"))
     ("OPQ-1" "(type t (text (len 9 char) utf8mb4 utf8mb4_bin))\n(defn f {(option t) --> i64} [some X] -> (add X 1) [none] -> 0)" (rejected "X has a type with no words"))
-    ("DV-1/pass" "(defn twice {i64 --> i64} N -> (add N N))\n(op o (body (let x (twice 4)) (respond 200 x)))" core-ok)))
+    ("DV-1/pass" "(defn twice {i64 --> i64} N -> (add N N))\n(op o (body (let x (twice 4)) (respond 200 x)))" core-ok)
+    ("ST-1" "(defn f {i64 --> i64} N -> N)\n(query q (db tenant) (params (p project-id)) (body (select (where (from feature_config fc) (= fc.project_id p)) (v (json-extract fc.config \"$.x\")))) (cardinality zero-or-one))"
+     (no-read "construct expr:json-extract has status deferred; not admitted in g2s 1 [(]construct table; ST-1[)]"))
+    ("ST-1/later" "(defn f {i64 --> i64} N -> N)\n(query q (db tenant) (params (p project-id)) (body (select (where (from feature_config fc) (json-contains fc.config \"x\")) (v fc.config))) (cardinality zero-or-one))"
+     (no-read "construct pred:json-contains has status later; not admitted in g2s 1 [(]construct table; ST-1[)]"))
+    ("ST-1/pass" "(defn f {i64 --> i64} N -> N)\n(query q (db tenant) (params (p project-id)) (body (select (where (from feature_config fc) (= fc.project_id p)) (v fc.config))) (cardinality zero-or-one))"
+     covered)))
 (define (sig-erased s)
   (define (port p) (struct-copy sig-port p [type #f]))
   (struct-copy sig s [types (hasheq)] [fields (for/list ([f (sig-fields s)]) (struct-copy sig-field f [type #f]))]
@@ -1246,6 +1253,14 @@
   ;; (3) the must-fails and their pass neighbours, read by dsl-read alone (no lint)
   (for ([c core-controls])
     (match-define (list id text want) c)
+    (define read-msg (with-handlers ([exn:fail:dsl-read? exn-message]) (dsl-read text) #f))
+    (cond
+      [(and (pair? want) (eq? (car want) 'no-read))
+       (define ok (and read-msg (regexp-match? (pregexp (cadr want)) read-msg) #t))
+       (printf "CONTROL ~a ~a: ~a\n" id (if ok "ok" "FAILED") (or read-msg "read"))
+       (unless ok (bad! "control ~a: want ~a, got ~a" id want (or read-msg "the module read")))]
+      [read-msg (printf "CONTROL ~a FAILED: ~a\n" id read-msg) (bad! "control ~a: want ~a, got ~a" id want read-msg)]
+      [else
     (define m (dsl-read text))
     (define vs (defn-verdicts m))
     (define v (or (assq 'f vs) (last vs)))          ; the defn under test is f, else the last one
@@ -1256,7 +1271,7 @@
                  ['core-ok (not core-msg)]
                  [(list 'no-core rx) (and core-msg (regexp-match? (pregexp rx) core-msg) #t)]))
     (printf "CONTROL ~a ~a: ~a\n" id (if ok "ok" "FAILED") (or core-msg (format "~a" (cadr v))))
-    (unless ok (bad! "control ~a: want ~a, got ~a ~a" id want (cadr v) (or core-msg ""))))
+    (unless ok (bad! "control ~a: want ~a, got ~a ~a" id want (cadr v) (or core-msg "")))]))
   (reverse problems))
 
 ;; ---------------------------------------------------------------- L0 (G2S-05)
@@ -1976,6 +1991,9 @@ ERL
     ;; G2S-04b: dsl-read's typed core (coverage dropped; the call-cycle check dropped; the K-IR
     ;; availability check dropped), each red on suite core's controls
     ("RD-4" core) ("RD-5" core) ("DV-1" core)
+    ;; G2-DAG-PG erratum E-8: ST-1 (dsl-read's construct-status gate dropped), red on suite core's
+    ;; ST-1 controls (json-extract deferred, json-contains later, both then read)
+    ("ST-1" core "(?m:^CONTROL ST-1 FAILED)" "(?m:^CONTROL ST-1/later FAILED)")
     ;; G2S-05: L0. Each must be red on the leg it targets (the listed lines must all appear):
     ;; SM-0 (raw + in k.add) and SM-0F (number-parsed frames) at frame 0 or 1; SM-1 (le as k.lt in
     ;; sir-eval) on the Shen leg only; EL-1 (the typed core drops a conjunct) on the dsl-read leg only;

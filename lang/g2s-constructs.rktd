@@ -13,7 +13,9 @@
 ;;                        KSEC   the DSL-KERNEL section
 ;;                        CITE   "L§n" | "D§n" | "An" (ratified), "R-g2s: G2S-DESIGN §n",
 ;;                               "PROPOSED: D-OPEN n" | "PROPOSED: R-OPEN n" | "PROPOSED: rev2-§O n"
-;;                        STATUS ratified | later | erratum | r-g2s | proposed
+;;                        STATUS ratified | later | deferred | erratum | r-g2s | proposed
+;;                               (later and deferred rows are not admitted: dsl-read rejects a module
+;;                               that uses one, g2s-table.rkt status-gate-violations, control ST-1)
 ;;                        EXTRA  (erratum En) -- the G2-SEMANTICS.rev2 erratum amending the anchor;
 ;;                               (note "...") -- free text; (ctor) -- an S-IR constructor head
 ;;   (operators ...)      per-operator K-IR / Q-IR availability and defn admission
@@ -326,8 +328,10 @@
   (row expr:collate collate expr "K7" "L§1.1" ratified)
   (row expr:coalesce coalesce expr "K7" "L§8.4" ratified)
   (row expr:get-or get-or expr "K7" "L§10" ratified)
-  (row expr:json-extract json-extract expr "K7" "A8" ratified (note "(option T) + a bad-json arm; banned on php-decoded columns"))
-  (row json-extract:bad-json bad-json json-extract "K7" "A8" ratified (note "3141 as a query outcome; the caller must handle it"))
+  (row expr:json-extract json-extract expr "K7" "A8" deferred
+       (note "(option T) + a bad-json arm; banned on php-decoded columns. Deferred by G2-DAG-PG erratum E-8 (G2-41 dropped): dsl-read rejects it (ST-1); future PG class 22P02"))
+  (row json-extract:bad-json bad-json json-extract "K7" "A8" deferred
+       (note "3141 as a query outcome; the caller must handle it. Deferred with expr:json-extract (G2-DAG-PG E-8)"))
   (row expr:call - call "K7" "R-g2s: G2S-DESIGN §1.3" r-g2s
        (note "(f x1 .. xn) for a defn or formatter, n <= 4; arguments nn"))
   (row pred:some-is some-is pred "K7" "R-g2s: G2S-DESIGN §1.3" r-g2s (note "true iff o = (some v)"))

@@ -259,6 +259,9 @@
 # G2S-04b (G2S-DAG row G2S-04b): dsl-read.rkt gains S-IR -> typed core (stays `checked`; second
 # differential g2s-kx.rkt --suite core, mutants RD-4, RD-5, DV-1). The fixture
 # lang/shen/kx/gread/ledger-core.g2s.shen is test input (`out`).
+# G2S-E8 (G2-DAG-PG erratum E-8): dsl-read.rkt (stays `checked`) rejects a module using a `later` or
+# `deferred` construct (ST-1; the walk is g2s-table.rkt status-gate-violations, support); controls in
+# g2s-kx.rkt --suite core, mutant checks/mutants/ST-1.patch. TCB-K and TCB-Q do not move.
 # G2S-05 (G2S-DAG row G2S-05): sir-eval for machines, lang/shen/sir-eval/machine.shen, is a `checked`
 # test oracle (G2S-DESIGN §1.1; no Shen result raises a status): its differential is L0
 # (g2s-kx.rkt --suite l0: byte-equal to the golden-pinned oracle-expected of ledger v1 and v2) and its

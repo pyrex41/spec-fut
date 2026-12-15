@@ -150,7 +150,7 @@
      (list (format "g2s construct table coverage (language ~a)" (table-language t))
            (format "rows ~a; ratified items ~a; operators ~a" (length rows) (length (table-items t))
                    (length (table-operators t))))
-     (for/list ([p (count-by row-status '(ratified later erratum r-g2s proposed))])
+     (for/list ([p (count-by row-status '(ratified later deferred erratum r-g2s proposed))])
        (format "  status ~a: ~a" (car p) (cdr p)))
      (for/list ([p (count-by row-ksec required-ksecs)])
        (format "  section ~a: ~a rows" (car p) (cdr p)))

@@ -1,0 +1,11 @@
+--- a/compiler/lang/dsl-read.rkt
++++ b/compiler/lang/dsl-read.rkt
+@@ -103,7 +103,7 @@
+   (define ts (templates forms))
+   (define sir (for/list ([f forms] [i (in-naturals)] #:unless (eq? (car f) 'syntax))
+                 (sir-canonical t (uncons (form ts i f)))))
+-  (status-gate t sir)
++  (void)
+   (sir-module (bytes->hex-string (sha256-bytes bs)) sir (map sir->string sir)))
+ (define (dsl-read-file path #:table [t (read-table)]) (dsl-read (file->bytes path) #:table t))
+ ;; ST-1: a later or deferred construct is listed by the table but not admitted in g2s 1

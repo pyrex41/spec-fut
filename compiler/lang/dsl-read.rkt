@@ -15,7 +15,10 @@
 ;; The tree is the one Shen's reader builds: ( ) gives a list, [a b] the cons form
 ;; (cons a (cons b ())) and [a b | c] (cons a (cons b c)) (| only inside [ ], after at least one item
 ;; and before exactly one), and { ... } is spliced as the symbols { and }. Every top-level datum must
-;; be a list headed by a `top` row of the construct table. The result records
+;; be a list headed by a `top` row of the construct table. A module that uses a construct whose row
+;; is `later` or `deferred`, at any depth of its S-IR (after template expansion), is rejected with
+;; "construct ID has status S" (ST-1; G2-DAG-PG erratum E-8; g2s-table.rkt status-gate-violations;
+;; mutant checks/mutants/ST-1.patch, killed by g2s-kx.rkt --suite core). The result records
 ;; the sha256 of the source bytes (G2S-R4: an obligation names the source its IR came from).
 ;;
 ;; The S-IR of a module: one S-IR form per top-level form, in source order, by these rules
@@ -100,8 +103,14 @@
   (define ts (templates forms))
   (define sir (for/list ([f forms] [i (in-naturals)] #:unless (eq? (car f) 'syntax))
                 (sir-canonical t (uncons (form ts i f)))))
+  (status-gate t sir)
   (sir-module (bytes->hex-string (sha256-bytes bs)) sir (map sir->string sir)))
 (define (dsl-read-file path #:table [t (read-table)]) (dsl-read (file->bytes path) #:table t))
+;; ST-1: a later or deferred construct is listed by the table but not admitted in g2s 1
+(define (status-gate t sir)
+  (define v (status-gate-violations t sir))
+  (unless (null? v)
+    (fail "construct ~a has status ~a; not admitted in g2s 1 (construct table; ST-1)" (caar v) (cadar v))))
 
 ;; R1: templates, as (N Ps B I), I the index of the syntax form
 (define (templates forms)
@@ -563,6 +572,20 @@
   (check-true (bad? "(syntax (t A) (x A)) (syntax (t B) (y B))"))                    ; duplicate
   (check-true (bad? "(syntax (t A) (t A)) (op o (t 1))"))                            ; deeper than 32
   (check-true (bad? "(syntax t (x)) (op o)"))                                        ; malformed
+  ;; ST-1 (G2-DAG-PG E-8): later / deferred constructs are rejected at any depth, also via a template
+  (define (st-msg s) (with-handlers ([exn:fail:dsl-read? exn-message]) (dsl-read s) #f))
+  (define (qx e) (format "(query q-x (db tenant) (params (p project-id))
+  (body (select (where (from feature_config fc) (= fc.project_id p)) (v ~a)))
+  (result (record (v text128 always))) (cardinality zero-or-one))" e))
+  (check-false (st-msg (qx "fc.config")))
+  (check-equal? (st-msg (qx "(json-extract fc.config \"$.x\")"))
+                "dsl-read: construct expr:json-extract has status deferred; not admitted in g2s 1 (construct table; ST-1)")
+  (check-equal? (st-msg (qx "(json-contains fc.config \"x\")"))
+                "dsl-read: construct pred:json-contains has status later; not admitted in g2s 1 (construct table; ST-1)")
+  (check-regexp-match #rx"expr:json-extract has status deferred"
+                      (st-msg "(syntax (jx C) (json-extract C \"$.x\"))\n(op o (body (let v (jx c)) (respond 200 v)))"))
+  (check-regexp-match #rx"rel:group-concat has status later" (st-msg "(query q (body (group (from t r) (group-concat r.a))))"))
+  (check-regexp-match #rx"dry-run:simulate has status later" (st-msg "(port p (kind sync) (dry-run simulate))"))
   ;; R4: defn capture (signature, patterns, where guard, two arguments, constructor patterns)
   (check-equal? (rd "(defn f {(option n) --> i64} [none] -> 1 [some M] -> (add M 1))")
                 '("(fn f (sig (args (option n)) i64) (clause (pats (ctor none)) 1) (clause (pats (ctor some M)) (add M 1)))"))

@@ -7,6 +7,9 @@
 ;;
 ;; Also exported for the lint (G2S-02) and the readers (G2S-04a):
 ;;   draft-gate-violations  CV-2: a PROPOSED construct used in a module not marked (draft)
+;;   status-gate-violations ST-1 (G2-DAG-PG erratum E-8): a `later` or `deferred` construct used
+;;                          anywhere in a module; dsl-read rejects the module (its mutant is
+;;                          checks/mutants/ST-1.patch, killed by g2s-kx.rkt --suite core)
 ;;   sir-canonical          the canonical S-IR normal form of the table's canonical-sir section
 ;; G2S-04a: dsl-read.rkt (class checked, the start of the meaning) canonicalizes every S-IR form with
 ;; sir-canonical, so this function is on the meaning path; G-READ covers it (the Shen reader
@@ -15,7 +18,7 @@
 (provide (struct-out row) (struct-out table)
          default-table-path read-table read-table-datum table-problems
          cite-ok? row-by-id rows-with-head proposed-heads defn-admissible?
-         draft-gate-violations sir-canonical kernel-ref)
+         draft-gate-violations unavailable-statuses status-gate-violations sir-canonical kernel-ref)
 
 (define-runtime-path default-table-path "../../lang/g2s-constructs.rktd")
 
@@ -90,7 +93,7 @@
 (define ksecs '("K0" "K1" "K2" "K3" "K4" "K5" "K6" "K7" "K8" "K9" "K10" "K11"))
 
 ;; Status follows the citation: PROPOSED <=> proposed; R-g2s => r-g2s; an anchor with an
-;; erratum => erratum; an anchor alone => ratified or later.
+;; erratum => erratum; an anchor alone => ratified, later or deferred.
 (define (status-problem r)
   (define c (row-cite r))
   (define s (row-status r))
@@ -101,8 +104,8 @@
                    [e "an R-g2s row carries no erratum"]
                    [else #f])]
     [else (cond [e (and (not (eq? s 'erratum)) "an anchor with an erratum needs status erratum")]
-                [(memq s '(ratified later)) #f]
-                [else "an anchor without an erratum needs status ratified or later"])]))
+                [(memq s '(ratified later deferred)) #f]
+                [else "an anchor without an erratum needs status ratified, later or deferred"])]))
 
 (define form-ctxs '(top stmt expr pred rel agg dml claim call defn))
 (define (id-of ctx head) (string->symbol (format "~a:~a" ctx head)))
@@ -199,6 +202,40 @@
       (for-each walk (if (list? x) x (list (car x) (cdr x))))))
   (if draft? '() (reverse found)))
 
+;; ST-1 (G2-DAG-PG erratum E-8). A `later` or `deferred` row names a construct the table lists but
+;; does not admit. forms: S-IR or source forms. A row is used when
+;;   - its CTX is a form context and some list anywhere is headed by HEAD (no admitted row of a form
+;;     context shares HEAD), or
+;;   - its CTX is a clause or value context and some list headed by CTX holds HEAD as an item or as
+;;     the head of an item (e.g. simulate in (dry-run simulate), bad-json in (json-extract ...)).
+;; Returns the offending rows as (ID STATUS), in walk order, each once.
+(define unavailable-statuses '(later deferred))
+(define (status-gate-violations t forms)
+  (define (gated? r) (memq (row-status r) unavailable-statuses))
+  (define (form-ctx? r) (memq (row-ctx r) form-ctxs))
+  (define admitted-form-heads
+    (for/list ([r (table-rows t)] #:when (and (form-ctx? r) (not (gated? r)))) (row-head r)))
+  (define by-head                         ; HEAD -> row, form contexts
+    (for/hasheq ([r (table-rows t)]
+                 #:when (and (gated? r) (form-ctx? r) (not (memq (row-head r) admitted-form-heads))))
+      (values (row-head r) r)))
+  (define by-ctx                          ; CTX -> ((HEAD . row) ...), clause/value contexts
+    (for/fold ([h (hasheq)]) ([r (table-rows t)] #:when (and (gated? r) (not (form-ctx? r))))
+      (hash-update h (row-ctx r) (lambda (l) (cons (cons (row-head r) r) l)) '())))
+  (define found '())
+  (define (hit! r) (unless (assq (row-id r) found) (set! found (cons (list (row-id r) (row-status r)) found))))
+  (define (item-head x) (if (pair? x) (car x) x))
+  (let walk ([x forms])
+    (when (pair? x)
+      (define h (car x))
+      (when (symbol? h)
+        (cond [(hash-ref by-head h #f) => hit!])
+        (when (list? x)
+          (for ([e (hash-ref by-ctx h '())])
+            (when (memq (car e) (map item-head (cdr x))) (hit! (cdr e))))))
+      (for-each walk (if (list? x) x (list (car x) (cdr x))))))
+  (reverse found))
+
 ;; Canonical S-IR (G2S-DESIGN §2.3): flat n-ary nodes for the flat-nary heads, nested
 ;; single-binding let, and (ctor tag args ...) for constructor heads.
 (define (sir-canonical t e)
@@ -287,6 +324,28 @@
                  t (list '(spec-module m (language g2s 1))
                          '(op o (body (swallow (as wh) (catches sql) (default n none) (insert i t (values)))))))
                 '())
+  ;; ST-1 (E-8): later and deferred constructs are found at any depth; admitted ones are not
+  (check-false (red? (with-row t 'expr:json-extract (lambda (r) (struct-copy row r [status 'deferred]))) #rx"STATUS"))
+  (check-equal? (row-status (row-by-id t 'expr:json-extract)) 'deferred)
+  (check-equal? (row-status (row-by-id t 'json-extract:bad-json)) 'deferred)
+  (define (q e) (list '(spec-module m (language g2s 1))
+                      `(query q (body (select (where (from fc t) (= fc.p p)) (v ,e))) (cardinality zero-or-one))))
+  (check-equal? (status-gate-violations t (q 'fc.config)) '())
+  (check-equal? (status-gate-violations t (q '(json-extract fc.config (text 36))))
+                '((expr:json-extract deferred)))
+  (check-equal? (status-gate-violations t (q '(coalesce (json-extract fc.config (text 36) (bad-json none)) none)))
+                '((expr:json-extract deferred) (json-extract:bad-json deferred)))
+  (check-equal? (status-gate-violations t (list '(op o (body (when (json-contains c (text 120)) (respond 200 x))))))
+                '((pred:json-contains later)))
+  (check-equal? (status-gate-violations t (list '(query q (body (group r (group-concat a) (group-concat b))))))
+                '((rel:group-concat later)))
+  (check-equal? (status-gate-violations t (list '(port p (dry-run simulate))))
+                '((dry-run:simulate later)))
+  (check-equal? (status-gate-violations t (list '(port p (dry-run suppress)) '(op o (body (simulate x))))) '())
+  ;; a head shared with an admitted form row is not gated by its form-context use
+  (define t-shared (struct-copy table t [rows (cons (row 'expr:json-contains 'json-contains 'expr "K7" "L§8.1" 'ratified #f '() #f)
+                                                    (table-rows t))]))
+  (check-equal? (status-gate-violations t-shared (list '(op o (body (json-contains c x))))) '())
   ;; canonical S-IR: nesting differences print the same (RD-7 shape), let nests, ctors are nodes
   (check-equal? (sir-canonical t '(and a (and b c))) '(and a b c))
   (check-equal? (sir-canonical t '(and (and a b) c)) '(and a b c))

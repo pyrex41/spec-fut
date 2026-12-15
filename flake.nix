@@ -149,6 +149,8 @@
           "RD-1" "RD-2" "RD-3" "RD-7" "SB-1" "SB-2" "SB-3"
           # G2S-04b: dsl-read's typed core (RD-4 coverage, RD-5 call cycle, DV-1 K-IR availability; suite core)
           "RD-4" "RD-5" "DV-1"
+          # G2-DAG-PG erratum E-8 (G2S-E8): dsl-read's construct-status gate dropped (suite core, controls ST-1)
+          "ST-1"
           # G2S-05: L0 (suite l0): sir-eval's le as k.lt, number-parsed frames, the typed core's dropped
           # conjunct. SM-0 is reused against l0; M1 (kir-interp) is in g2sKxSrc below.
           "SM-1" "SM-0F" "EL-1"
