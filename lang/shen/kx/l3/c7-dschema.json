@@ -1,0 +1,237 @@
+{
+ "source": "G2S-07 L3 DML schema for specs/c7-shaped.g2s.shen (synthetic, the module's table forms in order; q-import format). Keys, defaults and the seed are in c7-l3.json.",
+ "tables": {
+  "project": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "default_issue_status",
+     "type": "varchar(128)",
+     "nullable": false
+    },
+    {
+     "name": "default_issue_code",
+     "type": "varchar(10)",
+     "nullable": false
+    },
+    {
+     "name": "show_issue_lessons_learned",
+     "type": "tinyint(1)",
+     "nullable": false
+    },
+    {
+     "name": "cx_company_id",
+     "type": "int",
+     "nullable": true
+    }
+   ],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_unicode_ci"
+  },
+  "issue": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "project_id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "uuid",
+     "type": "varchar(36)",
+     "nullable": true
+    },
+    {
+     "name": "name",
+     "type": "varchar(127)",
+     "nullable": true
+    },
+    {
+     "name": "seq_num",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "proj_seq_num",
+     "type": "int",
+     "nullable": true
+    },
+    {
+     "name": "sort_code",
+     "type": "varchar(127)",
+     "nullable": true
+    },
+    {
+     "name": "state",
+     "type": "tinyint",
+     "nullable": false
+    },
+    {
+     "name": "status",
+     "type": "tinyint",
+     "nullable": true
+    },
+    {
+     "name": "priority",
+     "type": "tinyint",
+     "nullable": false
+    },
+    {
+     "name": "description",
+     "type": "varchar(8191)",
+     "nullable": true
+    },
+    {
+     "name": "lessons_learned",
+     "type": "varchar(255)",
+     "nullable": true
+    },
+    {
+     "name": "created_by_user_id",
+     "type": "int",
+     "nullable": true
+    },
+    {
+     "name": "reported_by",
+     "type": "int",
+     "nullable": true
+    },
+    {
+     "name": "reported_on",
+     "type": "date",
+     "nullable": false
+    }
+   ],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_unicode_ci"
+  },
+  "issue_status": {
+   "columns": [
+    {
+     "name": "project_id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "label",
+     "type": "varchar(255)",
+     "nullable": false
+    },
+    {
+     "name": "code",
+     "type": "tinyint",
+     "nullable": false
+    }
+   ],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_unicode_ci"
+  },
+  "issue_priority": {
+   "columns": [
+    {
+     "name": "project_id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "label",
+     "type": "varchar(255)",
+     "nullable": false
+    },
+    {
+     "name": "code",
+     "type": "tinyint",
+     "nullable": false
+    }
+   ],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_unicode_ci"
+  },
+  "webhook_subscriptions": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "project_id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "status",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "orphan_of",
+     "type": "int",
+     "nullable": true
+    },
+    {
+     "name": "paused_reason",
+     "type": "varchar(255)",
+     "nullable": true
+    }
+   ],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_unicode_ci"
+  },
+  "webhook_events": {
+   "columns": [
+    {
+     "name": "id",
+     "type": "bigint",
+     "nullable": false
+    },
+    {
+     "name": "webhook_subscription_id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "issue_id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "event_type",
+     "type": "varchar(64)",
+     "nullable": false
+    },
+    {
+     "name": "status",
+     "type": "int",
+     "nullable": false
+    }
+   ],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_unicode_ci"
+  },
+  "issue_followers": {
+   "columns": [
+    {
+     "name": "issue_id",
+     "type": "int",
+     "nullable": false
+    },
+    {
+     "name": "user_id",
+     "type": "int",
+     "nullable": false
+    }
+   ],
+   "charset": "utf8mb4",
+   "collation": "utf8mb4_unicode_ci"
+  }
+ }
+}

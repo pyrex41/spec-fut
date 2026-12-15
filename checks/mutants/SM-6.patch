@@ -1,0 +1,16 @@
+SM-6 (G2S-07 row; G2S-DESIGN SM-0..SM-6): sir-eval's ops read a NULL lock answer as acquired
+((some-is got 1) true on NULL; lang/shen/sir-eval/op.shen), so the busy-422-shaped case (the gate on,
+GET_LOCK answering NULL) proceeds to the insert instead of failing lock-busy. Applied by
+compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; suite l3 must be red (as-is DIFFERENT).
+
+--- a/lang/shen/sir-eval/op.shen
++++ b/lang/shen/sir-eval/op.shen
+@@ -124,7 +124,7 @@
+   [E | Es] St -> (if (op.bool (op.ev E St)) true (op.or Es St)))
+ \\ the lock answer: NULL is not acquired
+ (define op.some-is
+-  null _ -> false
++  null _ -> true
+   V K -> (= V K))
+ (define op.get-or
+   null D St -> (op.ev D St)

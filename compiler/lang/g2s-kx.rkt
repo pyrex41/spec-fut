@@ -91,6 +91,9 @@
 ;;             cases without a DSL spelling must equal lang/shen/kx/l2/skips.rktd
 ;;   dx        (G2S-06′a) DX: every defn of specs/c7-shaped.g2s.shen and of the KX prelude, native
 ;;             define vs sir-eval of its S-IR on boundary arguments (see suite-dx)
+;;   l3        (G2S-07) L3: sir-eval's ops (lang/shen/sir-eval/op.shen) against the test-only stepping
+;;             loop compiler/lang/l3-loop.rkt over specs/c7-shaped.g2s.shen as-is and under dev-4224
+;;             (see suite-l3), with the fg-f4 trace subset and the pinned skips lang/shen/kx/l3/skips.rktd
 ;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red (and,
 ;;             where the entry lists them, print the named lines: the leg it must be caught on)
 ;;
@@ -1417,6 +1420,90 @@
        (unless (regexp-match? #rx"^equal" verdict) (bad! "L2 ~a shen-vs-q-interp ~a" c (car (string-split verdict "\n")))))])
   (reverse problems))
 
+;; L3 (G2S-07): sir-eval's ops (lang/shen/sir-eval/op.shen) against compiler/lang/l3-loop.rkt, the
+;; test-only stepping loop (q-interp answers Query/Dml, the script answers ports, locks and the
+;; pipeline; its Req trace is checked to be a path of op-elab's op machine, "L3-MACHINE ok"). Variants:
+;; as-is (specs/c7-shaped.g2s.shen: every flag valuation x dry x lock answer, the pipeline, port and
+;; validation outcomes, and the replayable fg-f4 traces) and dev-4224 (the same cases under the
+;; deviation, whose kick is a post-commit emit). Per variant: two Shen runs byte-identical, equal to the
+;; loop case by case; on every dry request issue-events receives nothing; the trace skip set equals
+;; lang/shen/kx/l3/skips.rktd; every replayed trace gives its recorded status and written tables.
+(define l3-variants '("as-is" "dev-4224"))
+(define (l3-shen-leg gen dir out)
+  (define props (build-path gen "g2s-sir-props.shen"))
+  (call-with-output-file props #:exists 'truncate (lambda (o) (display (sir-props-text (read-table)) o)))
+  (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) '("int64.shen" "printer.shen" "forms.shen" "sir.shen"))
+                    (list "-l" (path->string (R "lang" "shen" "sir-eval" "machine.shen"))
+                          "-l" (path->string (R "lang" "shen" "sir-eval" "q.shen"))
+                          "-l" (path->string (R "lang" "shen" "sir-eval" "op.shen")) "-l" (path->string props)
+                          "-e" "(g2s.sir-begin)" "-l" (path->string (build-path dir "l3.g2s.shen"))
+                          "-l" (path->string (build-path dir "l3.data.shen"))
+                          "-e" (format "(op.l3-run ~s)" (path->string (build-path dir out)))))
+            #:timeout 1200))
+(define (suite-l3 gen)
+  (define problems '())
+  (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
+  (for ([variant l3-variants])
+    (define dir (build-path gen "l3" variant))
+    (define-values (ok out) (racket-run (R "compiler" "lang" "l3-loop.rkt") "prep" dir variant))
+    (for ([l (regexp-match* #px"(?m:^L3-(?:CORPUS|TRACES|MACHINE) .*$)" out)]) (printf "~a\n" l))
+    (cond
+      [(not ok) (bad! "l3-loop prep ~a failed: ~a" variant (tail-lines out 8))]
+      [(not (regexp-match? #px"(?m:^L3-MACHINE ok=[0-9]+$)" out)) (bad! "l3-loop ~a: no L3-MACHINE ok line" variant)]
+      [else
+       (when (equal? variant "as-is")
+         (define skips (regexp-match* #px"(?m:^L3-SKIP (\\S+) (.*)$)" out #:match-select cdr))
+         (for ([sk skips]) (printf "L3-SKIP ~a ~a\n" (car sk) (cadr sk)))
+         (define pinned (call-with-input-file (R "lang" "shen" "kx" "l3" "skips.rktd") read))
+         (unless (equal? (sort (map (lambda (x) (string-join x " ")) skips) string<?)
+                         (sort (map (lambda (p) (string-append (symbol->string (car p)) " " (cadr p))) pinned) string<?))
+           (bad! "L3 trace skip set differs from lang/shen/kx/l3/skips.rktd: new ~a, gone ~a"
+                 (remove* (map (lambda (p) (list (symbol->string (car p)) (cadr p))) pinned) skips)
+                 (remove* skips (map (lambda (p) (list (symbol->string (car p)) (cadr p))) pinned))))
+         (define traces (regexp-match* #px"(?m:^L3-TRACE (\\S+) status=(\\S+) tables=(\\S*) replayed-status=(\\S+) replayed-tables=(\\S*)$)" out #:match-select cdr))
+         (when (null? traces) (bad! "L3: no trace replayed"))
+         (for ([t traces])
+           (unless (and (equal? (list-ref t 1) (list-ref t 3)) (equal? (list-ref t 2) (list-ref t 4)))
+             (bad! "L3 trace ~a: recorded status ~a tables ~s, replayed ~a ~s" (car t) (list-ref t 1) (list-ref t 2) (list-ref t 3) (list-ref t 4))))
+         (printf "L3 traces replayed=~a equal=~a\n" (length traces)
+                 (count (lambda (t) (and (equal? (list-ref t 1) (list-ref t 3)) (equal? (list-ref t 2) (list-ref t 4)))) traces)))
+       (define (f x) (build-path dir x))
+       (define names (for/list ([l (file->lines (f "l3.names"))]) (string-split l " ")))
+       (define legs (for/list ([k '(1 2)]) (call-with-values (lambda () (l3-shen-leg gen dir (format "out~a" k))) list)))
+       (define v1 (car (car legs))) (define v2 (car (cadr legs)))
+       (for ([l (regexp-match* #px"(?m:^L3 cases=[0-9]+ inferences=[0-9]+$)" (caddr (car legs)))])
+         (printf "L3 ~a sir-eval ~a\n" variant (substring l 3)))
+       (printf "L3 ~a source sha256=~a data sha256=~a cases=~a\n" variant (file-sha (f "l3.g2s.shen")) (file-sha (f "l3.data.shen")) (length names))
+       (define verdict
+         (cond
+           [(not (and (eq? v1 'pass) (eq? v2 'pass)))
+            (format "~a shen legs ~a/~a (G2S-R1)\n~a" (if (memq 'unknown (list v1 v2)) "UNKNOWN" "ERROR") v1 v2
+                    (tail-lines (caddr (if (eq? v1 'pass) (cadr legs) (car legs))) 6))]
+           [(not (and (file-exists? (f "out1")) (file-exists? (f "out2")))) "ERROR no output"]
+           [(not (equal? (file->bytes (f "out1")) (file->bytes (f "out2")))) "ERROR the two runs differ"]
+           [else
+            (define e (l2-facts (f "l3.expected")))
+            (define g (l2-facts (f "out1")))
+            (define diff (for/list ([i (in-range (length names))] #:unless (equal? (hash-ref e i #f) (hash-ref g i #f))) i))
+            (cond [(hash-ref g 'bad #f) (format "ERROR unframed output ~s" (hash-ref g 'bad))]
+                  [(null? diff) (format "equal cases=~a" (length names))]
+                  [else (define i (car diff))
+                        (define el (reverse (hash-ref e i '()))) (define gl (reverse (hash-ref g i '())))
+                        (define k (or (for/first ([a el] [b gl] [j (in-naturals)] #:unless (equal? a b)) j) (min (length el) (length gl))))
+                        (format "DIFFERENT ~a of ~a cases, first case=~a ~a line ~a\n  loop     ~s\n  sir-eval ~s" (length diff) (length names) i
+                                (car (list-ref names i)) k (and (< k (length el)) (list-ref el k)) (and (< k (length gl)) (list-ref gl k)))])]))
+       (printf "L3 ~a shen-vs-loop ~a\n" variant verdict)
+       (unless (regexp-match? #rx"^equal" verdict) (bad! "L3 ~a shen-vs-loop ~a" variant (car (string-split verdict "\n"))))
+       ;; under dry-run issue-events receives nothing (the G2S-07 row), on both sides
+       (define dry-cases (for/list ([n names] [i (in-naturals)] #:when (equal? (cadr n) "1")) i))
+       (define (emits path) (for/sum ([l (file->lines path)]) (match (regexp-match #px"^([0-9]+) REQ emit issue-events " l)
+                                                              [(list _ i) (if (memv (string->number i) dry-cases) 1 0)] [#f 0])))
+       (define dry-emits (+ (emits (f "l3.expected")) (if (file-exists? (f "out1")) (emits (f "out1")) 0)))
+       (printf "L3 ~a dry-run cases=~a issue-events requests=~a\n" variant (length dry-cases) dry-emits)
+       (when (null? dry-cases) (bad! "L3 ~a: no dry-run case" variant))
+       (unless (zero? dry-emits) (bad! "L3 ~a: issue-events receives ~a requests under dry-run" variant dry-emits))]))
+  (reverse problems))
+
 ;; DX (G2S-DESIGN §2.5): every defn of specs/c7-shaped.g2s.shen and of the KX prelude with its defn
 ;; cases, loaded typed (the defn macro's native define) and captured by the Shen reader in the same
 ;; process, is applied to l2-diff.rkt's boundary arguments (each int type's bounds, 2^31-1 for a
@@ -1724,7 +1811,12 @@ ERL
     ("DX-1" dx "(?m:^DX c7 native-vs-sir-eval DIFFERENT)")
     ;; G2S-06′b: SM-K1 (the keyset NULL-tail step flipped) is red on the pagination corpus
     ;; (asc_high_fwd, NULL last, from a non-NULL cursor)
-    ("SM-K1" l2 "(?m:^L2 qpage shen-vs-q-interp DIFFERENT)")))
+    ("SM-K1" l2 "(?m:^L2 qpage shen-vs-q-interp DIFFERENT)")
+    ;; G2S-07: L3. SM-6 (sir-eval reads a NULL lock answer as acquired) is red on the as-is cases (the
+    ;; busy-422 shape: the gate on, GET_LOCK NULL); EL-3 (op-elab continues an op tx's body past its
+    ;; commit, so dev-4224's post-commit emit comes before any commit) is red on the machine walk
+    ("SM-6" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT)")
+    ("EL-3" l3 "(?m:^RED l3-loop prep dev-4224 failed)")))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
@@ -1800,7 +1892,7 @@ ERL
 
 ;; measured serial seconds per suite (2026-12-13, quiet machine): only the start order uses them
 (define suite-cost
-  '((l2 . 90) (dx . 60) (l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (op . 30) (kir . 21) (gread . 17) (doc . 13)
+  '((l2 . 90) (dx . 60) (l3 . 120) (l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (op . 30) (kir . 21) (gread . 17) (doc . 13)
     (int64 . 9) (sound . 9) (core . 8) (c7 . 6) (printer . 5) (bridge . 5) (text . 4) (version . 3)))
 (define (cost-of s) (cond [(assq s suite-cost) => cdr] [else 30]))
 ;; every suite of `all` (but mutants) as a child, and every mutant, in one pool, costliest first.
@@ -1866,7 +1958,7 @@ ERL
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir q eff op c7 doc int64 text printer sound gread bridge core l0 l4 ledger l2 dx mutants))
+  (define all '(version kx kir q eff op c7 doc int64 text printer sound gread bridge core l0 l4 ledger l2 dx l3 mutants))
   (define problems
     (if (and (not suite) (> (jobs) 1))
      (run-all-parallel all)
@@ -1893,6 +1985,7 @@ ERL
          [(ledger) (suite-ledger gen)]
          [(l2) (suite-l2 gen)]
          [(dx) (suite-dx gen)]
+         [(l3) (suite-l3 gen)]
          [(mutants) (suite-mutants)]
          [else (list (format "unknown suite ~a" s))])))))
   (delete-directory/files gen)

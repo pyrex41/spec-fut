@@ -34,7 +34,9 @@
          (only-in "../q-coll.rkt" coll-named coll-width coll-key coll-pad?)
          "../q-import.rkt"
          "dsl-read.rkt")
-(provide translate-rel)
+(provide translate-rel
+         ;; G2S-07: compiler/lang/l3-loop.rkt reuses the DML schema reader and the Shen value printers
+         dml-schema text-val shen-int sl sl* show-text)
 
 (define-runtime-path here-dir ".")
 (define root (simplify-path (build-path here-dir 'up 'up)))

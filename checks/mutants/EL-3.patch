@@ -1,0 +1,17 @@
+EL-3 (G2S-07 row; INTEGRATION §6.5 EL-3, "the elaborator emits an emit post_commit before commit"):
+op-elab (the op elaborator, compiler/lang/op-elab.rkt) continues an op transaction's body straight to the
+statements after it, so the commit is never requested and dev-4224's post-commit kick (on issue-events)
+is requested while the transaction is open. Applied by compiler/lang/g2s-kx.rkt --suite mutants to a
+scratch copy; suite l3 must be red: the stepping loop's Req trace is no path of the mutated machine.
+
+--- a/compiler/lang/op-elab.rkt
++++ b/compiler/lang/op-elab.rkt
+@@ -323,7 +323,7 @@
+        (define close (if (and (= (ctx-dry c) 1) (null? (ctx-stack c)))
+                          (new! 'req (list 'Rollback t) (list (list 'sql-rollback t)) (list (cons 'ok k)) (ctx-stack inner))
+                          (new! 'req (list 'Commit t) (list (list 'sql-commit t)) (list (cons 'ok k)) (ctx-stack inner))))
+-       (define body (el (tx-body s) env inner close))
++       (define body (el (tx-body s) env inner k))
+        (new! 'req (list 'Begin t) (list (list 'sql-begin t)) (list (cons 'ok body)) (ctx-stack c))]
+       [(list (and sp (or 'savepoint 'release 'rollback-to)) (? symbol? nm))
+        (unless (in-tx? c) (reject "dml" "~a: ~a outside a transaction" name sp))

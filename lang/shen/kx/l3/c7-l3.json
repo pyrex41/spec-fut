@@ -1,0 +1,322 @@
+{
+ "source": "G2S-07 L3 fixture for specs/c7-shaped.g2s.shen: keys, the seed (module column order) and the base scenario. Synthetic; project 10 stands for fg-f4's project 70301 in trace replay (vocabularies from the traces' expect_note: statuses Draft, Open; priorities High, Medium, Low, Urgent). issue_followers holds a dangling (7, 9) row (loaded with the foreign key unchecked), so a request by user 9 hits dup-key at the follower insert and exercises the swallow's catch.",
+ "collation": "utf8mb4_unicode_ci",
+ "keys": {
+  "project": {
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "fks": []
+  },
+  "issue": {
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "fks": [
+    [
+     "issue_project_fk",
+     [
+      "project_id"
+     ],
+     "project",
+     [
+      "id"
+     ]
+    ]
+   ],
+   "defaults": {
+    "id": "identity"
+   }
+  },
+  "issue_status": {
+   "primary": [
+    "project_id",
+    "label"
+   ],
+   "unique": [],
+   "fks": []
+  },
+  "issue_priority": {
+   "primary": [
+    "project_id",
+    "label"
+   ],
+   "unique": [],
+   "fks": []
+  },
+  "webhook_subscriptions": {
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "fks": []
+  },
+  "webhook_events": {
+   "primary": [
+    "id"
+   ],
+   "unique": [],
+   "fks": [
+    [
+     "we_issue_fk",
+     [
+      "issue_id"
+     ],
+     "issue",
+     [
+      "id"
+     ]
+    ],
+    [
+     "we_sub_fk",
+     [
+      "webhook_subscription_id"
+     ],
+     "webhook_subscriptions",
+     [
+      "id"
+     ]
+    ]
+   ],
+   "defaults": {
+    "id": "identity"
+   }
+  },
+  "issue_followers": {
+   "primary": [
+    "issue_id",
+    "user_id"
+   ],
+   "unique": [],
+   "fks": [
+    [
+     "if_issue_fk",
+     [
+      "issue_id"
+     ],
+     "issue",
+     [
+      "id"
+     ]
+    ]
+   ]
+  }
+ },
+ "seed": {
+  "project": [
+   [
+    10,
+    "Open",
+    "GI",
+    true,
+    7
+   ],
+   [
+    20,
+    "New",
+    "AB",
+    false,
+    null
+   ]
+  ],
+  "issue": [
+   [
+    1,
+    10,
+    null,
+    "GI-001",
+    1,
+    1,
+    null,
+    1,
+    1,
+    1,
+    null,
+    null,
+    3,
+    3,
+    "2024-01-01"
+   ],
+   [
+    2,
+    10,
+    null,
+    "GI-002",
+    2,
+    null,
+    null,
+    1,
+    0,
+    1,
+    null,
+    null,
+    5,
+    6,
+    "2024-01-02"
+   ],
+   [
+    3,
+    10,
+    null,
+    "GI-003",
+    3,
+    2,
+    null,
+    1,
+    null,
+    1,
+    null,
+    null,
+    3,
+    null,
+    "2024-01-03"
+   ],
+   [
+    4,
+    10,
+    null,
+    "GI-007",
+    7,
+    9,
+    null,
+    -1,
+    1,
+    1,
+    null,
+    null,
+    3,
+    null,
+    "2024-01-04"
+   ],
+   [
+    5,
+    10,
+    null,
+    "GI-005",
+    5,
+    5,
+    null,
+    1,
+    0,
+    1,
+    null,
+    null,
+    6,
+    6,
+    "2024-01-05"
+   ],
+   [
+    6,
+    20,
+    null,
+    "AB-001",
+    1,
+    1,
+    null,
+    1,
+    1,
+    1,
+    null,
+    null,
+    1,
+    1,
+    "2024-02-01"
+   ]
+  ],
+  "issue_status": [
+   [
+    10,
+    "Draft",
+    0
+   ],
+   [
+    10,
+    "Open",
+    1
+   ],
+   [
+    20,
+    "New",
+    1
+   ]
+  ],
+  "issue_priority": [
+   [
+    10,
+    "High",
+    1
+   ],
+   [
+    10,
+    "Medium",
+    2
+   ],
+   [
+    10,
+    "Low",
+    3
+   ],
+   [
+    10,
+    "Urgent",
+    4
+   ],
+   [
+    20,
+    "Low",
+    3
+   ]
+  ],
+  "webhook_subscriptions": [
+   [
+    1,
+    10,
+    1,
+    null,
+    null
+   ],
+   [
+    2,
+    20,
+    2,
+    null,
+    null
+   ],
+   [
+    3,
+    20,
+    1,
+    10,
+    null
+   ]
+  ],
+  "webhook_events": [],
+  "issue_followers": [
+   [
+    7,
+    9
+   ]
+  ]
+ },
+ "base": {
+  "inputs": {
+   "project_id": 10,
+   "description": "Leak at valve",
+   "status": null,
+   "priority": "High",
+   "lessons_learned": "Maybe"
+  },
+  "answers": {
+   "actor": 3,
+   "im": false,
+   "show": true,
+   "fa": false,
+   "fb": false,
+   "now": "2026-12-15T10:00:00Z",
+   "uid": "00000000-0000-4000-8000-000000000001",
+   "wh": false
+  }
+ }
+}

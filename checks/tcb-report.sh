@@ -276,6 +276,15 @@
 # G2S-06′b (G2-DAG-PG row G2S-06′b): no new file is classified. q.shen (still `checked`, row mutant
 # SM-3) gains order, keyset and aggregates; its L2 differential adds the pagination and aggregate
 # corpora (checks/qpage, checks/qagg) and the further mutant SM-K1 (the keyset NULL-tail step).
+# G2S-07 (G2S-DAG row G2S-07): sir-eval for ops, lang/shen/sir-eval/op.shen, is a `checked` test
+# oracle: its differential is L3 (g2s-kx.rkt --suite l3: byte-equal to the test-only stepping loop
+# compiler/lang/l3-loop.rkt over specs/c7-shaped.g2s.shen as-is and under dev-4224, whose Req trace
+# is checked to be a path of op-elab's op machine) and its mutant SM-6 (EL-3, on op-elab, is caught by
+# the machine walk). compiler/lang/l3-loop.rkt (the stepping loop and the fg-f4 trace translator) is
+# `untrusted`: its output is compared, never believed. lang/shen/kx/l3/skips.rktd (the pinned traces
+# not replayed) is test data (`out`). The emit-token <-> request-slot link on K-IR rows (RATIFY W5) is
+# in effect-sig.rkt (support, 0): kir-verify.rkt is unchanged, so TCB-K is unchanged. op-elab.rkt
+# (support) gains the K8 err-phase rule. None is counted in TCB-K or TCB-Q.
 # G2S-04c (G2S-DAG row G2S-04c): no new file is classified. Suite ledger is added to g2s-kx.rkt
 # (support) and its must-fail checks/mutants/LG-1.patch edits specs/ledger.g2s.shen (spec-source,
 # unchanged); dsl-read.rkt's `checked` row gains suite ledger as a further differential.
@@ -496,6 +505,7 @@ checked compiler/lang/dsl-read.rkt compiler/lang/g2s-kx.rkt checks/mutants/RD-1.
 checked lang/shen/kernel/sir.shen compiler/lang/g2s-kx.rkt checks/mutants/RD-2.patch
 checked lang/shen/sir-eval/machine.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-1.patch
 checked lang/shen/sir-eval/q.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-3.patch
+checked lang/shen/sir-eval/op.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-6.patch
 checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
 checked compiler/q-render.rkt checks/check-postgres.sh checks/mutants/QM-10p.patch
 checked compiler/legacy.rkt checks/check-postgres.sh checks/mutants/QM-12.patch
@@ -530,6 +540,7 @@ out lang/shen/kx/doc/controls.rktd
 out lang/shen/kx/gread/edge.g2s.shen
 out lang/shen/kx/gread/ledger-core.g2s.shen
 out lang/shen/kx/l2/skips.rktd
+out lang/shen/kx/l3/skips.rktd
 out lang/shen/kx/c7-k12.kx.shen
 out lang/shen/kx/c5-list.kx.shen
 out lang/shen/kx/c5-probe.kx.shen
@@ -670,6 +681,7 @@ untrusted compiler/harness-gen.rkt
 untrusted compiler/lang/shen-bridge.rkt
 untrusted compiler/lang/l0-kstep.rkt
 untrusted compiler/lang/l2-diff.rkt
+untrusted compiler/lang/l3-loop.rkt
 untrusted checks/check-kir-lint.rkt
 untrusted checks/check-emitter-purity.rkt
 untrusted checks/check-q-single-semantics.sh

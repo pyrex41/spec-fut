@@ -1,0 +1,653 @@
+#lang racket/base
+;; l3-loop: the L3 harness (G2S-07; G2S-DAG row G2S-07, OPEN 9 "L3 loop" answered yes, DECIDE:89;
+;; INTEGRATION §6.2 L3; design C §3.2). tcb-report class: untrusted. It is a test-only stepping loop,
+;; not the G4 perform loop: it runs the op of a DSL module over a scripted environment and writes the
+;; Req trace, the response and the post-state; g2s-kx.rkt --suite l3 compares it with sir-eval's
+;; reading of the same source (lang/shen/sir-eval/op.shen), byte for byte.
+;;
+;;   racket compiler/lang/l3-loop.rkt prep OUTDIR [VARIANT]
+;;     VARIANT as-is (default) runs specs/c7-shaped.g2s.shen; dev-4224 runs it with the deviation
+;;     dev-4224 applied (its replace forms, K11: each target occurs once). Writes OUTDIR/l3.g2s.shen
+;;     (the module text Shen reads), OUTDIR/l3.data.shen (sir-eval's l2.*/l3.* globals: the DML
+;;     schema, the seeded database, the literal keys, the cases) and OUTDIR/l3.expected (this loop's
+;;     lines). Prints "L3-CORPUS cases=N sha256=S", one "L3-TRACE ID status=S tables=T" per replayed
+;;     trace (S, T as recorded), one "L3-SKIP ID REASON" per trace not replayed, and
+;;     "L3-MACHINE ok=N" when every case's Req trace is a path of op-elab's op machine (else
+;;     "L3-MACHINE MISMATCH case ...", exit 1).
+;;   racket compiler/lang/l3-loop.rkt vendor ISSUES.jsonl MANIFEST.json OUT.json
+;;     Copies the POST /issues traces of fg-f4's traces/issues.jsonl, reduced to the fields the
+;;     translator reads, into OUT.json with the source sha256 and the manifest's aurora_equivalent.
+;;
+;; The loop. Each statement of the op body (dsl-read S-IR) is run in order. Every Req is answered:
+;; a Query by q-interp (Q-conc, the hand-written Q-IR twins of lang/shen/kx/l2/c7-queries.json), a
+;; Dml by q-interp's q-dml, a Port by the script (flag valuation, port answers, a port failure), a
+;; Lock by the script (1, 0 or NULL). The pipeline steps are guards answered by the script. The same
+;; Req sequence is then walked through op-elab's op machine (G2-34) for the case's dry value: each
+;; Req must be a req node reachable through branch nodes, with the Resp edge the loop took, and the
+;; emit's (emit P O PHASE) token; so the trace is a path of the elaborated machine ("k-step over the
+;; op machine").
+;; Text: values are Racket strings; equality under a collation is q-coll's coll-key (the codec key;
+;; sir-eval gets the same keys precomputed, DECIDE OPEN 9). trim must not change a value (the inputs
+;; arrive decoded, codec-ref's job): a trim that would is refused on both sides (a common-mode limit).
+(require racket/list racket/string racket/match racket/file racket/port racket/runtime-path racket/promise json file/sha1
+         "../q-schema.rkt"
+         (only-in "../q-interp.rkt" dtable dcol dtable-name dtable-cols dcol-name dcol-type q-dml q-identity-sync)
+         (only-in "../q-dom.rkt" Q-conc run-q-conc)
+         (only-in "../q-coll.rkt" coll-named coll-width coll-key)
+         (only-in "l2-diff.rkt" dml-schema text-val shen-int sl sl* show-text)
+         "dsl-read.rkt" "op-elab.rkt" (only-in "g2s-decl.rkt" read-shen-forms bracket? bracket-items))
+(provide run-case l3-cases)
+
+(define-runtime-path here ".")
+(define root (simplify-path (build-path here 'up 'up)))
+(define (R . ps) (apply build-path root ps))
+(define l3dir (R "lang" "shen" "kx" "l3"))
+
+(struct refuse-exn (msg))
+;; the fixture is read on first use, so loading the module (raco test in kir) reads no file
+(define-syntax-rule (define/lazy (name) e) (define name (let ([p (delay e)]) (lambda () (force p)))))
+(define (refuse fmt . a) (raise (refuse-exn (apply format fmt a))))
+
+;; ---------------------------------------------------------------- the module and its variant
+(define c7-path (R "specs" "c7-shaped.g2s.shen"))
+(define (variant-text v)
+  (define src (file->string c7-path))
+  (match v
+    ["as-is" src]
+    ["dev-4224" (apply-deviation src 'dev-4224)]
+    [_ (error 'l3-loop "variant as-is | dev-4224")]))
+;; a deviation's (replace OLD NEW) forms, applied as forms to its op (K11: OLD occurs once)
+(define (apply-deviation src dev)
+  (define forms (read-shen-forms (string->bytes/utf-8 src)))
+  (define d (for/first ([f forms] #:when (and (pair? f) (eq? (car f) 'deviation) (eq? (cadr f) dev))) f))
+  (define reps (for/list ([c (cddr d)] #:when (and (pair? c) (eq? (car c) 'replace))) (cdr c)))
+  (define (subst x old new) (cond [(equal? x old) new] [(pair? x) (map (lambda (y) (subst y old new)) x)] [else x]))
+  (define out
+    (for/list ([f forms])
+      (if (and (pair? f) (eq? (car f) 'op))
+          (for/fold ([g f]) ([r reps]) (subst g (car r) (cadr r)))
+          f)))
+  ;; printed back through dsl-read's printer conventions: forms only, comments dropped
+  (string-join (for/list ([f out]) (form->text f)) "\n"))
+(define (form->text x)
+  (cond [(pair? x) (string-append "(" (string-join (map form->text x) " ") ")")]
+        [(null? x) "()"]
+        [(string? x) (string-append "\"" x "\"")]
+        [(eq? x #t) "true"] [(eq? x #f) "false"]
+        [(bracket? x) (string-append "[" (string-join (map form->text (bracket-items x)) " ") "]")]
+        [else (format "~a" x)]))
+
+;; ---------------------------------------------------------------- fixture
+(define/lazy (fixture) (call-with-input-file (build-path l3dir "c7-l3.json") read-json))
+(define/lazy (coll) (string->symbol (hash-ref (fixture) 'collation)))
+(define/lazy (dschema) (dml-schema (build-path l3dir "c7-dschema.json") (hash-ref (fixture) 'keys)))
+(define/lazy (qschema) (load-q-schema (R "lang" "shen" "kx" "l2" "c7-schema.json")))
+(define/lazy (qir) (for/hash ([q (hash-ref (call-with-input-file (R "lang" "shen" "kx" "l2" "c7-queries.json") read-json) 'queries)])
+              (values (string->symbol (hash-ref q 'name)) q)))
+(define (jv v) (cond [(eq? v 'null) 'null] [else v]))
+(define/lazy (db0)
+  (q-identity-sync
+   (dschema)
+   (for/hash ([tb (dschema)])
+     (values (dtable-name tb) (for/list ([r (hash-ref (hash-ref (fixture) 'seed) (string->symbol (dtable-name tb)) '())]) (map jv r))))))
+
+;; ---------------------------------------------------------------- the module's declarations
+(struct md (forms op types fns fmts queries ports))
+(define (load-module text)
+  (define forms (sir-module-forms (dsl-read (string->bytes/utf-8 text))))
+  (define (heads h) (for/list ([f forms] #:when (and (pair? f) (eq? (car f) h))) f))
+  (define op (car (heads 'op)))
+  (md forms op
+     (for/hash ([f (heads 'type)]) (values (cadr f) (caddr f)))
+     (for/hash ([f (heads 'fn)]) (values (cadr f) f))
+     (for/hash ([f (heads 'formatter)]) (values (cadr f) f))
+     (for/hash ([f (heads 'query)]) (values (cadr f) f))
+     (for/hash ([f (heads 'port)]) (values (cadr f) f))))
+(define (clause k cs) (for/first ([c cs] #:when (and (pair? c) (eq? (car c) k))) (cdr c)))
+
+;; ---------------------------------------------------------------- values
+;; int, string (text), 'null, #t/#f, 'unit; a record is (rec (name . v) ...)
+(define (show v)
+  (cond [(eq? v 'null) "NULL"] [(eq? v #t) "true"] [(eq? v #f) "false"] [(eq? v 'unit) "unit"]
+        [(exact-integer? v) (number->string v)]
+        [(string? v) (show-text v)]
+        [else (refuse "a value with no line form ~s" v)]))
+(define (key-of s) (coll-key (coll) s))
+(define (text=? a b) (equal? (key-of a) (key-of b)))
+(define ws '(#\space #\tab #\newline #\return #\nul #\vtab))
+(define (trim-text s) (string-trim s (lambda (c) (memv c ws)) #:repeat? #t))
+(define (strim s)
+  (define t (list->string (let loop ([cs (string->list s)]) (if (and (pair? cs) (memv (car cs) ws)) (loop (cdr cs)) cs))))
+  (list->string (reverse (let loop ([cs (reverse (string->list t))]) (if (and (pair? cs) (memv (car cs) ws)) (loop (cdr cs)) cs)))))
+
+;; ---------------------------------------------------------------- the run
+;; a case: (list name dry fail lock inputs answers), fail = #f | (pipe STEP ERR) | (port X)
+(struct st (env db stack lines events n) #:transparent)
+(define (line! s fmt . a) (struct-copy st s [lines (cons (apply format fmt a) (st-lines s))]))
+(define (event! s e) (struct-copy st s [events (cons e (st-events s))]))
+(define (bind s x v) (struct-copy st s [env (cons (cons x v) (st-env s))]))
+
+(define (run-case m c)
+  (match-define (list name dry fail lock inputs answers) c)
+  (define op-cs (cddr (md-op m)))
+  (define (lookup s x)
+    (define str (symbol->string x))
+    (define parts (string-split str "." #:trim? #f))
+    (define base (string->symbol (car parts)))
+    (define v (cond [(assq base (st-env s)) => cdr] [else (refuse "unbound ~a" base)]))
+    (for/fold ([v v]) ([f (cdr parts)])
+      (match v
+        [(cons 'rec fs) (cond [(assq (string->symbol f) fs) => cdr] [else (refuse "no field ~a" f)])]
+        [_ (refuse "field ~a of a non-record" f)])))
+  (define (enum-code t c)
+    (match (hash-ref (md-types m) t (lambda () (refuse "no type ~a" t)))
+      [(list 'enum _ ... (list 'cases cs ...)) (or (for/first ([x cs] #:when (eq? (car x) c)) (cadr x)) (refuse "no case ~a of ~a" c t))]
+      [_ (refuse "~a is no enum" t)]))
+  (define (ev s e)
+    (match e
+      [(? exact-integer? n) n]
+      [(? string? x) x]
+      ['true #t] ['false #f] ['unit 'unit]
+      [(? symbol? x) (lookup s x)]
+      [(list 'ctor 'none) 'null]
+      [(list 'ctor 'some x) (ev s x)]
+      [(list 'enum t c) (enum-code t c)]
+      [(list 'record (list f x) ...) (cons 'rec (map (lambda (f x) (cons f (ev s x))) f x))]
+      [(list 'and as ...) (for/and ([a as]) (truthy (ev s a)))]
+      [(list 'or as ...) (for/or ([a as]) (truthy (ev s a)))]
+      [(list 'not a) (not (truthy (ev s a)))]
+      [(list 'if c a b) (if (truthy (ev s c)) (ev s a) (ev s b))]
+      [(list 'some-is x k) (let ([v (ev s x)]) (and (exact-integer? v) (= v (ev s k))))]
+      [(list 'get-or x d) (let ([v (ev s x)]) (if (eq? v 'null) (ev s d) v))]
+      [(list 'blank? x) (equal? (strim (ev s x)) "")]
+      [(list 'trim x) (let ([v (ev s x)]) (if (equal? (strim v) v) v (refuse "trim changes a value")))]
+      [(list 'today-of x) (substring (ev s x) 0 10)]
+      [(list (? symbol? f) args ...)
+       (cond [(hash-ref (md-fns m) f #f) => (lambda (fn) (call-fn fn (map (lambda (a) (ev s a)) args)))]
+             [(hash-ref (md-fmts m) f #f) => (lambda (fm) (call-fmt fm (map (lambda (a) (ev s a)) args)))]
+             [else (refuse "no meaning for ~s" e)])]
+      [_ (refuse "no meaning for ~s" e)]))
+  (define (truthy v) (match v [#t #t] [#f #f] [_ (refuse "a guard value ~s" v)]))
+  ;; defn: the clauses in order; options as none / (some P) (machine.shen sir.call)
+  (define (call-fn fn vs)
+    (match-define (list* 'fn f (list 'sig (list 'args ts ...) _) cls) fn)
+    (define args (for/list ([v vs] [t ts]) (if (and (pair? t) (eq? (car t) 'option)) (if (eq? v 'null) '(none) (list 'some v)) v)))
+    (let loop ([cls cls])
+      (match cls
+        ['() (refuse "~a: no clause matches" f)]
+        [(cons (list 'clause (list 'pats ps ...) body more ...) rest)
+         (define b (for/fold ([b '()]) ([p ps] [a args]) (and b (pat p a b))))
+         (if b (fn-ev body b) (loop rest))])))
+  (define (pat p a b)
+    (match p
+      ['_ b]
+      [(? symbol? x) (cons (cons x a) b)]
+      [(? exact-integer? n) (and (equal? a n) b)]
+      [(list 'ctor 'none) (and (equal? a '(none)) b)]
+      [(list 'ctor 'some q) (match a [(list 'some v) (pat q v b)] [_ #f])]
+      [_ (refuse "defn pattern ~s" p)]))
+  (define (fn-ev e b)
+    (match e
+      [(? exact-integer? n) n] ['true #t] ['false #f]
+      [(? symbol? x) (cdr (or (assq x b) (refuse "defn unbound ~a" x)))]
+      [(list 'add x y) (+ (fn-ev x b) (fn-ev y b))]
+      [(list 'sub x y) (- (fn-ev x b) (fn-ev y b))]
+      [_ (refuse "defn body ~s" e)]))
+  (define (call-fmt fm vs)
+    (match-define (list 'formatter _ (list (list ps _) ...) _ body _ ...) fm)
+    (define b (map cons ps vs))
+    (let fe ([e body])
+      (match e
+        [(? string? x) x]
+        [(? exact-integer? n) n]
+        [(? symbol? x) (cdr (assq x b))]
+        [(list 'concat xs ...) (string-append* (map fe xs))]
+        [(list 'to-text x) (number->string (fe x))]
+        [(list 'pad-left-nontrunc x n p)
+         (define str (fe x)) (define need (- (fe n) (string-length str)))
+         (if (<= need 0) str (string-append (substring (string-append* (make-list (add1 need) (fe p))) 0 need) str))]
+        [_ (refuse "formatter body ~s" e)])))
+  (define (answer x) (cond [(assq x answers) => cadr] [else (refuse "no script answer for ~a" x)]))
+  (define (port-fails? x) (equal? fail (list 'port x)))
+  (define (port-of p) (or (hash-ref (md-ports m) p #f) (refuse "no port ~a" p)))
+  (define (port-status p)
+    (match (clause 'failure (cddr (port-of p))) [(list (list 'propagate n)) n] [_ (refuse "port ~a: failure policy not modelled" p)]))
+  (define (suppressed? p) (equal? (clause 'dry-run (cddr (port-of p))) '(suppress)))
+  ;; query: q-interp over the current database
+  (define (query s q args)
+    (define qf (hash-ref (md-queries m) q))
+    (define ps (map car (or (clause 'params (cddr qf)) '())))
+    (define j (hash-ref (qir) q (lambda () (refuse "no Q-IR twin of ~a" q))))
+    (define pm (for/hash ([p (hash-ref j 'params)] [a args]) (values (car p) a)))
+    (define rows (run-q-conc (hash-ref j 'spec) (st-db s) (qschema) pm))
+    (define names (match (clause 'result (cddr qf)) [(list (list 'record (list f _ ...) ...)) f]))
+    (unless (= (length ps) (length args)) (refuse "~a: arity" q))
+    (for/list ([r rows]) (cons 'rec (map cons names r))))
+  ;; ---- statements: -> (list 'go s) | (list 'end resp s) | (list 'cerr e args s) | (list 'serr s)
+  (define (stmts ss s ctx)
+    (match ss
+      ['() (list 'go s)]
+      [(cons x rest) (match (stmt x s ctx) [(list 'go s2) (stmts rest s2 ctx)] [r r])]))
+  (define (or-arm more s ctx k)
+    (match (clause 'or more) [#f (k)] [arm (stmts arm s ctx)]))
+  (define (fail-with e args s ctx)
+    (if (hash-ref ctx 'check #f) (list 'cerr e args s) (list 'end (list 'error e args) s)))
+  (define (stmt x s ctx)
+    (match x
+      [(list 'let (? symbol? v) e) (list 'go (bind s v (ev s e)))]
+      [(list 'seq ss ...) (stmts ss s ctx)]
+      [(list 'let-port v p o a)
+       (ev s a)
+       (cond [(port-fails? v)
+              (list 'end (list 'status (port-status p) 'unit) (event! (line! s "REQ port ~a ~a ~a -> failure" p o v) (list 'port p o v 'port-failure)))]
+             [else (define r (answer v))
+                   (list 'go (bind (event! (line! s "REQ port ~a ~a ~a -> ~a" p o v (show r)) (list 'port p o v 'ok)) v r))])]
+      [(list 'read-one v q (list args ...) more ...)
+       (define rows (query s q (map (lambda (a) (ev s a)) args)))
+       (cond [(null? rows) (or-arm more (event! (line! s "REQ query ~a ~a -> none" q v) (list 'query q v 'none)) ctx
+                                   (lambda () (refuse "read-one ~a: no row and no or-arm" v)))]
+             [else (list 'go (bind (event! (line! s "REQ query ~a ~a -> row" q v) (list 'query q v 'row)) v (car rows)))])]
+      [(list 'decode-vocab v _ label (list q args ...) more ...)
+       (define l (ev s label))
+       (define rows (query s q (map (lambda (a) (ev s a)) args)))
+       (define hit (for/first ([r rows] #:when (text=? (cdr (cadr r)) l)) (cdr (caddr r))))
+       (cond [hit (list 'go (bind (event! (line! s "REQ query ~a ~a -> row" q v) (list 'query q v 'row)) v hit))]
+             [else (or-arm more (event! (line! s "REQ query ~a ~a -> none" q v) (list 'query q v 'none)) ctx
+                           (lambda () (refuse "decode-vocab ~a: no or-arm" v)))])]
+      [(list 'when c ss ...) (if (truthy (ev s c)) (scoped (stmts ss s ctx) s) (list 'go s))]
+      [(list 'unless c ss ...) (if (truthy (ev s c)) (list 'go s) (scoped (stmts ss s ctx) s))]
+      [(list 'if c a b) (scoped (stmt (if (truthy (ev s c)) a b) s ctx) s)]
+      [(list 'tx cs ...)
+       (define body (filter (lambda (y) (not (and (pair? y) (eq? (car y) 'on-env)))) cs))
+       (define t (format "tx~a" (add1 (st-n s))))
+       (define s1 (event! (line! (struct-copy st s [n (add1 (st-n s))] [stack (cons (cons t (st-db s)) (st-stack s))]) "REQ begin ~a" t)
+                         (list 'begin)))
+       (match (stmts body s1 ctx)
+         [(list 'go s2)
+          (define outer (cdr (st-stack s2)))
+          (define rb? (and (= dry 1) (null? outer)))
+          (define s3 (struct-copy st s2 [stack outer]
+                                  [db (if rb? (keep-counters (st-db s2) (cdar (st-stack s2))) (st-db s2))]))
+          (list 'go (event! (line! s3 "REQ ~a ~a" (if rb? "rollback" "commit") t) (list (if rb? 'rollback 'commit))))]
+         [r r])]
+      [(list 'lock v l k)
+       (define key (ev s k))
+       (list 'go (bind (event! (line! s "REQ lock ~a ~a ~a -> ~a" l v (show key) (show lock)) (list 'lock l v (list 'lock (if (eq? lock 'null) 'none lock)))) v lock))]
+      [(list (and kd (or 'insert 'update-present)) v tb cls ...)
+       (define stmt-q
+         (match kd
+           ['insert
+            (match-define (list (list cs es) ...) (clause 'values cls))
+            (list 'insert (symbol->string tb) (map symbol->string cs) (list (map (lambda (e) (ev s e)) es)))]
+           ['update-present
+            (list 'update (symbol->string tb) (list 'where (wpred s (car (clause 'where cls))))
+                  (cons 'assign (for/list ([a (clause 'assign cls)]) (list (symbol->string (car a)) (dml-val (ev s (cadr a)))))))]))
+       (define-values (r db2) (q-dml Q-conc (dschema) (st-db s) stmt-q))
+       (define s2 (struct-copy st s [db db2]))
+       (match r
+         [(list 'ok a l)
+          (list 'go (bind (event! (line! s2 "REQ dml ~a ~a ~a -> ok ~a ~a" kd tb v a (show l)) (list 'dml kd tb v 'ok))
+                          v (list 'rec (cons 'affected a) (cons 'last-id l))))]
+         [(cons 'err cls*)
+          (define s3 (event! (line! s2 "REQ dml ~a ~a ~a -> err ~a" kd tb v (string-join (map symbol->string cls*) ",")) (list 'dml kd tb v 'sql-err)))
+          (match (clause 'on cls)
+            [(list (list 'sql-err _) arm ...) (stmts arm s3 ctx)]
+            [#f (if (hash-ref ctx 'swallow #f) (list 'serr s3) (refuse "a DML error with no on-arm outside a swallow"))])])]
+      [(list 'swallow cs ...)
+       (define as (car (clause 'as cs)))
+       (define defaults (for/list ([y cs] #:when (and (pair? y) (eq? (car y) 'default))) (cdr y)))
+       (define body (filter (lambda (y) (not (and (pair? y) (memq (car y) '(as catches default))))) cs))
+       (match (stmts body s (hash-set ctx 'swallow #t))
+         [(list 'go s2) (list 'go (for/fold ([acc (struct-copy st s2 [env (st-env s)])]) ([d defaults])
+                                    (bind acc (car d) (lookup s2 (car d)))))]
+         [(list 'serr s2) (list 'go (for/fold ([acc (line! (struct-copy st s2 [env (st-env s)]) "SWALLOW ~a" as)]) ([d defaults])
+                                      (bind acc (car d) (ev s (cadr d)))))]
+         [r r])]
+      [(list 'emit p o a (list 'phase ph))
+       (ev s a)
+       (if (and (= dry 1) (suppressed? p)) (list 'go s)
+           (list 'go (event! (line! s "REQ emit ~a ~a ~a" p o ph) (list 'emit p o ph))))]
+      [(list 'collect-errors v cs ...)
+       (define checks (for/list ([y cs] #:when (and (pair? y) (eq? (car y) 'check))) (cddr y)))
+       (define then (or (clause 'then cs) '()))
+       (let loop ([cks checks] [s s] [errs '()])
+         (match cks
+           ['() (if (null? errs) (stmts then s ctx)
+                    (list 'end (list 'errors (car (car (reverse errs))) (map cadr (reverse errs))) s))]
+           [(cons ck rest)
+            (match (stmts ck s (hash-set ctx 'check #t))
+              [(list 'go s2) (loop rest s2 errs)]
+              [(list 'cerr e args s2) (loop rest s2 (cons (list e args) errs))]
+              [r r])]))]
+      [(list 'fail e args ...) (fail-with e args s ctx)]
+      [(list 'abort _ ...) (list 'end (list 'abort) s)]
+      [(list 'respond n body _ ...) (list 'end (list 'status n (ev s body)) s)]
+      [_ (refuse "no L3 meaning for the statement ~s" (if (pair? x) (car x) x))]))
+  (define (scoped r s0)                     ; names bound in when/unless/if do not flow on (SW-2)
+    (match r [(list 'go s2) (list 'go (struct-copy st s2 [env (st-env s0)]))] [_ r]))
+  (define (dml-val v) (cond [(string? v) (list 'lit v)] [else v]))
+  (define (wpred s p)
+    (match p
+      [(list (and o (or '= '< '<= '> '>=)) a b) (list (symbol->string o) (wpred s a) (wpred s b))]
+      [(list 'col c) (symbol->string c)]
+      [(list 'arg x) (let ([v (ev s x)]) (if (exact-integer? v) v (refuse "a non-integer WHERE argument")))]
+      [_ (refuse "WHERE ~s" p)]))
+  ;; ---- the pipeline, then the body
+  (define pipeline (or (clause 'pipeline op-cs) '()))
+  (define s0 (st (for/list ([i inputs]) (cons (car i) (cadr i))) (db0) '() '() '() 0))
+  (define result
+    (with-handlers ([refuse-exn? (lambda (e) (list 'refused (refuse-exn-msg e)))])
+      (let pipe ([ps pipeline] [s s0])
+        (match ps
+          ['() (match (stmts (or (clause 'body op-cs) '()) s (hash))
+                 [(list 'go s2) (refuse "the body ends with no response")]
+                 [(list 'end r s2) (list r s2)]
+                 [r (refuse "~a outside its construct" (car r))])]
+          [(cons (list 'dry-run opts ...) rest)
+           (if (and (= dry 1) (member '(outer-tx) opts))
+               (pipe rest (event! (line! (struct-copy st s [stack (list (cons "dry" (st-db s)))]) "REQ begin dry") (list 'begin)))
+               (pipe rest s))]
+          [(cons (list step _ ...) rest)
+           (match fail
+             [(list 'pipe (== step) e) (list (list 'error e '()) (line! s "PIPE ~a -> ~a" step e))]
+             [_ (pipe rest s)])]))))
+  (match result
+    [(list 'refused msg) (values (list (format "ERROR l3.refuse: ~a" msg)) '() #f)]
+    [(list resp s)
+     ;; a response closes every open transaction (rolled back), innermost first
+     (define s2 (for/fold ([s s]) ([t (st-stack s)])
+                  (line! (struct-copy st s [db (keep-counters (st-db s) (cdr t))]) "REQ rollback ~a" (car t))))
+     (define s3 (struct-copy st s2 [stack '()]))
+     (define rl (match resp
+                  [(list 'status n v) (format "RESP status ~a ~a" n (show v))]
+                  [(list 'error e args) (format "RESP error ~a~a" e (string-append* (for/list ([a args]) (string-append " " (sir->string a)))))]
+                  [(list 'errors e argss) (format "RESP error ~a~a" e (string-append* (for/list ([as argss]) (string-append " |" (string-append* (for/list ([a as]) (string-append " " (sir->string a))))))))]
+                  [(list 'abort) "RESP abort"]))
+     (values (append (reverse (st-lines s3)) (list rl) (dump (st-db s3)) (list "END"))
+             (reverse (cons (list 'respond resp) (st-events s)))
+             (list resp (st-db s3)))]))
+
+;; the database with the identity counters of `from` kept (a rollback keeps the draw, G2-39′)
+(define (keep-counters from db)
+  (for/fold ([d db]) ([(k v) (in-hash from)] #:when (pair? k)) (hash-set d k v)))
+(define (dump db)
+  (append
+   (for*/list ([tb (dschema)] [r (hash-ref db (dtable-name tb) '())])
+     (format "ROW ~a ~a" (dtable-name tb) (string-join (map show r) "|")))
+   (for/list ([tb (dschema)] #:when (hash-has-key? db (cons 'identity (dtable-name tb))))
+     (format "COUNTER ~a ~a" (dtable-name tb) (hash-ref db (cons 'identity (dtable-name tb)))))))
+
+;; ---------------------------------------------------------------- the op-machine walk
+(define (u x) (string-replace (format "~a" x) "-" "_"))
+(define (walk-machine m-forms events dry)
+  (define d (collect-decls m-forms))
+  (define op (for/first ([f m-forms] #:when (and (pair? f) (eq? (car f) 'op))) f))
+  (define mach (op-elab d op))
+  (define nodes (machine-nodes mach))
+  (define (closure pcs)
+    (let loop ([todo pcs] [seen '()])
+      (match todo
+        ['() seen]
+        [(cons pc rest)
+         (if (memv pc seen) (loop rest seen)
+             (let ([n (hash-ref nodes pc)])
+               (match (node-kind n)
+                 ['branch (loop (append (map cdr (node-edges n)) rest) (cons pc seen))]
+                 ['split (loop (cons (cdr (assv dry (node-edges n))) rest) (cons pc seen))]
+                 [_ (loop rest (cons pc seen))])))])))
+  (define (resp-of n key) (for/first ([e (node-edges n)] #:when (equal? (car e) key)) (cdr e)))
+  (define (matches n ev)
+    (define r (node-req n))
+    (match* (ev r)
+      [((list 'query q x resp) (list 'Query q2 x2)) (and (eq? q q2) (eq? x x2) (resp-of n resp))]
+      [((list 'dml kd tb x resp) (list 'Dml kd2 tb2 x2)) (and (eq? kd kd2) (eq? tb tb2) (eq? x x2) (resp-of n resp))]
+      [((list 'port p o x resp) (list 'Port p2 o2 x2)) (and (equal? (u p) p2) (equal? (u o) o2) (eq? x x2) (resp-of n resp))]
+      [((list 'emit p o ph) (list 'Port p2 o2 #f))
+       (and (equal? (u p) p2) (equal? (u o) o2)
+            (member (list 'emit (u p) (u o) (u ph)) (node-tokens n))
+            (resp-of n 'ok))]
+      [((list 'lock l x resp) (list 'Lock l2 x2)) (and (eq? l l2) (eq? x x2) (resp-of n resp))]
+      [((list 'begin) (list 'Begin _)) (resp-of n 'ok)]
+      [((list 'commit) (list 'Commit _)) (resp-of n 'ok)]
+      [((list 'rollback) (list 'Rollback _)) (resp-of n 'ok)]
+      [((list 'respond resp) (list 'Respond r2))
+       (and (match* (resp r2)
+              [((list 'status s _) (list 'status s2)) (= s s2)]
+              [((list 'error e _) (list 'error e2)) (eq? e e2)]
+              [((list 'errors e _) (list 'error e2)) (eq? e e2)]
+              [((list 'abort) (list 'abort)) #t]
+              [(_ _) #f])
+            'end)]
+      [(_ _) #f]))
+  (let loop ([evs events] [pcs (list (machine-entry mach))] [i 0])
+    (match evs
+      ['() (if (equal? pcs '(end)) #f "the trace ends before a response")]
+      [(cons ev rest)
+       (define next (remove-duplicates
+                     (for*/list ([pc (closure (filter number? pcs))]
+                                 [n (in-value (hash-ref nodes pc))]
+                                 #:when (eq? (node-kind n) 'req)
+                                 [t (in-value (matches n ev))] #:when t)
+                       t)))
+       (if (null? next) (format "event ~a ~s is no req node of the machine reachable here" i ev)
+           (loop rest next (add1 i)))])))
+
+;; ---------------------------------------------------------------- cases
+(define/lazy (base) (hash-ref (fixture) 'base))
+(define (jval v) (if (eq? v 'null) 'null v))
+(define/lazy (base-inputs) (for/list ([(k v) (in-hash (hash-ref (base) 'inputs))]) (list k (jval v))))
+(define/lazy (base-answers) (for/list ([(k v) (in-hash (hash-ref (base) 'answers))]) (list k (jval v))))
+(define (sorted kvs) (sort kvs symbol<? #:key car))
+(define (with kvs k v) (sorted (cons (list k v) (filter (lambda (x) (not (eq? (car x) k))) kvs))))
+(define (mk name dry fail lock inputs answers) (list name dry fail lock (sorted inputs) (sorted answers)))
+(define flag-names '(fa fb wh im show))
+(define (sweep)
+  (for*/list ([bits (in-range 32)] [dry '(0 1)]
+              [vals (in-value (for/list ([f flag-names] [i (in-naturals)]) (list f (bitwise-bit-set? bits i))))]
+              [gate (in-value (or (cadr (assq 'fa vals)) (cadr (assq 'fb vals))))]
+              [lock (if gate '(1 0 null) '(1))])
+    (mk (format "v~a-d~a-l~a" (string-join (for/list ([v vals]) (if (cadr v) "1" "0")) "") dry lock) dry #f lock
+        (base-inputs) (for/fold ([a (base-answers)]) ([v vals]) (with a (car v) (cadr v))))))
+(define (extras)
+  (define (in k v) (with (base-inputs) k v))
+  (define (ans k v) (with (base-answers) k v))
+  (append*
+   (for/list ([dry '(0 1)])
+     (define (x name fail inputs answers [lock 1]) (mk (format "~a-d~a" name dry) dry fail lock inputs answers))
+     (list (x "pipe-auth" '(pipe authenticate unauthorized) (base-inputs) (base-answers))
+           (x "pipe-perm-missing" '(pipe permission not-found-mw) (base-inputs) (base-answers))
+           (x "pipe-perm-forbidden" '(pipe permission forbidden-project) (base-inputs) (base-answers))
+           (x "pipe-rate" '(pipe rate-limit rate-limited) (base-inputs) (base-answers))
+           (x "pipe-scope" '(pipe scope insufficient-scope) (base-inputs) (base-answers))
+           (x "port-auth" '(port actor) (base-inputs) (base-answers))
+           (x "port-fa" '(port fa) (base-inputs) (base-answers))
+           (x "port-wh" '(port wh) (base-inputs) (base-answers))
+           (x "no-project" #f (in 'project_id 99) (base-answers))
+           (x "no-desc" #f (in 'description 'null) (base-answers))
+           (x "status-draft" #f (in 'status "Draft") (base-answers))
+           (x "status-unknown" #f (in 'status "Banana") (base-answers))
+           (x "priority-unknown" #f (in 'priority "Banana") (base-answers))
+           (x "all-invalid" #f (with (with (in 'description 'null) 'status "Banana") 'priority "Banana") (base-answers))
+           (x "desc-too-long" #f (in 'description (make-string 8192 #\d)) (base-answers))
+           (x "project-20-wh" #f (with (in 'project_id 20) 'priority "Low") (ans 'wh #t))
+           (x "project-10-wh-ll" #f (base-inputs) (with (ans 'wh #t) 'im #t))
+           (x "lock-busy-wh" #f (base-inputs) (with (ans 'fa #t) 'wh #t) 0)
+           ;; the follower insert hits the seeded (7, 9) row: dup-key, caught by its swallow
+           (x "follow-dup-wh" #f (base-inputs) (with (ans 'actor 9) 'wh #t))
+           (x "follow-dup-lock-null" #f (base-inputs) (with (with (ans 'actor 9) 'fb #t) 'show #f) 'null)))))
+(define (l3-cases) (append (sweep) (extras)))
+
+;; ---------------------------------------------------------------- trace translation (fg-f4 traces)
+(define known-flags '(("multi-equipment-issues" . fa) ("sdlcd-2889-renumber-observations" . fb) ("api-v3-webhook-delivery" . wh)))
+(define body-fields '("description" "status" "priority" "lessons_learned"))
+(define (trace-cases vendored)
+  (define j (call-with-input-file vendored read-json))
+  (define skips '()) (define live '())
+  (for ([t (hash-ref j 'traces)])
+    (define id (hash-ref t 'id))
+    (define (skip! r) (set! skips (cons (list id r) skips)))
+    (define req (hash-ref t 'request))
+    (define body (hash-ref req 'body))
+    (define hdrs (hash-ref req 'headers))
+    (define (hdr k) (for/first ([(h v) (in-hash hdrs)] #:when (string-ci=? (symbol->string h) k)) v))
+    (define flags (hash-ref t 'flags))
+    (define hold (hash-ref t 'hold_lock 'null))
+    (cond
+      [(not (regexp-match? #px"^/api/v3/project/70301/issues$" (hash-ref req 'path))) (skip! "project or route not in the synthetic fixture (project 10 stands for 70301)")]
+      [(not (hash? body)) (skip! "no JSON object body (the request codec, G2-30a)")]
+      [(for/or ([k (hash-keys body)]) (and (regexp-match? #rx"^[$]" (symbol->string k)) k)) (skip! "a raw or form-encoded body (the request codec, G2-30a)")]
+      [(for/first ([k (hash-keys body)] #:unless (member (symbol->string k) body-fields)) k)
+       => (lambda (k) (skip! (format "body field ~a is not an input of the synthetic module" k)))]
+      [(for/first ([v (hash-values body)] #:unless (or (string? v) (eq? v 'null))) v)
+       => (lambda (v) (skip! "a non-string body value (the request codec, G2-30a)"))]
+      [(for/first ([v (hash-values body)] #:when (and (string? v) (for/or ([c v]) (> (char->integer c) #xFFFF)))) v)
+       => (lambda (v) (skip! "a 4-byte UTF-8 value: the synthetic module declares utf8mb4 (the as-is table is utf8mb3)"))]
+      [(for/first ([(k v) (in-hash flags)] #:unless (assoc (symbol->string k) known-flags)) k)
+       => (lambda (k) (skip! (format "flag or environment key ~a is not a port of the synthetic module" k)))]
+      [(not (hdr "Authorization")) (skip! "no credential: the authenticate step's outcome is the pipeline actor's (G1), not scripted from a trace")]
+      [(not (member (hash-ref t 'token 'null) '("all-explicit"))) (skip! "a token other than all-explicit: its scope / permission outcome is fg-f4's fixture world")]
+      [(and (hdr "X-FG-Dry-Run") (not (equal? (hdr "X-FG-Dry-Run") "true"))) (skip! "a dry-run header value other than true (header decoding is the codec's, G2-30a)")]
+      [(and (hash? hold) (not (equal? (hash-ref (hash-ref hold 'spec) 'kind) "get_lock"))) (skip! "a row lock held by another session (an env outcome, not scripted)")]
+      [else
+       (define (bv k) (let ([v (hash-ref body (string->symbol k) 'null)]) (if (string? v) (let ([x (strim v)]) (if (equal? x "") 'null x)) 'null)))
+       (define pr (bv "priority"))
+       (define inputs
+         (sorted (list (list 'project_id 10) (list 'description (bv "description")) (list 'status (bv "status"))
+                       ;; the default ladder, step (1): Low when the project lists it (codec-rule
+                       ;; priority-default-ladder; fg-f4 v3-issues-common.g2s.shen:254). Translator assumption.
+                       (list 'priority (if (eq? pr 'null) "Low" pr))
+                       (list 'lessons_learned (bv "lessons_learned")))))
+       (define answers
+         (for/fold ([a (base-answers)]) ([(k v) (in-hash flags)])
+           (with a (cdr (assoc (symbol->string k) known-flags)) (and v #t))))
+       (define tables (sort (for/list ([k (hash-ref t 'db_tables)]) (regexp-replace #rx"^fg_tenant[.]" k "")) string<?))
+       (set! live (cons (list (mk (string-append "trace:" id) (if (hdr "X-FG-Dry-Run") 1 0) #f (if (hash? hold) 0 1) inputs answers)
+                              (hash-ref t 'status) tables)
+                        live))]))
+  (values (reverse live) (reverse skips) (hash-ref j 'source_sha256) (hash-ref j 'aurora_equivalent)))
+
+;; ---------------------------------------------------------------- Shen data
+(define (sym x) (if (symbol? x) (symbol->string x) x))
+(define (shen-val v)
+  (cond [(eq? v 'null) "null"] [(eq? v #t) "true"] [(eq? v #f) "false"]
+        [(exact-integer? v) (shen-int v)]
+        [(string? v) (text-val v (list (coll)))]
+        [else (error 'l3-loop "unsupported value ~s" v)]))
+(define (shen-case c)
+  (match-define (list name dry fail lock inputs answers) c)
+  (sl (format "~s" name) (number->string dry)
+      (match fail [#f "none"] [(list 'pipe st e) (sl "pipe" (sym st) (sym e))] [(list 'port x) (sl "port" (sym x))])
+      (shen-val lock)
+      (sl* (for/list ([i inputs]) (sl (sym (car i)) (shen-val (cadr i)))))
+      (sl* (for/list ([a answers]) (sl (sym (car a)) (shen-val (cadr a)))))))
+(define (dtype-shen t)
+  (match t
+    [(list 'int b u) (sl "int" (number->string b) (if u "true" "false"))]
+    [(list 'text kind n) (sl "text" kind (if n (number->string n) "0"))]
+    [(list 'date) (sl "date")]
+    [(list 'bool) (sl "bool")]
+    [_ (error 'l3-loop "dschema type ~s" t)]))
+(define (data-text cases literals)
+  (string-join
+   (list
+    (format "(set l2.schema [])")
+    (format "(set l2.dschema ~a)"
+            (sl* (for/list ([tb (dschema)])
+                   (sl (dtable-name tb)
+                       (sl* (for/list ([c (dtable-cols tb)])
+                              (sl (dcol-name c) (dtype-shen (dcol-type c)) (if (dcol-nullable?* c) "true" "false") "utf8mb4")))
+                       (sl* (dtable-primary* tb))
+                       (sl* (for/list ([uq (dtable-uniques* tb)]) (sl* (cons (car uq) (cdr uq)))))
+                       (sl* (for/list ([f (dtable-fks* tb)]) (sl (car f) (sl* (cadr f)) (caddr f) (sl* (cadddr f)))))
+                       (sl* (for/list ([d (dtable-defaults* tb)]) (sl (car d) "identity")))))))
+    (format "(set l3.db0 ~a)"
+            (sl (sl* (for/list ([tb (dschema)])
+                       (sl* (cons (dtable-name tb) (for/list ([r (hash-ref (db0) (dtable-name tb) '())]) (sl* (map shen-val r)))))))
+                (sl* (for/list ([tb (dschema)] #:when (hash-has-key? (db0) (cons 'identity (dtable-name tb))))
+                       (format "[~a | ~a]" (dtable-name tb) (shen-int (hash-ref (db0) (cons 'identity (dtable-name tb)))))))))
+    (format "(set l3.literals ~a)" (sl* (for/list ([s literals]) (sl (format "~s" s) (shen-val s)))))
+    (format "(set l3.cases ~a)" (sl* (map shen-case cases))))
+   "\n"))
+(require (only-in "../q-interp.rkt" [dcol-nullable? dcol-nullable?*] [dtable-primary dtable-primary*]
+                  [dtable-uniques dtable-uniques*] [dtable-fks dtable-fks*] [dtable-defaults dtable-defaults*]))
+(define (string-literals x)
+  (cond [(string? x) (list x)] [(pair? x) (append-map string-literals x)] [else '()]))
+
+;; ---------------------------------------------------------------- prep
+(define (prep out variant)
+  (make-directory* out)
+  (define text (variant-text variant))
+  (define m (load-module text))
+  (define-values (traces skips src-sha aurora) (trace-cases (build-path l3dir "issues-post.json")))
+  (define cases (append (l3-cases) (if (equal? variant "as-is") (map car traces) '())))
+  (with-output-to-file (build-path out "l3.g2s.shen") #:exists 'truncate (lambda () (write-string text)))
+  (with-output-to-file (build-path out "l3.data.shen") #:exists 'truncate
+    (lambda () (write-string (data-text cases (remove-duplicates (string-literals (md-op m))))) (newline)))
+  (define bad '())
+  (define outcomes (make-hash))
+  (define all-lines
+    (append*
+     (for/list ([c cases] [i (in-naturals)])
+       (define-values (lines events out) (run-case m c))
+       (hash-set! outcomes (car c) out)
+       (when (pair? events)
+         (define w (walk-machine (md-forms m) events (cadr c)))
+         (when w (set! bad (cons (format "case ~a ~a: ~a" i (car c) w) bad))))
+       (when (null? events) (set! bad (cons (format "case ~a ~a: ~a" i (car c) (car lines)) bad)))
+       (for/list ([l lines]) (format "~a ~a" i l)))))
+  (with-output-to-file (build-path out "l3.expected") #:exists 'truncate (lambda () (for ([l all-lines]) (displayln l))))
+  (with-output-to-file (build-path out "l3.names") #:exists 'truncate (lambda () (for ([c cases]) (printf "~a ~a\n" (car c) (cadr c)))))
+  (printf "L3-CORPUS variant=~a cases=~a module-sha256=~a\n" variant (length cases) (sha256-hex (string->bytes/utf-8 text)))
+  (when (equal? variant "as-is")
+    (printf "L3-TRACES source-sha256=~a aurora_equivalent=~a replayed=~a skipped=~a\n" src-sha aurora (length traces) (length skips))
+    ;; recorded vs replayed: the status, and the tables the request wrote among issue and webhook_events
+    ;; (issue_followers is the module's synthetic LOST-2 write, not C7 PHP's; the trace's diff scope)
+    (define errs (for/hash ([f (md-forms m)] #:when (and (pair? f) (eq? (car f) 'http-error))) (values (cadr f) (car (clause 'status (cddr f))))))
+    (define watched '("issue" "webhook_events"))
+    (for ([t traces])
+      (define o (hash-ref outcomes (car (car t)) #f))
+      (define got-status (match o [(list (list 'status n _) _) n] [(list (list (or 'error 'errors) e _) _) (hash-ref errs e)] [_ "none"]))
+      (define got-tables (if o (for/list ([tb watched] #:unless (equal? (hash-ref (cadr o) tb '()) (hash-ref (db0) tb '()))) tb) '()))
+      (printf "L3-TRACE ~a status=~a tables=~a replayed-status=~a replayed-tables=~a\n" (car (car t)) (cadr t)
+              (string-join (filter (lambda (x) (member x watched)) (caddr t)) ",") got-status (string-join got-tables ",")))
+    (for ([s skips]) (printf "L3-SKIP ~a ~a\n" (car s) (cadr s))))
+  (cond [(null? bad) (printf "L3-MACHINE ok=~a\n" (length cases))]
+        [else (for ([b (reverse bad)]) (printf "L3-MACHINE MISMATCH ~a\n" b)) (exit 1)]))
+(define (sha256-hex bs) (bytes->hex-string (sha256-bytes bs)))
+
+;; ---------------------------------------------------------------- vendor
+(define (vendor issues manifest out)
+  (define bs (file->bytes issues))
+  (define m (call-with-input-file manifest read-json))
+  (define mi (hash-ref (hash-ref m 'traces) 'issues))
+  (define sha (sha256-hex bs))
+  (unless (equal? sha (hash-ref mi 'sha256)) (error 'l3-loop "issues.jsonl sha256 ~a is not the manifest's ~a" sha (hash-ref mi 'sha256)))
+  (define traces
+    (for/list ([l (in-lines (open-input-bytes bs))]
+               #:when (> (string-length l) 0)
+               [t (in-value (with-input-from-string l read-json))]
+               #:when (and (equal? (hash-ref (hash-ref t 'request) 'method) "POST")
+                           (regexp-match? #px"^/api/v3/project/[0-9]+/issues$" (hash-ref (hash-ref t 'request) 'path))))
+      (define req (hash-ref t 'request))
+      (hasheq 'id (hash-ref t 'id) 'token (hash-ref t 'token) 'flags (hash-ref t 'flags)
+              'request (hasheq 'path (hash-ref req 'path) 'body (hash-ref req 'body)
+                               'headers (for/hasheq ([(k v) (in-hash (hash-ref req 'headers))])
+                                          (values k (if (string-ci=? (symbol->string k) "authorization") "<credential>" v))))
+              'hold_lock (let ([h (hash-ref t 'hold_lock 'null)]) (if (hash? h) (hasheq 'spec (hasheq 'kind (hash-ref (hash-ref h 'spec) 'kind))) 'null))
+              'status (hash-ref (hash-ref t 'response) 'status)
+              'db_tables (let ([d (hash-ref t 'db)]) (if (hash? d) (sort (map symbol->string (hash-keys d)) string<?) '())))))
+  (call-with-output-file out #:exists 'truncate
+    (lambda (o)
+      (write-json (hasheq 'source "fg-f4 traces/issues.jsonl (fg-v3-spec), POST /api/v3/project/{id}/issues records, reduced by compiler/lang/l3-loop.rkt vendor to the fields the L3 translator reads; the Authorization value is replaced by <credential>"
+                          'source_sha256 sha 'aurora_equivalent (hash-ref mi 'aurora_equivalent)
+                          'recorded_at (hash-ref mi 'recorded_at) 'traces traces) o)))
+  (printf "vendored ~a traces from ~a\n" (length traces) sha))
+
+(module+ main
+  (require racket/cmdline)
+  (command-line #:program "l3-loop"
+                #:args (mode . rest)
+                (case mode
+                  [("prep") (prep (path->complete-path (car rest)) (if (pair? (cdr rest)) (cadr rest) "as-is"))]
+                  [("vendor") (apply vendor rest)]
+                  [else (error 'l3-loop "mode prep | vendor")])))

@@ -158,7 +158,10 @@
           # reverse QM-00 on q-interp.rkt) and DX (suite dx: the defn macro's native add as k.sub)
           "SM-3" "SM-4" "SM-5" "QM-00" "DX-1"
           # G2S-06′b: L2 over the pagination and aggregate corpora (suite l2: the keyset NULL-tail step flipped)
-          "SM-K1" ];
+          "SM-K1"
+          # G2S-07: L3 (suite l3: op.shen's NULL lock answer read as acquired; op-elab's op tx continued
+          # past its commit, so a post-commit emit comes first)
+          "SM-6" "EL-3" ];
       # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
       # G2-29: the EM must-fail suite (effect-sig.rkt, protocol-rules.rkt), run by kir through
       # checks/check-em-mutants.sh; emnoop is its no-op canary. EM-LP1-rkt is the Racket side of
@@ -237,6 +240,10 @@
         ./checks/qtx/schema.json ./checks/qtx/corpus.json
         ./compiler/q-coll.rkt ./compiler/collation
         # G2S-06′b: suite l2 also reads the pagination (checks/qpage) and aggregate (checks/qagg) corpora.
+        # G2S-07: suite l3 runs compiler/lang/l3-loop.rkt (in the .rkt fileFilter; it requires l2-diff,
+        # q-interp, q-dom, q-coll, dsl-read, op-elab and g2s-decl, all above) over specs/c7-shaped.g2s.shen
+        # with its fixture, the vendored fg-f4 traces and the pinned skips under ./lang (lang/shen/kx/l3,
+        # and lang/shen/kx/l2's C7 schema and Q-IR twins), and sir-eval's ops (lang/shen/sir-eval/op.shen).
       ] ++ core ++ posix ++ ledgerK2 ++ qnull ++ qcoll ++ qpage ++ qagg ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
@@ -420,6 +427,10 @@
         # .shen/.rktd fileFilter; compiler/lang/l2-diff.rkt (untrusted) is in the .rkt fileFilter and the
         # raco list; SM-3 (q.shen's row mutant), SM-4, SM-5, QM-00 and DX-1 are in g2sKxMutants. L2 and DX
         # run in checks.g2s. G2S-06′b: SM-K1 (q.shen's keyset NULL-tail step) joins g2sKxMutants.
+        # G2S-07: lang/shen/sir-eval/op.shen (checked) and lang/shen/kx/l3/skips.rktd (out) are in the
+        # .shen/.rktd fileFilter; compiler/lang/l3-loop.rkt (untrusted) is in the .rkt fileFilter and the
+        # raco list (it reads its fixture only when run); SM-6 and EL-3 are in g2sKxMutants, OE-ERR1 and
+        # SL-1 in emMutants (OE-ERR1 also in g2sKxMutants03b, with OPX-3). L3 runs in checks.g2s.
         kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ qnull ++ qcoll ++ qpage ++ qagg ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)
@@ -473,8 +484,8 @@
             # Speed (2026-12-13): compile once, in parallel, into a scratch root (the trailing ':' keeps
             # racket's installed roots), then run the same test modules in parallel.
             export PLTCOMPILEDROOTS="$TMPDIR/zo:"
-            raco make -j "''${NIX_BUILD_CORES:-4}" compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/lang/l0-kstep.rkt compiler/lang/l2-diff.rkt compiler/q-import.rkt compiler/effect-sig.rkt compiler/test-fixtures/effect-sig-test.rkt compiler/legacy.rkt compiler/legacy-cite.rkt compiler/lang/op-elab.rkt
-            raco test -j "''${NIX_BUILD_CORES:-4}" compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/lang/l0-kstep.rkt compiler/lang/l2-diff.rkt compiler/q-import.rkt compiler/effect-sig.rkt compiler/test-fixtures/effect-sig-test.rkt compiler/legacy.rkt compiler/legacy-cite.rkt compiler/lang/op-elab.rkt
+            raco make -j "''${NIX_BUILD_CORES:-4}" compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/lang/l0-kstep.rkt compiler/lang/l2-diff.rkt compiler/lang/l3-loop.rkt compiler/q-import.rkt compiler/effect-sig.rkt compiler/test-fixtures/effect-sig-test.rkt compiler/legacy.rkt compiler/legacy-cite.rkt compiler/lang/op-elab.rkt
+            raco test -j "''${NIX_BUILD_CORES:-4}" compiler/sequent.rkt compiler/compiler.rkt compiler/kir-compile.rkt compiler/obligations-report.rkt compiler/protocol-rules.rkt compiler/residual.rkt compiler/residual-eval.rkt compiler/test-fixtures/residual-reader.rkt compiler/kir-sig.rkt compiler/spec-compat.rkt compiler/test-fixtures/legacy-signature.rkt compiler/prims.rkt compiler/kir-interp.rkt compiler/kir-dom.rkt compiler/kir-verify.rkt compiler/kir-contracts.rkt compiler/kir-erase-check.rkt compiler/kir-rules.rkt compiler/test-fixtures/kir-verify-test.rkt checks/check-kir-lint.rkt compiler/kir-pe.rkt compiler/test-fixtures/pe-differential.rkt compiler/kir-tv.rkt compiler/test-fixtures/tv-test.rkt compiler/lower-erl.rkt compiler/test-fixtures/erl-lower-test.rkt compiler/lower.rkt compiler/lower-c.rkt compiler/abi.rkt checks/check-emitter-purity.rkt compiler/test-fixtures/pe-c-test.rkt compiler/harness-gen.rkt compiler/lang/g2s-table.rkt compiler/lang/g2s-coverage.rkt compiler/lang/g2s-gen.rkt compiler/lang/g2s-decl.rkt compiler/lang/kernel-sound.rkt compiler/lang/g2s-kx.rkt compiler/lang/g2s-lint.rkt compiler/lang/dsl-read.rkt compiler/lang/shen-bridge.rkt compiler/lang/l0-kstep.rkt compiler/lang/l2-diff.rkt compiler/lang/l3-loop.rkt compiler/q-import.rkt compiler/effect-sig.rkt compiler/test-fixtures/effect-sig-test.rkt compiler/legacy.rkt compiler/legacy-cite.rkt compiler/lang/op-elab.rkt
             racket checks/check-emitter-purity.rkt
             racket checks/check-kir-lint.rkt
             racket compiler/lang/g2s-coverage.rkt
@@ -756,7 +767,7 @@
           # Speed (2026-12-13): compile once into a scratch root (the trailing ':' keeps racket's
           # installed roots), so every suite and mutant child reuses rosette's compiled modules.
           export PLTCOMPILEDROOTS="$TMPDIR/zo:"
-          raco make -j "''${NIX_BUILD_CORES:-4}" compiler/lang/g2s-kx.rkt compiler/lang/l2-diff.rkt
+          raco make -j "''${NIX_BUILD_CORES:-4}" compiler/lang/g2s-kx.rkt compiler/lang/l2-diff.rkt compiler/lang/l3-loop.rkt
           racket compiler/lang/g2s-kx.rkt
         '';
       });
