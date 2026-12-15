@@ -1438,7 +1438,7 @@
 ;; deviation, whose kick is a post-commit emit). Per variant: two Shen runs byte-identical, equal to the
 ;; loop case by case; on every dry request issue-events receives nothing; the trace skip set equals
 ;; lang/shen/kx/l3/skips.rktd; every replayed trace gives its recorded status and written tables.
-(define l3-variants '("as-is" "dev-4224" "dev-4228-fix"))
+(define l3-variants '("as-is" "dev-4224" "dev-4228-fix" "as-is+name-index"))
 (define (l3-shen-leg gen dir out)
   (define props (build-path gen "g2s-sir-props.shen"))
   (call-with-output-file props #:exists 'truncate (lambda (o) (display (sir-props-text (read-table)) o)))
@@ -1486,7 +1486,7 @@
        (unless (regexp-match? #rx"^equal" verdict) (bad! "L3 ~a shen-vs-loop ~a" variant (car (string-split verdict "\n"))))
        (define x3 (for/sum ([l (file->lines (f "l3.expected"))]) (if (regexp-match? #px"^[0-9]+ X3 " l) 1 0)))
        (printf "L3 ~a X3 lines=~a\n" variant x3)
-       (when (and (member variant '("as-is" "dev-4228-fix")) (zero? x3)) (bad! "L3 ~a: no X3 line (the claim differential would be vacuous)" variant))
+       (when (and (member variant '("as-is" "dev-4228-fix" "as-is+name-index")) (zero? x3)) (bad! "L3 ~a: no X3 line (the claim differential would be vacuous)" variant))
        ;; a claim reading that failed on either side is no comparison (G2S-08′ review)
        (define (x3-errors p) (if (file-exists? p) (for/sum ([l (file->lines p)]) (if (regexp-match? #px"X3 \\S+ ERROR" l) 1 0)) 0))
        (define x3e (+ (x3-errors (f "l3.expected")) (x3-errors (f "out1"))))
@@ -1502,6 +1502,20 @@
        (when (zero? live-emits) (bad! "L3 ~a: no case requests issue-events (the dry-run check would be vacuous)" variant))
        (when (null? dry-cases) (bad! "L3 ~a: no dry-run case" variant))
        (unless (zero? dry-emits) (bad! "L3 ~a: issue-events receives ~a requests under dry-run" variant dry-emits))]))
+  ;; X3 is no comparison of a claim whose assume never holds (G2S-DESIGN §2.7: a status needs X3): every
+  ;; invariant X1 gives PASS-bounded or EXPECTED-FAIL (lang/shen/kx/inv/expected.rktd) has an A=T line
+  ;; in some variant (n4 and n5 assume has-issue-name-unique: the as-is+name-index pass)
+  (define decided
+    (remove-duplicates (for/list ([r (call-with-input-file (R "lang" "shen" "kx" "inv" "expected.rktd") read)]
+                                  #:when (member (list-ref r 4) '("PASS-bounded" "EXPECTED-FAIL")))
+                         (car r))))
+  (for ([id decided])
+    (define n (for*/sum ([v l3-variants]
+                         [p (in-value (build-path gen "l3" v "l3.expected"))] #:when (file-exists? p)
+                         [l (file->lines p)])
+                (if (regexp-match? (pregexp (string-append "^[0-9]+ X3 " (regexp-quote id) " A=T")) l) 1 0)))
+    (printf "L3 X3 ~a A=T lines=~a\n" id n)
+    (when (zero? n) (bad! "L3 X3 ~a: no case where its assume holds (its X3 leg is vacuous)" id)))
   (reverse problems))
 ;; one prepared L3 dir: two Shen runs, byte-identical, compared case by case with l3.expected
 ;; -> (values names verdict)

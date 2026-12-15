@@ -66,6 +66,10 @@
     ["dev-4228-fix" '(op c7-create-issue (deviation dev-4228-fix))]
     [_ #f]))
 (define x3-about (make-parameter #f))
+;; the tenant params X3 reads as set (both sides: concrete-view here, l3.x3-tparams in inv.shen);
+;; only the prep label as-is+name-index sets one. The loop does not apply the index then: the op never
+;; reads the param, so only the X3 lines of the claims that assume it change (n4, n5)
+(define x3-tparams (make-parameter '()))
 ;; a replayed X1 model brings its own seeded database (G2S-08′); else the fixture's
 (define case-db0 (make-parameter #f))
 (define (the-db0) (or (case-db0) (db0)))
@@ -135,7 +139,12 @@
   (list->string (reverse (let loop ([cs (reverse (string->list t))]) (if (and (pair? cs) (memv (car cs) ws)) (loop (cdr cs)) cs)))))
 
 ;; a formatter applied (the loop's reading; also X1-OP's, below)
+(define fmt-outputs (make-parameter #f))   ; a box collecting the formatter outputs of a prep run
 (define (call-fmt fm vs)
+  (define r (call-fmt* fm vs))
+  (when (and (fmt-outputs) (string? r)) (set-box! (fmt-outputs) (cons r (unbox (fmt-outputs)))))
+  r)
+(define (call-fmt* fm vs)
   (match-define (list 'formatter _ (list (list ps _) ...) _ body _ ...) fm)
   (define b (map cons ps vs))
   (let fe ([e body])
@@ -438,7 +447,7 @@
                          [((cons kd v) (list 'dml kd2 _ v2 _)) (and (eq? kd kd2) (eq? v v2))]
                          [((cons 'emit p) (list 'emit p2 _ _)) (eq? p p2)]
                          [(_ _) #f])))
-         (lambda (p) #f) (lambda (p) #f)
+         (lambda (p) #f) (lambda (p) (and (memq p (x3-tparams)) #t))
          (md-types m)
          (for/hash ([f (md-forms m)] #:when (and (pair? f) (eq? (car f) 'qfn))) (values (cadr f) f))
          enum-code))
@@ -628,7 +637,7 @@
     [(list 'date) (sl "date")]
     [(list 'bool) (sl "bool")]
     [_ (error 'l3-loop "dschema type ~s" t)]))
-(define (data-text cases literals)
+(define (data-text cases literals [computed '()])
   (string-join
    (list
     (format "(set l2.schema [])")
@@ -643,6 +652,10 @@
                        (sl* (for/list ([d (dtable-defaults* tb)]) (sl (car d) "identity")))))))
     (format "(set l3.db0 ~a)" (db-shen (db0)))
     (format "(set l3.x3-about ~a)" (if (x3-about) (form->shen (x3-about)) "none"))
+    (format "(set l3.x3-tparams ~a)" (sl* (map symbol->string (x3-tparams))))
+    ;; the codec keys of the texts the op computes (formatter outputs): Shen computes no collation key
+    ;; (G2S-DESIGN §3), so inv.shen's claim reading keys such a text from this table
+    (format "(set l3.text-keys ~a)" (sl* (for/list ([s computed]) (shen-val s))))
     (format "(set l3.literals ~a)" (sl* (for/list ([s literals]) (sl (format "~s" s) (shen-val s)))))
     (format "(set l3.cases ~a)" (sl* (map shen-case cases))))
    "\n"))
@@ -652,33 +665,35 @@
   (cond [(string? x) (list x)] [(pair? x) (append-map string-literals x)] [else '()]))
 
 ;; ---------------------------------------------------------------- prep
-(define (prep out variant)
-  (parameterize ([x3-about (variant-about variant)]) (prep* out variant)))
-(define (prep* out variant)
+(define (prep out label)
+  (define-values (variant tps) (match label ["as-is+name-index" (values "as-is" '(has-issue-name-unique))] [v (values v '())]))
+  (parameterize ([x3-about (variant-about variant)] [x3-tparams tps]) (prep* out variant label)))
+(define (prep* out variant label)
   (make-directory* out)
   (define text (variant-text variant))
   (define m (load-module text))
   (define-values (traces skips src-sha aurora) (trace-cases (build-path l3dir "issues-post.json")))
   (define cases (append (l3-cases) (if (equal? variant "as-is") (map car traces) '())))
   (with-output-to-file (build-path out "l3.g2s.shen") #:exists 'truncate (lambda () (write-string text)))
-  (with-output-to-file (build-path out "l3.data.shen") #:exists 'truncate
-    (lambda () (write-string (data-text cases (remove-duplicates (string-literals (md-op m))))) (newline)))
+  (define fmts (box '()))
   (define bad '())
   (define outcomes (make-hash))
   (define all-lines
     (append*
      (for/list ([c cases] [i (in-naturals)])
-       (define-values (lines events out) (parameterize ([case-db0 (and (= (length c) 7) (list-ref c 6))]) (run-case m c)))
+       (define-values (lines events out) (parameterize ([case-db0 (and (= (length c) 7) (list-ref c 6))] [fmt-outputs fmts]) (run-case m c)))
        (hash-set! outcomes (car c) out)
        (when (pair? events)
          (define w (walk-machine (md-forms m) events (cadr c)))
          (when w (set! bad (cons (format "case ~a ~a: ~a" i (car c) w) bad))))
        (when (null? events) (set! bad (cons (format "case ~a ~a: ~a" i (car c) (car lines)) bad)))
        (for/list ([l lines]) (format "~a ~a" i l)))))
+  (with-output-to-file (build-path out "l3.data.shen") #:exists 'truncate
+    (lambda () (write-string (data-text cases (remove-duplicates (string-literals (md-op m))) (sort (remove-duplicates (unbox fmts)) string<?))) (newline)))
   (with-output-to-file (build-path out "l3.expected") #:exists 'truncate (lambda () (for ([l all-lines]) (displayln l))))
   (with-output-to-file (build-path out "l3.names") #:exists 'truncate (lambda () (for ([c cases]) (printf "~a ~a\n" (car c) (cadr c)))))
-  (printf "L3-CORPUS variant=~a cases=~a module-sha256=~a\n" variant (length cases) (sha256-hex (string->bytes/utf-8 text)))
-  (when (equal? variant "as-is")
+  (printf "L3-CORPUS variant=~a cases=~a module-sha256=~a\n" label (length cases) (sha256-hex (string->bytes/utf-8 text)))
+  (when (equal? label "as-is")
     (printf "L3-TRACES source-sha256=~a aurora_equivalent=~a replayed=~a skipped=~a\n" src-sha aurora (length traces) (length skips))
     ;; recorded vs replayed: the status, and the tables the request wrote among issue and webhook_events
     ;; (issue_followers is the module's synthetic LOST-2 write, not C7 PHP's; the trace's diff scope)
@@ -693,7 +708,7 @@
     (for ([s skips]) (printf "L3-SKIP ~a ~a\n" (car s) (cadr s))))
   ;; op-elab's own judgments on the variant module (check-protocol with EM-01/EM-07, the slot link,
   ;; sql-snapshot, err-cooccur): the machine the walk uses must be one op-elab accepts
-  (printf "L3-CHECK ~a ~a\n" variant
+  (printf "L3-CHECK ~a ~a\n" label
           (with-handlers ([exn:diagnostic? (lambda (e) (let ([p (exn:diagnostic-payload e)]) (format "reject ~a ~a" (hash-ref p 'rule) (hash-ref p 'reason))))])
             (op-check-forms (md-forms m)) "pass"))
   ;; every token program op-elab elaborates, through check-protocol: how many put a post-commit emit
@@ -707,7 +722,7 @@
                           (match t [(list 'emit p o ph) (list "emit" p o ph)] [(list a x) (list (symbol->string a) x)]))
                         ports)
         0)))
-  (printf "L3-PROTOCOL ~a programs=~a em01=~a\n" variant (length progs) em01)
+  (printf "L3-PROTOCOL ~a programs=~a em01=~a\n" label (length progs) em01)
   (cond [(null? bad) (printf "L3-MACHINE ok=~a\n" (length cases))]
         [else (for ([b (reverse bad)]) (printf "L3-MACHINE MISMATCH ~a\n" b)) (exit 1)]))
 (define (sha256-hex bs) (bytes->hex-string (sha256-bytes bs)))

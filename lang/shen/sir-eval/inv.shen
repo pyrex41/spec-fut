@@ -21,13 +21,16 @@
 \\   responds N   the response's status: a status response's N, an error's http-error status
 \\   responds-error E   the first error's tag
 \\   reaches K L  a "REQ dml K <table> L -> " line (K insert / update-present), or a "REQ emit L " line
-\\   tenant-param P  false: L3 runs with no tenant param set
+\\   tenant-param P  P is in (value l3.x3-tparams), the tenant params the L3 data sets ([] unless the
+\\                prep label sets has-issue-name-unique: as-is+name-index)
 \\   any other form: the 3VL predicate, tt
 \\ Every function dispatches on its first argument and recurses on a strictly smaller list or form, so
 \\ an evaluation terminates; nothing is searched (no relation is recursive).
 \\ Loaded with (tc -) after op.shen.
 
 (set l3.x3-about none)
+(set l3.x3-tparams [])
+(set l3.text-keys [])
 
 (define inv.x3-lines Resp St ->
   (inv.lines-of (inv.wanted (value l3.x3-about) (sir.heads invariant (value op.forms))) Resp St))
@@ -45,7 +48,19 @@
 (define inv.st-lines [_ _ _ Lines _] -> Lines)
 
 \\ a context [Env Cur Pre Post Resp Lines]: Env the q-style bindings [Name Value Type]
-(define inv.cx Env Db Resp Lines -> [(inv.locals Env) post (head (value l3.db0)) (head Db) Resp Lines])
+(define inv.cx Env Db Resp Lines -> [(inv.locals Env) post (inv.key-tables (head (value l3.db0))) (inv.key-tables (head Db)) Resp Lines])
+\\ a text the op computed (a formatter output) carries no codec key: Shen computes none (G2S-DESIGN
+\\ §3), so the claim reading takes it from l3.text-keys, the loop's keys of every formatter output
+(define inv.key-tables
+  [] -> []
+  [[T | Rows] | Ts] -> [[T | (map (/. R (map (function inv.keyed) R)) Rows)] | (inv.key-tables Ts)])
+(define inv.keyed
+  [t Cps []] -> [t Cps (inv.keys-of Cps (value l3.text-keys))]
+  V -> V)
+(define inv.keys-of
+  _ [] -> []
+  Cps [[t Cps Ks] | _] -> Ks
+  Cps [_ | Vs] -> (inv.keys-of Cps Vs))
 (define inv.with-env E [_ Cur Pre Post Resp Lines] -> [E Cur Pre Post Resp Lines])
 (define inv.with-cur Cur [E _ Pre Post Resp Lines] -> [E Cur Pre Post Resp Lines])
 (define inv.env [E | _] -> E)
@@ -61,8 +76,8 @@
   [] -> []
   [[X V] | Env] -> (append (inv.local (inv.record? V) X V) (inv.locals Env)))
 (define inv.local
-  true X V -> (map (/. F [(q.dot X (head F)) (head (tail F)) (op.vtype (head (tail F)))]) V)
-  false X V -> [[X V (op.vtype V)]])
+  true X V -> (map (/. F [(q.dot X (head F)) (inv.keyed (head (tail F))) (op.vtype (head (tail F)))]) V)
+  false X V -> [[X (inv.keyed V) (op.vtype V)]])
 (define inv.record?
   [[F _] | _] -> (symbol? F)
   _ -> false)
@@ -96,9 +111,9 @@
   [or | Ps] Cx -> (inv.any Ps Cx)
   [not P] Cx -> (not (inv.prop P Cx))
   [implies A B] Cx -> (inv.implies (inv.prop A Cx) B Cx)
-  [true? E] Cx -> (= tt (q.pr E (inv.env Cx)))
-  [false? E] Cx -> (= ff (q.pr E (inv.env Cx)))
-  [unknown? E] Cx -> (= uu (q.pr E (inv.env Cx)))
+  [true? E] Cx -> (= tt (inv.pr E (inv.env Cx)))
+  [false? E] Cx -> (= ff (inv.pr E (inv.env Cx)))
+  [unknown? E] Cx -> (= uu (inv.pr E (inv.env Cx)))
   [forall-row R T S B] Cx -> (inv.forall B (inv.rows R T S Cx) Cx)
   [exists-row R T S B] Cx -> (inv.exists B (inv.rows R T S Cx) Cx)
   [unique T [group G] [key K] [where W]] Cx -> (inv.unique G K W (inv.bare-rows T (inv.cur Cx) Cx) Cx)
@@ -106,8 +121,8 @@
   [responds N] Cx -> (= N (inv.status (inv.resp Cx)))
   [responds-error E] Cx -> (= E (inv.etag (inv.resp Cx)))
   [reaches K L] Cx -> (inv.reached? (inv.needle K L) (inv.lns Cx))
-  [tenant-param _] _ -> false
-  E Cx -> (= tt (q.pr E (inv.env Cx))))
+  [tenant-param P] _ -> (element? P (value l3.x3-tparams))
+  E Cx -> (= tt (inv.pr E (inv.env Cx))))
 (define inv.all
   [] _ -> true
   [P | Ps] Cx -> (if (inv.prop P Cx) (inv.all Ps Cx) false))
@@ -117,6 +132,25 @@
 (define inv.implies
   false _ _ -> true
   true B Cx -> (inv.prop B Cx))
+
+\\ a 3VL predicate of the claim language: q.pr, after every formatter call in it (n5's
+\\ (issue-name code.code seq)) is the op's formatter (op.fmt) on its arguments' values, bound as a
+\\ fresh local (q.pr reads no formatter). The walk is structural over the finite form.
+(define inv.pr E Env -> (let P (inv.lift E Env) (q.pr (fst P) (snd P))))
+(define inv.lift
+  [F | As] Env -> (inv.lift-fmt F (map (/. A (fst (q.ev A Env))) As) Env) where (inv.formatter? F)
+  [E | Es] Env -> (inv.lift-list [E | Es] Env)
+  E Env -> (@p E Env))
+(define inv.lift-list
+  [] Env -> (@p [] Env)
+  [E | Es] Env -> (let P (inv.lift E Env)
+                       Q (inv.lift-list Es (snd P))
+                    (@p [(fst P) | (fst Q)] (snd Q))))
+(define inv.lift-fmt F Vs Env ->
+  (let V (inv.keyed (op.fmt (op.named F (op.forms-of formatter)) Vs F))
+       X (intern (cn "inv-fmt-" (str (length Env))))
+    (@p X [[X V (op.vtype V)] | Env])))
+(define inv.formatter? F -> (and (symbol? F) (cons? (op.named F (op.forms-of formatter)))))
 
 \\ the rows of T in state S as row environments: ALIAS.COLUMN (q.from) or the bare column names
 (define inv.rows R T S Cx -> (do (set l2.db (inv.tables S Cx)) (q.from T R)))
