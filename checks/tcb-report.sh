@@ -294,6 +294,13 @@
 # Shen reading of the claims) is `checked`: differential X3, mutant INV-S1. lang/shen/kx/inv/*.rktd (the
 # verdict table and the tenant-param index fact) are test data (`out`). legacy-cite.rkt (checked)
 # exports its evidence function, no other change. None is counted in TCB-K or TCB-Q.
+# G2S-08′ review: the op semantics in inv-x1.rkt (sym-run / run-op, which every PASS-bounded rests
+# on) has its own differential, g2s-kx.rkt --suite x1op (X1-OP): every L3 case of as-is, dev-4224 and
+# dev-4228-fix, and of as-is and dev-4228-fix with the tenant's name index, through run-op with each
+# draw pinned to the case at its own draw site, its outcome (status, tag, post rows, counters, DML
+# reached, emits) equal to compiler/lang/l3-loop.rkt's. Its mutants INV-M6 (no rollback at a
+# response; the row's mutant), INV-M7 (no tenant-param unique check) and INV-M8 (identity counter not
+# advanced) are killed there. INV-M1 (X2) and INV-M2 (X3) cover the query elaboration and claim reading.
 # G2S-04c (G2S-DAG row G2S-04c): no new file is classified. Suite ledger is added to g2s-kx.rkt
 # (support) and its must-fail checks/mutants/LG-1.patch edits specs/ledger.g2s.shen (spec-source,
 # unchanged); dsl-read.rkt's `checked` row gains suite ledger as a further differential.
@@ -516,7 +523,7 @@ checked lang/shen/sir-eval/machine.shen compiler/lang/g2s-kx.rkt checks/mutants/
 checked lang/shen/sir-eval/q.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-3.patch
 checked lang/shen/sir-eval/op.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-6.patch
 checked lang/shen/sir-eval/inv.shen compiler/lang/g2s-kx.rkt checks/mutants/INV-S1.patch
-checked compiler/lang/inv-x1.rkt compiler/lang/g2s-kx.rkt checks/mutants/INV-M2.patch
+checked compiler/lang/inv-x1.rkt compiler/lang/g2s-kx.rkt checks/mutants/INV-M6.patch
 checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
 checked compiler/q-render.rkt checks/check-postgres.sh checks/mutants/QM-10p.patch
 checked compiler/legacy.rkt checks/check-postgres.sh checks/mutants/QM-12.patch

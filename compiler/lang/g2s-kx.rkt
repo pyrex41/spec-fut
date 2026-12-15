@@ -101,6 +101,9 @@
 ;;             every source sha256 = specs/c7-shaped.g2s.shen's, n3's cited set = its relies), the
 ;;             controls INV-M3, INV-M4, INV-M5′ and NONDSL-1, and the replay of every witness model
 ;;             through the L3 loop and sir-eval (see suite-inv)
+;;   x1op      (G2S-08′) X1-OP: inv-x1's op semantics (sym-run / run-op, which every X1 verdict rests
+;;             on) against the L3 loop on every L3 case, as-is / dev-4224 / dev-4228-fix, and as-is /
+;;             dev-4228-fix with the tenant's name index (see suite-x1op)
 ;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red (and,
 ;;             where the entry lists them, print the named lines: the leg it must be caught on)
 ;;
@@ -1484,6 +1487,11 @@
        (define x3 (for/sum ([l (file->lines (f "l3.expected"))]) (if (regexp-match? #px"^[0-9]+ X3 " l) 1 0)))
        (printf "L3 ~a X3 lines=~a\n" variant x3)
        (when (and (member variant '("as-is" "dev-4228-fix")) (zero? x3)) (bad! "L3 ~a: no X3 line (the claim differential would be vacuous)" variant))
+       ;; a claim reading that failed on either side is no comparison (G2S-08′ review)
+       (define (x3-errors p) (if (file-exists? p) (for/sum ([l (file->lines p)]) (if (regexp-match? #px"X3 \\S+ ERROR" l) 1 0)) 0))
+       (define x3e (+ (x3-errors (f "l3.expected")) (x3-errors (f "out1"))))
+       (printf "L3 ~a X3 ERROR lines=~a\n" variant x3e)
+       (unless (zero? x3e) (bad! "L3 ~a: ~a X3 ERROR lines (a claim reading failed)" variant x3e))
        ;; under dry-run issue-events receives nothing (the G2S-07 row), on both sides
        (define dry-cases (for/list ([n names] [i (in-naturals)] #:when (equal? (cadr n) "1")) i))
        (define (emits path) (for/sum ([l (file->lines path)]) (match (regexp-match #px"^([0-9]+) REQ emit issue-events " l)
@@ -1540,6 +1548,31 @@
 ;;   replay  every witness model, as an L3 case with its own seeded database (l3-loop replay), run by
 ;;        the loop and twice by sir-eval: equal, and each case's X3 line shows P=T C=F and its own
 ;;        witness T (§4.4 item 3)
+;; X1-OP (G2S-08′ review): l3-loop x1-op runs every L3 case of a variant through inv-x1's x1-op-check
+;; (run-op with every draw pinned to the case, the pre database its seed) and compares the outcome
+;; with the loop's (status, error tag, post rows, counters, DML statements reached, ports emitted).
+;; Every case equal, the case count the corpus's; with the name index (has-issue-name-unique set, the
+;; loop applying UNIQUE issue(project_id, name) under the collation key) some insert must hit it.
+(define (suite-x1op gen)
+  (define problems '())
+  (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
+  (for ([run '(("as-is") ("dev-4224") ("dev-4228-fix") ("as-is" "--name-index") ("dev-4228-fix" "--name-index"))])
+    (define-values (ok out) (apply racket-run (R "compiler" "lang" "l3-loop.rkt") "x1-op" run))
+    (define diffs (regexp-match* #px"(?m:^X1-OP \\S+ [0-9]+ \\S+ DIFFERENT.*$)" out))
+    (for ([d (take diffs (min 5 (length diffs)))]) (printf "~a\n" d))
+    (define corpus (regexp-match #px"(?m:^X1-OP-CORPUS variant=(\\S+) cases=([0-9]+) equal=([0-9]+)(?: index-dup-key=([0-9]+))?$)" out))
+    (cond
+      [(not ok) (bad! "x1-op ~a failed: ~a" run (tail-lines out 6))]
+      [(not corpus) (bad! "x1-op ~a: no X1-OP-CORPUS line" run)]
+      [else
+       (printf "~a\n" (car corpus))
+       (define lines (length (regexp-match* #px"(?m:^X1-OP \\S+ [0-9]+ \\S+ equal$)" out)))
+       (unless (and (> (string->number (caddr corpus)) 0) (equal? (caddr corpus) (cadddr corpus)) (= lines (string->number (caddr corpus))))
+         (bad! "X1-OP ~a DIFFERENT: ~a of ~a cases equal" (cadr corpus) (cadddr corpus) (caddr corpus)))
+       (when (and (member "--name-index" run) (equal? (car run) "as-is") (not (and (list-ref corpus 4) (> (string->number (list-ref corpus 4)) 0))))
+         (bad! "X1-OP ~a: no insert hits the name index (the tenant-param unique leg would be vacuous)" (cadr corpus)))]))
+  (reverse problems))
+
 (define (suite-inv gen)
   (define problems '())
   (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
@@ -1607,12 +1640,29 @@
              "inv-m4.json"))
   (printf "CONTROL INV-M4 ~a\n" (map (lambda (e) (list-ref e 4)) em4))
   (unless (and (pair? em4) (andmap (lambda (e) (equal? (list-ref e 4) "FAIL")) em4)) (bad! "INV-M4: n3 is not FAIL (~a)" (map (lambda (e) (list-ref e 4)) em4)))
-  (define-values (okm5 om5 em5) (only-n3 src "inv-m5.json" "--no-constraints"))
+  ;; INV-M5′: the clean tenant's dump with lr-11's audit binding dropped, and no generated constraint:
+  ;; every n3 entry (that tenant's as-is, the no-audit as-is, the target) UNKNOWN, never EXPECTED-FAIL
+  (define-values (okm5 om5 em5) (only-n3 src "inv-m5.json" "--no-constraints" "--audit" "tenant-clean"
+                                         (path->string (R "lang" "shen" "kx" "inv" "tenant-clean")) "--drop-audit" "LR-11"))
   (printf "CONTROL INV-M5' ~a\n" (map (lambda (e) (list (list-ref e 2) (list-ref e 3) (list-ref e 4))) em5))
-  (unless (and (pair? em5) (andmap (lambda (e) (equal? (list-ref e 4) "UNKNOWN")) em5)) (bad! "INV-M5': an n3 entry is not UNKNOWN (~a)" (map (lambda (e) (list-ref e 4)) em5)))
+  (unless (and (pair? em5) (andmap (lambda (e) (equal? (list-ref e 4) "UNKNOWN")) em5)
+               (for/or ([e em5]) (and (equal? (list-ref e 2) "as-is") (equal? (list-ref e 3) "tenant-clean")))
+               (for/or ([e em5]) (equal? (list-ref e 2) "target")))
+    (bad! "INV-M5': an n3 entry is not UNKNOWN, or the tenant-clean / target entry is missing (~a)" em5))
   (define-values (okn on) (racket-run inv "run" src (build-path gen "nondsl.json") "-M" "3" "--only" "n1-fresh-visible" "--queries-from" (path->string (R "lang" "shen" "kx" "l2" "c7-queries.json"))))
   (printf "CONTROL NONDSL-1 ~a\n" (if (and (not okn) (regexp-match? #px"(?m:^RED n1-fresh-visible: .*provenance fixture:)" on)) "RED" "not red"))
   (unless (and (not okn) (regexp-match? #px"(?m:^RED n1-fresh-visible: .*provenance fixture:)" on)) (bad! "NONDSL-1: an obligation whose IR came from the fixture is not red"))
+  ;; NONDSL-1 by data (G2S-08′ review): a fixture whose Q-IR is not dsl-read's (q-max-pseq-visible's
+  ;; aggregate over seq_num instead of proj_seq_num) is red on the IR hash, before any label is read
+  (define foreign (build-path gen "nondsl-foreign.json"))
+  (let* ([j (call-with-input-file (R "lang" "shen" "kx" "l2" "c7-queries.json") read-json)]
+         [qs (hash-ref j 'queries)])
+    (call-with-output-file foreign #:exists 'truncate
+      (lambda (o) (write-json (hash-set j 'queries (for/list ([q qs]) (if (equal? (hash-ref q 'name) "q-max-pseq-visible") (hash-set q 'spec (list-set (hash-ref q 'spec) 3 '(("m" ("max" "seq_num"))))) q))) o))))
+  (define-values (okf of) (racket-run inv "run" src (build-path gen "nondsl-f.json") "-M" "3" "--only" "n1-fresh-visible" "--queries-from" (path->string foreign)))
+  (define foreign-red (and (not okf) (regexp-match? #px"(?m:^RED n1-fresh-visible: .*IR sha256 )" of)))
+  (printf "CONTROL NONDSL-1-IR ~a\n" (if foreign-red "RED" "not red"))
+  (unless foreign-red (bad! "NONDSL-1-IR: an obligation over a foreign Q-IR is not red on the IR hash"))
   ;; replay
   (define rdir (build-path gen "inv-replay"))
   (define-values (okr orr) (racket-run (R "compiler" "lang" "l3-loop.rkt") "replay" rdir (path->string (build-path gen "inv.json"))))
@@ -1951,8 +2001,14 @@ ERL
     ;; EXPECTED-FAIL under it, the Recheck's C16 note) and X3 (implies read as and, in inv-x1's claim
     ;; reading, INV-M2, and in inv.shen's, INV-S1)
     ("INV-M1" inv "(?m:^X2 q-max-pseq-visible DIFFERENT$)")
-    ("INV-M2" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT )")
-    ("INV-S1" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT )")))
+    ("INV-M2" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT [0-9]+ of [0-9]+ cases, first case=[0-9]+ \\S+ line [0-9]+\n  loop +\"X3 )")
+    ("INV-S1" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT [0-9]+ of [0-9]+ cases, first case=[0-9]+ \\S+ line [0-9]+\n  loop +\"X3 )")
+    ;; G2S-08′ review: X1-OP, run-op against the loop. INV-M6: a response no longer rolls back the open
+    ;; transactions (the dry outer one included); INV-M7: an INSERT no longer checks the tenant-param
+    ;; unique index; INV-M8: the identity draw does not advance (the new id is the counter's value)
+    ("INV-M6" x1op "(?m:^X1-OP as-is [0-9]+ \\S+-d1-\\S+ DIFFERENT )" "(?m:^RED X1-OP as-is DIFFERENT)")
+    ("INV-M7" x1op "(?m:^X1-OP as-is\\+name-index [0-9]+ \\S+ DIFFERENT )" "(?m:^RED X1-OP as-is\\+name-index DIFFERENT)")
+    ("INV-M8" x1op "(?m:^X1-OP as-is [0-9]+ \\S+ DIFFERENT .*counter issue)")))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
@@ -2028,7 +2084,7 @@ ERL
 
 ;; measured serial seconds per suite (2026-12-13, quiet machine): only the start order uses them
 (define suite-cost
-  '((l2 . 90) (dx . 60) (l3 . 160) (inv . 60) (l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (op . 30) (kir . 21) (gread . 17) (doc . 13)
+  '((l2 . 90) (dx . 60) (l3 . 160) (inv . 60) (x1op . 60) (l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (op . 30) (kir . 21) (gread . 17) (doc . 13)
     (int64 . 9) (sound . 9) (core . 8) (c7 . 6) (printer . 5) (bridge . 5) (text . 4) (version . 3)))
 (define (cost-of s) (cond [(assq s suite-cost) => cdr] [else 30]))
 ;; every suite of `all` (but mutants) as a child, and every mutant, in one pool, costliest first.
@@ -2094,7 +2150,7 @@ ERL
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir q eff op c7 doc int64 text printer sound gread bridge core l0 l4 ledger l2 dx l3 inv mutants))
+  (define all '(version kx kir q eff op c7 doc int64 text printer sound gread bridge core l0 l4 ledger l2 dx l3 inv x1op mutants))
   (define problems
     (if (and (not suite) (> (jobs) 1))
      (run-all-parallel all)
@@ -2123,6 +2179,7 @@ ERL
          [(dx) (suite-dx gen)]
          [(l3) (suite-l3 gen)]
          [(inv) (suite-inv gen)]
+         [(x1op) (suite-x1op gen)]
          [(mutants) (suite-mutants)]
          [else (list (format "unknown suite ~a" s))])))))
   (delete-directory/files gen)

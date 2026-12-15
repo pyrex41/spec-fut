@@ -1,0 +1,13 @@
+INV-M7 (G2S-08′ review, X1-OP): run-op's INSERT no longer checks the tenant-param unique index
+(n4's premise). Caught by X1-OP with the name index (g2s-kx --suite x1op, as-is+name-index).
+--- a/compiler/lang/inv-x1.rkt	2026-12-15 05:58:18
++++ b/compiler/lang/inv-x1.rkt	2026-12-15 05:58:18
+@@ -712,7 +712,7 @@
+       (|| (if (pair? (tmeta-primary tm))
+               (apply || (for/list ([r rows]) (&& (srow-live r) (apply && (for/list ([c (tmeta-primary tm)]) (vals= (cell r tm c) (cell new tm c)))))))
+               #f)
+-          (apply || (for/list ([u (tmeta-unique tm)])
++          (apply || (for/list ([u '()])
+                       (match-define (list p _ cs) u)
+                       (&& (hash-ref tparams p)
+                           (apply || (for/list ([r rows])

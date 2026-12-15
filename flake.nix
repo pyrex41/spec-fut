@@ -164,7 +164,10 @@
           "SM-6" "EL-3"
           # G2S-08′: X2 (suite inv: inv-x1's query elaboration drops q-max-pseq-visible's state conjunct)
           # and X3 (suite l3: implies read as and, in inv-x1's claim reading and in inv.shen's)
-          "INV-M1" "INV-M2" "INV-S1" ];
+          "INV-M1" "INV-M2" "INV-S1"
+          # G2S-08′ review: X1-OP (suite x1op: run-op's response without the rollback, its INSERT without
+          # the tenant-param unique index, its identity counter not advanced)
+          "INV-M6" "INV-M7" "INV-M8" ];
       # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
       # G2-29: the EM must-fail suite (effect-sig.rkt, protocol-rules.rkt), run by kir through
       # checks/check-em-mutants.sh; emnoop is its no-op canary. EM-LP1-rkt is the Racket side of
@@ -441,8 +444,8 @@
         # SL-1 in emMutants (OE-ERR1 also in g2sKxMutants03b, with OPX-3). L3 runs in checks.g2s.
         # G2S-08′: compiler/lang/inv-x1.rkt (checked) is in the .rkt fileFilter and the raco list (its unit
         # tests run here); lang/shen/sir-eval/inv.shen (checked) and lang/shen/kx/inv/*.rktd (out) are in
-        # the .shen/.rktd fileFilter; INV-M1, INV-M2 and INV-S1 are in g2sKxMutants. X1, X2, X3 and the
-        # replay run in checks.g2s (suites inv and l3).
+        # the .shen/.rktd fileFilter; INV-M1, INV-M2, INV-S1 and INV-M6..M8 are in g2sKxMutants. X1, X2,
+        # X3, X1-OP and the replay run in checks.g2s (suites inv, l3 and x1op).
         kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ qnull ++ qcoll ++ qpage ++ qagg ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)

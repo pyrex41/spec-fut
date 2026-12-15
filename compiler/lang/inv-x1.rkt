@@ -4,7 +4,8 @@
 ;; DSL-KERNEL K11). tcb-report class: checked. Differentials: X2, the query elaboration against the
 ;; L2-validated Q-IR twins (lang/shen/kx/l2/c7-queries.json, run by g2s-kx --suite inv), and X3, this
 ;; module's claim reading against sir-eval's (lang/shen/sir-eval/inv.shen) on every L3 pre/post pair
-;; (g2s-kx --suite l3). Mutants: checks/mutants/INV-M1.patch (X2), INV-M2.patch (X3).
+;; (g2s-kx --suite l3), and X1-OP, the op semantics against the L3 loop (g2s-kx --suite x1op, below).
+;; Mutants: checks/mutants/INV-M1.patch (X2), INV-M2.patch (X3), INV-M6..M8.patch (X1-OP).
 ;;
 ;; The IR. Everything an obligation reads comes from dsl-read of the hash-pinned source (G2S-R4): the
 ;; op (a deviation's replace forms are applied to the op as written, K11, and the result re-read),
@@ -42,28 +43,34 @@
 ;; UNKNOWN; every entry passes legacy-cite's check-obligation-entry and check-provenance.
 ;;
 ;;   racket compiler/lang/inv-x1.rkt run SRC OUT [-M N] [--audit TENANT DIR]... [--no-constraints]
-;;                                       [--only ID]... [--queries-from FILE]
+;;                                       [--only ID]... [--queries-from FILE] [--drop-audit LR]...
 ;;     writes OUT (obligations JSON) and prints one "INV <id> <variant> <kind> <tenant> level=L ..." line
 ;;     per entry (and "RED ..." with exit 1 for an entry that is red). --no-constraints drops the
-;;     generated PG constraints (the schema-enforced leg); --queries-from takes the queries' Q-IR from a
+;;     generated PG constraints (the schema-enforced leg); --drop-audit drops that row's audit result from
+;;     every tenant (the INV-M5′ control); --queries-from takes the queries' Q-IR from a
 ;;     fixture file instead of the elaboration (the NONDSL-1 control: red)
 ;;   racket compiler/lang/inv-x1.rkt x2 SRC TWINS   -> "X2 <query> equal|DIFFERENT" per query; exit 1 on a difference
+;; X1-OP (the op semantics' own differential, `x1-op-check`, driven by l3-loop x1-op and g2s-kx --suite
+;; x1op; mutants INV-M6..M8): every L3 case through sym-run / run-op with each draw pinned, its outcome
+;; equal to the loop's. Every entry also records `schema_facts` (the key and index inputs by hash) and
+;; `ir_sha256` (its queries' Q-IR), which check-provenance compares with dsl-read's elaboration.
 (require racket/list racket/string racket/match racket/file racket/port racket/runtime-path json file/sha1
          rosette/solver/smt/z3
          (prefix-in bs: rosette/solver/smt/base-solver)
          (only-in rosette/solver/smt/server server-write server-read printf/current-server)
          "../vc-scope.rkt"
          (prefix-in r: (only-in racket/base box unbox set-box!))
-         (only-in "../q-schema.rkt" parse-q-schema schema-table q-table-cols q-col-name q-col-type type-collation)
-         (only-in "../q-interp.rkt" q-interp krow krow-tuple krow-mult qdom-key= sql-null?)
-         (only-in "../q-dom.rkt" make-Q-sym)
+         (only-in "../q-schema.rkt" parse-q-schema schema-table q-schema-tables q-table-cols q-col-name q-col-type type-collation)
+         (only-in "../q-interp.rkt" q-interp krow krow-tuple krow-mult qdom qdom-key= qdom-fixpoint qdom-contains sql-null? tuple-key=? class-rep)
+         (only-in "../q-dom.rkt" make-Q-sym Q-conc)
+         (only-in "../q-coll.rkt" coll-key coll-le)
          "dsl-read.rkt"
          (only-in "g2s-decl.rkt" read-shen-forms bracket? bracket-items)
          (only-in "../legacy.rkt" load-legacy lr-id lr-insts lr-inst-table lr-inst-pred lr-policy
                   read-dump-dir audit-dump lr-result-id lr-result-violators render-pg-legacy)
          (only-in "../legacy-cite.rkt" obl premise-expr [evidence evidence-of] dataset-sha256 check-obligation-entry))
 (provide load-variant elab-query module-queries claim-holds claim-view (struct-out cview) x3-line x3-invariants
-         run-invariants check-provenance x2-compare form->text)
+         run-invariants check-provenance dsl-ir-sha x2-compare form->text x1-op-check)
 
 (current-bitwidth #f)
 (current-solver (z3 #:options (hash ':timeout 15000)))
@@ -295,20 +302,73 @@
 ;; the world of one run: the Q-sym domain (one key/contains function per collation), the text
 ;; literals, the uninterpreted text functions and formatters, the free variables
 (struct world (D lits ufs vars log) #:transparent)
-(define (new-world M) (world (make-Q-sym M) (make-hash) (make-hash) (make-hash) (r:box '())))
+(define (new-world M) (world (if (x1d) (x1d-domain M) (make-Q-sym M)) (make-hash) (make-hash) (make-hash) (r:box '())))
 ;; replay-exactness (log!): constraints under which the L3 loop runs a model as a concrete fixture
 (define (uf-app f vs) (if (apply || (map sql-null? vs)) 'null (apply f vs)))
 ;; an unlifted box: a constraint logged inside a symbolic branch is kept unconditionally (it only narrows
 ;; the replay's model space), and the log never becomes a union
 (define (log! w c) (r:set-box! (world-log w) (cons c (r:unbox (world-log w)))))
-(define (lit w s) (hash-ref! (world-lits w) s (lambda () (fresh-int))))
+(define (lit w s) (if (x1d) (xd-enc! s) (hash-ref! (world-lits w) s (lambda () (fresh-int)))))
 (define (uf w name arity [out integer?])
+  (if (x1d) (x1d-uf name)
   (hash-ref! (world-ufs w) (cons name arity)
              (lambda ()
                (define-symbolic* f (apply ~> (append (make-list arity integer?) (list out))))
-               f)))
+               f))))
 ;; a free variable of the run, with its kind (int | bool | text | lock) for the model's decoding
 (define (var! w name v [kind #f]) (hash-set! (world-vars w) name (cons kind v)) v)
+
+;; ---------------------------------------------------------------- X1-OP: run-op against the L3 loop
+;; The differential of the op semantics below (sym-run / run-op), the code every X1 verdict rests on.
+;; One L3 case pins each fresh value run-op draws, at its own draw site, by name: (input x),
+;; (answer v), (pfail v), (lock v), dry, (pipe step err), (tparam p); the pre database is the case's
+;; seed (every row live) and the identity counters its counters. Text is an injective integer
+;; encoding of the case's strings; the Q-sym key function is constrained to coll-key's classes over
+;; them; trim, blank?, today-of, the formatters and a text cell's write error are the loop's, on the
+;; decoded strings. Run-op's outcome (status, error tag, post rows in order, counters, the DML
+;; statements reached, the ports emitted) must equal the loop's for every assignment the domain,
+;; wf and these constraints admit (`x1-op-check`; l3-loop x1-op, g2s-kx --suite x1op).
+(struct xd (pins enc dec db0 ctr0 text-err procs) #:transparent)
+(define x1d (make-parameter #f))
+(define (xd-enc! s)
+  (define x (x1d))
+  (hash-ref! (xd-enc x) s (lambda () (define k (+ 1000000000 (hash-count (xd-enc x)))) (hash-set! (xd-dec x) k s) k)))
+(define (xd-val v) (if (string? v) (xd-enc! v) v))
+(define (xd-str v)
+  (unless (and (concrete? v) (exact-integer? v)) (fail "x1-op: a symbolic text argument ~a" v))
+  (hash-ref (xd-dec (x1d)) v (lambda () (fail "x1-op: no string is encoded as ~a" v))))
+(define (pin name thunk) (if (x1d) ((xd-pins (x1d)) name) (thunk)))
+(define (x1d-uf name)
+  (define f (hash-ref (xd-procs (x1d)) name (lambda () (fail "x1-op: no text function ~a" name))))
+  (lambda (a) (xd-val (f (xd-str a)))))
+(define (x1d-fmt m f vs)
+  (match-define (list* 'formatter _ ps _) (hash-ref (md-fmts m) f))
+  (if (ormap sql-null? vs) 'null
+      (xd-val ((hash-ref (xd-procs (x1d)) 'fmt) f (for/list ([p ps] [v vs]) (if (equal? (qtype-of m (cadr p)) "text") (xd-str v) v))))))
+;; the Q-sym domain at the concrete key function: Q-sym's fixpoint, and key=, le and dedupe as Q-sym
+;; builds them (q-dom.rkt make-sym-key=, make-sym-dedupe) with key_c := coll-key on the decoded text;
+;; contains_c := Q-conc's (coll-contains?) on the decoded text
+(define (x1d-domain M)
+  (define (key= a b type)
+    (define c (type-collation type))
+    (cond [(eq? type 'bool) (<=> a b)]
+          [c (equal? (coll-key c (xd-str a)) (coll-key c (xd-str b)))]
+          [else (= a b)]))
+  (define (le a b type)
+    (define c (type-collation type))
+    (if c (coll-le c (xd-str a) (xd-str b)) (<= a b)))
+  (define (dedupe rows types)
+    (for/list ([ri rows] [i (in-naturals)])
+      (define seen? (for/fold ([acc #f]) ([j (in-range i)])
+                      (define rj (list-ref rows j))
+                      (|| acc (&& (> (krow-mult rj) 0) (tuple-key=? key= (krow-tuple rj) (krow-tuple ri) types)))))
+      (krow (class-rep le key= rows i types) (if (&& (> (krow-mult ri) 0) (! seen?)) 1 0))))
+  (qdom (qdom-fixpoint (make-Q-sym M)) key= le (lambda (x p type) ((qdom-contains Q-conc) (xd-str x) (xd-str p) type)) dedupe))
+(define (x1d-text-err tm c v)
+  (define (err? s) ((xd-text-err (x1d)) (tmeta-name tm) (tcol-name c) s))
+  (cond [(sql-null? v) #f]
+        [(concrete? v) (err? (xd-str v))]
+        [else (apply || (for/list ([(k s) (in-hash (hash-copy (xd-dec (x1d))))] #:when (err? s)) (= v k)))]))
 
 (define (text-of x) (match x [(list 'text cps ...) (list->string (map integer->char cps))] [_ #f]))
 (define (nullable-cell w nl? v) (if nl? (let ([n (fresh-bool)]) (if n 'null v)) v))
@@ -343,11 +403,17 @@
     (define (dom! c) (set! dom (cons c dom)))
     ;; pre: M rows per table
     (define pre
-      (for/hash ([(n tm) (in-hash tms)])
-        (values n (for/list ([_i (in-range M)])
-                    (define live (fresh-bool))
-                    (srow live (for/list ([c (tmeta-cols tm)]) (let-values ([(v d) (sym-cell w c)]) (dom! (=> live d)) v)))))))
-    (define ctr0 (for/hash ([(n tm) (in-hash tms)] #:when (tmeta-identity tm)) (values n (fresh-int))))
+      (if (x1d)
+          (for/hash ([(n tm) (in-hash tms)])
+            (values n (for/list ([row (hash-ref (xd-db0 (x1d)) n '())])
+                        (unless (= (length row) (length (tmeta-cols tm))) (fail "x1-op: a ~a seed row of ~a cells" n (length row)))
+                        (srow #t (map xd-val row)))))
+          (for/hash ([(n tm) (in-hash tms)])
+            (values n (for/list ([_i (in-range M)])
+                        (define live (fresh-bool))
+                        (srow live (for/list ([c (tmeta-cols tm)]) (let-values ([(v d) (sym-cell w c)]) (dom! (=> live d)) v))))))))
+    (define ctr0 (for/hash ([(n tm) (in-hash tms)] #:when (tmeta-identity tm))
+                   (values n (if (x1d) (hash-ref (xd-ctr0 (x1d)) n (lambda () (fail "x1-op: no counter of ~a" n))) (fresh-int)))))
     ;; wf: keys and foreign keys hold in pre; identity counters above every id
     (define wf
       (append*
@@ -369,7 +435,7 @@
               (list (apply && (>= (hash-ref ctr0 n) 0)
                            (for/list ([r rows]) (=> (srow-live r) (>= (hash-ref ctr0 n) (cell r tm (tmeta-identity tm)))))))
               '())))))
-    (define tparams (for/hash ([p (md-tparams m)]) (values p (let ([b (var! w p (fresh-bool) 'bool)]) (log! w (! b)) b))))
+    (define tparams (for/hash ([p (md-tparams m)]) (values p (let ([b (var! w p (pin (list 'tparam p) fresh-bool) 'bool)]) (log! w (! b)) b))))
     ;; the tenant-param unique indexes hold in pre when their param is set
     (define wf-uniq
       (for*/list ([(n tm) (in-hash tms)] [u (tmeta-unique tm)])
@@ -400,7 +466,7 @@
 (define (run-op m w tms pre ctr0 tparams dom!)
   (define op-cs (cddr (md-op m)))
   (define inputs (make-hash))
-  (define dry (var! w 'dry (fresh-bool) 'bool))
+  (define dry (var! w 'dry (pin 'dry fresh-bool) 'bool))
   (define (bind s g x v) (struct-copy S s [env (hash-set (S-env s) x (if (hash-has-key? (S-env s) x) (gif g v (hash-ref (S-env s) x)) v))]))
   (define (bind-rec s g x fs) (for/fold ([s s]) ([f fs]) (bind s g (string->symbol (format "~a.~a" x (car f))) (cdr f))))
   (define (lookup s x)
@@ -436,7 +502,7 @@
       [(list (? symbol? f) args ...)
        (define vs (map (lambda (a) (ev s a)) args))
        (cond [(hash-ref (md-fns m) f #f) (call-fn (hash-ref (md-fns m) f) vs)]
-             [(hash-ref (md-fmts m) f #f) (uf-app (uf w f (length vs)) vs)]
+             [(hash-ref (md-fmts m) f #f) (if (x1d) (x1d-fmt m f vs) (uf-app (uf w f (length vs)) vs))]
              [else (fail "no meaning for ~s" e)])]
       [_ (fail "no meaning for ~s" e)]))
   ;; defn: clauses in order; an option argument is NULL (none) or its value (some)
@@ -509,13 +575,13 @@
        (define out (cadr (assq 'out (cdddr (assq 'op (cddr pf))))))
        (define qt (with-handlers ([exn:inv? (lambda (_) "opaque")]) (qtype-of m out)))
        (define ans (match qt
-                     ["bool" (fresh-bool)]
-                     ["int" (let ([i (fresh-int)]) (define-values (_q lo hi _e) (dsl-col-info m out))
+                     ["bool" (pin (list 'answer v) fresh-bool)]
+                     ["int" (let ([i (pin (list 'answer v) fresh-int)]) (define-values (_q lo hi _e) (dsl-col-info m out))
                               (when lo (dom! (&& (<= lo i) (<= i hi)))) (log! w (&& (<= -1000 i) (<= i 1000))) i)]
-                     [_ (fresh-int)]))
+                     [_ (pin (list 'answer v) fresh-int)]))
        (var! w v ans (match qt ["bool" 'bool] ["int" 'int] [_ (if (eq? out 'instant) 'instant 'text)]))
        (define fails (match (clause 'failure (cddr pf)) [(list (list 'propagate n)) n] [_ (fail "port ~a: failure policy" p)]))
-       (define pfail (fresh-bool))
+       (define pfail (pin (list 'pfail v) fresh-bool))
        (log! w (! pfail))
        (define s1 (bind s g v ans))
        (define gf (&& g pfail))
@@ -564,7 +630,7 @@
        (values (struct-copy S s2 [stk outer] [db (db-merge rb (cdar (S-stk s2)) (S-db s2))]) g2)]
       [(list 'lock v l k)
        (ev s k)
-       (define lv (fresh-int)) (define ln (fresh-bool))
+       (match-define (cons ln lv) (pin (list 'lock v) (lambda () (let* ([lv (fresh-int)] [ln (fresh-bool)]) (cons ln lv)))))
        (dom! (|| (= lv 0) (= lv 1)))
        (var! w v (cons ln lv) 'lock)
        (values (bind s g v (gif ln 'null lv)) g)]
@@ -613,7 +679,7 @@
       (define bad
         (cond [(tcol-enum c) (gif (sql-null? v) #f (! (apply || (for/list ([k (tcol-enum c)]) (= v k)))))]
               [(tcol-lo c) (gif (sql-null? v) #f (! (&& (<= (tcol-lo c) v) (<= v (tcol-hi c)))))]
-              [(pair? (tcol-qtype c)) (let ([e (fresh-bool)]) (log! w (! e)) (gif (sql-null? v) #f e))]
+              [(pair? (tcol-qtype c)) (if (x1d) (x1d-text-err tm c v) (let ([e (fresh-bool)]) (log! w (! e)) (gif (sql-null? v) #f e)))]
               [else #f]))
       (|| nn bad)))
   (define (dml-done s g v ok db1 ctr ctx more)
@@ -699,7 +765,11 @@
       (define-values (q lo hi en) (dsl-col-info m (match t [(list 'option u) u] [_ t])))
       (define v (match q ["bool" (fresh-bool)] [_ (fresh-int)]))
       (when lo (dom! (&& (<= lo v) (<= v hi))) (log! w (&& (<= -1000 v) (<= v 1000))))
-      (define cv (nullable-cell w (pair? t) v))
+      (define cv (pin (list 'input x) (lambda () (nullable-cell w (pair? t) v))))
+      ;; X1-OP: the pinned input lies in the input's domain
+      (when (x1d)
+        (when (and (not (pair? t)) (sql-null? cv)) (dom! #f))
+        (when (and lo (exact-integer? cv)) (dom! (&& (<= lo cv) (<= cv hi)))))
       (var! w x cv (match q ["bool" 'bool] ["int" 'int] [_ 'text]))
       (hash-set! inputs x cv)
       (struct-copy S s [env (hash-set (S-env s) x cv)])))
@@ -712,7 +782,7 @@
              (values s g))]
         [(list step _ arms ...)
          (for/fold ([s s] [g g]) ([a arms] #:when (and (pair? a) (memq (car a) '(on-fail on-missing on-forbidden on-deny))))
-           (define f (var! w (string->symbol (format "pipe-~a-~a" step (cadr a))) (fresh-bool) 'bool))
+           (define f (var! w (string->symbol (format "pipe-~a-~a" step (cadr a))) (pin (list 'pipe step (cadr a)) fresh-bool) 'bool))
            (log! w (! f))
            (values (end s (&& g f) (status-of (cadr a)) (cadr a)) (&& g (! f))))]
         [_ (values s g)])))
@@ -969,10 +1039,11 @@
 ;; the identity / never blank, small integers, no tenant param, no port or text-write failure)
 (define (replayable r) (r:unbox (world-log (run-w r))))
 
-(define (run-invariants src-bytes #:M [M 2] #:keys keys #:facts facts #:audits audits #:constraints? [cons? #t]
+(define (run-invariants src-bytes #:M [M 2] #:keys keys #:facts facts #:audits audits #:constraints? [cons? #t] #:drop-audit [drop '()]
                         #:only [only #f] #:provenance [prov 'dsl-read])
   (define m0 (load-variant src-bytes "as-is"))
   (define src-sha (md-sha m0))
+  (define ir-sha (queries-sha (module-queries m0)))
   (define invs (filter (lambda (i) (or (not only) (member (symbol->string (cadr i)) only))) (md-invs m0)))
   ;; LR candidates
   (define contract (legacy-contract m0))
@@ -987,7 +1058,7 @@
     (for/list ([a audits])
       (match-define (cons tenant dir) a)
       (define h (dataset-sha256 dir tis))
-      (cons tenant (for/hash ([res (audit-dump tis lrs (read-dump-dir dir tis))])
+      (cons tenant (for/hash ([res (audit-dump tis lrs (read-dump-dir dir tis))] #:unless (member (lr-result-id res) drop))
                      (values (lr-result-id res) (cons (length (lr-result-violators res)) h))))))
   ;; the schema-fact inputs, by hash (not IR)
   (define input-shas
@@ -1002,12 +1073,20 @@
      (define id (symbol->string (cadr inv)))
      (define shape (car (inv-field inv 'shape)))
      (define-values (variant other) (about inv))
-     (define base (hasheq 'id id 'source_sha256 src-sha 'inputs input-shas
+     (define base (hasheq 'id id 'source_sha256 src-sha 'inputs input-shas 'ir_sha256 ir-sha
                           'provenance (if (queries-from) (format "fixture:~a" (queries-from)) (symbol->string prov))
                           'variant (or variant "-")
                           'shape (symbol->string shape)
                           'bound (hasheq 'rows_per_table M)
-                          'scope "one request; no environment outcome (deadlock, lock-wait-timeout, tx-lost); G2E: traces"))
+                          'scope "one request; no environment outcome (deadlock, lock-wait-timeout, tx-lost); G2E: traces"
+                          ;; the schema facts every X1 run rests on (premises, not IR; G2S-08′ review)
+                          'schema_facts
+                          (list (hasheq 'fact "primary keys, foreign keys, identity columns (wf in pre; DML enforcement)"
+                                        'source "lang/shen/kx/l3/c7-l3.json keys" 'sha256 (hash-ref input-shas 'keys)
+                                        'class "PG-enforced constraint")
+                                (hasheq 'fact "UNIQUE issue(project_id, name) under name's collation key while has-issue-name-unique holds (wf in pre; INSERT enforcement)"
+                                        'source "lang/shen/kx/inv/c7-facts.rktd" 'sha256 (hash-ref input-shas 'facts)
+                                        'class "tenant-param index (DSL-KERNEL K4 probe)"))))
      (cond
        [(or (eq? shape 'trace) (eq? other 'trace))
         (list (hash-set* base 'level "UNKNOWN" 'kind "as-is" 'tenant "-" 'why "shape trace: multi-request, G2E" 'assumes '()
@@ -1096,13 +1175,97 @@
                   (values n (list (symbol->string (or (car kx) 'int)) (if (pair? x) (list (cv (car x)) (cv (cdr x))) (cv x)))))
           'lits (for/hasheq ([(str x) (in-hash (world-lits (run-w r)))]) (values (string->symbol str) (cv x)))))
 
+;; the sha256 of a module's queries' Q-IR (name order)
+(define (queries-sha qs)
+  (sha256-hex (string->bytes/utf-8 (jsexpr->string (for/list ([n (sort (hash-keys qs) symbol<?)]) (hash-ref qs n))))))
+(define (dsl-ir-sha bs) (parameterize ([queries-from #f]) (queries-sha (module-queries (load-variant bs "as-is")))))
 ;; NONDSL-1: an entry whose IR did not come from dsl-read of the pinned source is red
-(define (check-provenance e src-sha)
+(define (check-provenance e src-sha [ir-sha #f])
+  ;; data first: the queries' Q-IR the entry was discharged over must be dsl-read's elaboration of the
+  ;; pinned source (a label alone proves nothing)
+  (when (and ir-sha (not (equal? (hash-ref e 'ir_sha256 #f) ir-sha)))
+    (fail "~a: IR sha256 ~a is not that of dsl-read's elaboration of the pinned source (~a)" (hash-ref e 'id) (hash-ref e 'ir_sha256 #f) ir-sha))
   (unless (equal? (hash-ref e 'provenance #f) "dsl-read")
     (fail "~a: IR provenance ~a, not dsl-read (G2S-R4)" (hash-ref e 'id) (hash-ref e 'provenance #f)))
   (unless (equal? (hash-ref e 'source_sha256 #f) src-sha)
     (fail "~a: source sha256 ~a is not the pinned ~a" (hash-ref e 'id) (hash-ref e 'source_sha256 #f) src-sha))
   #t)
+
+;; ================================================================ X1-OP
+;; One L3 case through sym-run / run-op with every draw pinned (see `xd`), against the loop's outcome.
+;;   c       hasheq: dry (0|1), fail (#f | (pipe STEP ERR) | (port V)), lock (1|0|null), inputs and
+;;           answers ((name value) ...), db (table -> rows, loop values), counters (table -> n), tparam
+;;   expect  hasheq: status, etag (an http-error, or none for a status / abort response), post
+;;           (table -> rows), counters, dml ((kind . var) ... reached), emits (ports emitted)
+;;   procs   hasheq: trim, blank?, today-of (string -> value), fmt (name args -> string), text-err
+;;           (table col string -> bool): the loop's own functions
+;; -> (list 'equal) | (list 'DIFFERENT what)
+;; A run-op response tag that names no http-error of the module (port-failure, abort: no claim can
+;; name it) reads as `none`, the loop's tag for a status response.
+(define x1-op-modules (make-hash))
+(define (x1-op-check bs variant keys facts c expect procs)
+  (define m (hash-ref! x1-op-modules variant (lambda () (load-variant bs variant))))
+  (define (alist-ref xs k what) (let ([p (assq k xs)]) (if p (cadr p) (fail "x1-op: the case has no ~a ~a" what k))))
+  (define (pins name)
+    (match name
+      [(list 'input x) (xd-val (alist-ref (hash-ref c 'inputs) x "input"))]
+      [(list 'answer v) (xd-val (alist-ref (hash-ref c 'answers) v "answer"))]
+      ['dry (= (hash-ref c 'dry) 1)]
+      [(list 'lock _) (let ([l (hash-ref c 'lock)]) (if (eq? l 'null) (cons #t 0) (cons #f l)))]
+      [(list 'pfail v) (equal? (hash-ref c 'fail) (list 'port v))]
+      [(list 'pipe st e) (equal? (hash-ref c 'fail) (list 'pipe st e))]
+      [(list 'tparam _) (hash-ref c 'tparam #f)]
+      [_ (fail "x1-op: no pin for ~s" name)]))
+  (define x (xd pins (make-hash) (make-hash) (hash-ref c 'db) (hash-ref c 'counters) (hash-ref procs 'text-err) procs))
+  (with-handlers ([exn:fail? (lambda (e) (list 'DIFFERENT (format "run-op raised: ~a" (car (string-split (exn-message e) "\n")))))])
+    (parameterize ([x1d x])
+      (define r (sym-run m 3 keys facts))
+      (define s (run-S r))
+      (define (cell= v e)
+        (cond [(eq? e 'null) (sql-null? v)]
+              [(boolean? e) (gif (sql-null? v) #f (<=> v e))]
+              [else (gif (sql-null? v) #f (= v (xd-val e)))]))
+      ;; the live slots, in order, are exactly the loop's rows
+      (define (rows= slots rows)
+        (define n (length rows))
+        (define-values (conj _k)
+          (for/fold ([conj '()] [k 0]) ([sl slots])
+            (define l (srow-live sl))
+            (values (cons (apply && (for/list ([p (in-range n)])
+                                      (=> (&& l (= k p)) (apply && (for/list ([v (srow-cells sl)] [e (list-ref rows p)]) (cell= v e))))))
+                          (cons (=> l (< k n)) conj))
+                    (+ k (if l 1 0)))))
+        (apply && (= _k n) conj))
+      (define et (S-et s))
+      (define e (hash-ref expect 'etag))
+      (define (lifted th)
+        (define res (with-vc vc-true (th)))
+        (when (failed? res) (raise (result-value res)))
+        (result-value res))
+      (define comps
+        (lifted
+         (lambda ()
+           (append
+            (list (cons "status" (= (S-st s) (hash-ref expect 'status)))
+                  (cons "etag" (if (eq? e 'none)
+                                   (apply || (for/list ([t (cons 'none (filter (lambda (t) (not (hash-ref (md-errors m) t #f))) '(port-failure abort)))]) (equal? et t)))
+                                   (equal? et e))))
+            (for/list ([(t sl) (in-hash (run-post r))])
+              (cons (format "rows ~a" t) (rows= sl (hash-ref (hash-ref expect 'post) t '()))))
+            (for/list ([(t n) (in-hash (S-ctr s))])
+              (cons (format "counter ~a" t) (= n (hash-ref (hash-ref expect 'counters) t (lambda () (fail "x1-op: the loop has no counter of ~a" t))))))
+            (for/list ([k (remove-duplicates (append (for/list ([k (hash-keys (S-rch s))] #:when (memq (car k) '(insert update-present))) k)
+                                                     (hash-ref expect 'dml)))])
+              (cons (format "reached ~a ~a" (car k) (cdr k)) (<=> (hash-ref (S-rch s) k #f) (and (member k (hash-ref expect 'dml)) #t))))
+            (for/list ([p (remove-duplicates (append (hash-keys (S-emi s)) (hash-ref expect 'emits)))])
+              (cons (format "emitted ~a" p) (<=> (hash-ref (S-emi s) p #f) (and (memq p (hash-ref expect 'emits)) #t))))))))
+      ;; the domain only: wf is X1's assumption on pre (PG-enforced keys), which the synthetic seed
+      ;; need not meet (its issue_followers row (7, 9) has no issue 7); run-op's steps do not read it
+      (define base (list (run-dom r)))
+      (cond
+        [(not (sat? (sat-of base))) (list 'DIFFERENT "the case lies outside run-op's domain")]
+        [(unsat? (sat-of base (! (apply && (map cdr comps))))) (list 'equal)]
+        [else (list 'DIFFERENT (string-join (for/list ([cp comps] #:unless (unsat? (sat-of base (! (cdr cp))))) (car cp)) ", "))]))))
 
 ;; ================================================================ CLI
 (module+ main
@@ -1117,22 +1280,24 @@
      (for ([r rs]) (printf "X2 ~a ~a\n" (car r) (if (cadr r) "equal" "DIFFERENT")))
      (unless (andmap cadr rs) (exit 1))]
     [(list* "run" src out opts)
+     (define drop '())
      (define-values (audits cons? only M)
        (let loop ([o opts] [au '()] [c #t] [on #f] [M 2])
          (match o
            ['() (values (reverse au) c on M)]
            [(list* "--audit" t d rest) (loop rest (cons (cons t d) au) c on M)]
+           [(list* "--drop-audit" id rest) (set! drop (cons id drop)) (loop rest au c on M)]
            [(list* "--no-constraints" rest) (loop rest au #f on M)]
            [(list* "--only" n rest) (loop rest au c (cons n (or on '())) M)]
            [(list* "-M" n rest) (loop rest au c on (string->number n))]
            [(list* "--queries-from" f rest) (queries-from f) (loop rest au c on M)]
            [_ (fail "usage: run SRC OUT [--audit TENANT DIR]... [--no-constraints] [--only ID]... [-M N]")])))
      (define bs (file->bytes src))
-     (define es (run-invariants bs #:M M #:keys (keys-of) #:facts (facts-of) #:audits audits #:constraints? cons? #:only only))
+     (define es (run-invariants bs #:M M #:keys (keys-of) #:facts (facts-of) #:audits audits #:constraints? cons? #:only only #:drop-audit drop))
      (define red '())
      (for ([e es])
        (with-handlers ([exn:fail? (lambda (x) (set! red (cons (format "~a: ~a" (hash-ref e 'id) (exn-message x)) red)))])
-         (check-provenance e (sha256-hex bs))
+         (check-provenance e (sha256-hex bs) (dsl-ir-sha bs))
          (when (equal? (hash-ref e 'level) "RED")
            (fail "red: ~a" (if (equal? (hash-ref e 'antecedent "sat") "sat") "an expected witness is unsat (the hole vanished)" "a vacuous antecedent")))
          (check-obligation-entry e))
@@ -1167,6 +1332,8 @@
   ;; NONDSL-1: an entry whose IR came from elsewhere, or from other bytes, is red
   (check-exn #rx"provenance" (lambda () (check-provenance (hash-set (car es) 'provenance "fixture:x") (sha256-hex bs))))
   (check-exn #rx"not the pinned" (lambda () (check-provenance (car es) (sha256-hex #"other"))))
+  (check-true (check-provenance (car es) (sha256-hex bs) (dsl-ir-sha bs)))
+  (check-exn #rx"IR sha256" (lambda () (check-provenance (hash-set (car es) 'ir_sha256 "0") (sha256-hex bs) (dsl-ir-sha bs))))
   ;; the claim reading over a concrete view (X3's Racket side)
   (define (view rows-pre rows-post)
     (define cols '(project_id proj_seq_num state))

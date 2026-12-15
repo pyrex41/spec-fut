@@ -409,8 +409,13 @@
        St (op.close (head (tail R)))
     (append (reverse (head (tail (tail (tail St)))))
             [(op.resp-line (head R)) | (append (op.dump (op.db St)) (inv.x3-lines (head R) St))] ["END"])))
+\\ l3.db0 is restored after every case, so a case's own Db never leaks into the next (as the loop's
+\\ parameterize)
 (define op.case-out C ->
-  (trap-error (op.case-lines C) (/. E [(cn "ERROR " (sir.one-line (error-to-string E)))])))
+  (let Db0 (value l3.db0)
+       Out (trap-error (op.case-lines C) (/. E [(cn "ERROR " (sir.one-line (error-to-string E)))]))
+       Reset (set l3.db0 Db0)
+    Out))
 (define op.run-cases
   [] K _ -> K
   [C | Cs] K S -> (do (q.emit S (q.prefix (cn (str K) " ") (op.case-out C))) (op.run-cases Cs (+ K 1) S)))

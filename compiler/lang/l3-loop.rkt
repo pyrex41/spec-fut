@@ -31,12 +31,12 @@
 ;; arrive decoded, codec-ref's job): a trim that would is refused on both sides (a common-mode limit).
 (require racket/list racket/string racket/match racket/file racket/port racket/runtime-path racket/promise json file/sha1
          "../q-schema.rkt"
-         (only-in "../q-interp.rkt" dtable dcol dtable-name dtable-cols dcol-name dcol-type q-dml q-identity-sync)
+         (only-in "../q-interp.rkt" dtable dcol dtable-name dtable-cols dcol-name dcol-type dcol-charset q-dml q-identity-sync)
          (only-in "../q-dom.rkt" Q-conc run-q-conc)
          (only-in "../q-coll.rkt" coll-named coll-width coll-key)
          (only-in "l2-diff.rkt" dml-schema text-val shen-int sl sl* show-text)
          "dsl-read.rkt" "op-elab.rkt" (only-in "g2s-decl.rkt" read-shen-forms bracket? bracket-items)
-         (only-in "inv-x1.rkt" cview x3-line x3-invariants)
+         (only-in "inv-x1.rkt" cview x3-line x3-invariants x1-op-check)
          (only-in "../diagnostics.rkt" exn:diagnostic? exn:diagnostic-payload)
          (only-in "../effect-sig.rkt" sir->ports) (only-in "../protocol-rules.rkt" check-protocol))
 (provide run-case l3-cases)
@@ -134,6 +134,41 @@
   (define t (list->string (let loop ([cs (string->list s)]) (if (and (pair? cs) (memv (car cs) ws)) (loop (cdr cs)) cs))))
   (list->string (reverse (let loop ([cs (reverse (string->list t))]) (if (and (pair? cs) (memv (car cs) ws)) (loop (cdr cs)) cs)))))
 
+;; a formatter applied (the loop's reading; also X1-OP's, below)
+(define (call-fmt fm vs)
+  (match-define (list 'formatter _ (list (list ps _) ...) _ body _ ...) fm)
+  (define b (map cons ps vs))
+  (let fe ([e body])
+    (match e
+      [(? string? x) x]
+      [(? exact-integer? n) n]
+      [(? symbol? x) (cdr (assq x b))]
+      [(list 'concat xs ...) (string-append* (map fe xs))]
+      [(list 'to-text x) (number->string (fe x))]
+      [(list 'pad-left-nontrunc x n p)
+       (define str (fe x)) (define need (- (fe n) (string-length str)))
+       (if (<= need 0) str (string-append (substring (string-append* (make-list (add1 need) (fe p))) 0 need) str))]
+      [_ (refuse "formatter body ~s" e)])))
+
+;; X1-OP only (never prep or replay): the tenant param has-issue-name-unique set, so the tenant has the
+;; index K4 probes, UNIQUE issue(project_id, name) under name's collation (lang/shen/kx/inv/c7-facts.rktd).
+;; A dtable keys no text column (q-interp: <col>__k is typed DDL's), so the loop applies the index as
+;; PG would: an issue INSERT that leaves two rows equal on (project_id, coll-key(name)), neither NULL,
+;; is a dup-key error (the identity draw kept, G2-39′).
+(define name-index (make-parameter #f))
+(define index-dups 0)
+(define (name-index-check kd tb r db2 db1)
+  (define (dup?)
+    (define tbd (for/first ([t (dschema)] #:when (equal? (dtable-name t) "issue")) t))
+    (define (pos c) (index-of (map dcol-name (dtable-cols tbd)) c))
+    (define ks (for/list ([row (hash-ref db2 "issue" '())]
+                          #:unless (or (eq? (list-ref row (pos "project_id")) 'null) (eq? (list-ref row (pos "name")) 'null)))
+                 (cons (list-ref row (pos "project_id")) (key-of (list-ref row (pos "name"))))))
+    (check-duplicates ks))
+  (if (and (name-index) (eq? kd 'insert) (eq? tb 'issue) (eq? (car r) 'ok) (dup?))
+      (begin (set! index-dups (add1 index-dups)) (values '(err dup-key) (keep-counters db2 db1)))
+      (values r db2)))
+
 ;; ---------------------------------------------------------------- the run
 ;; a case: (list name dry fail lock inputs answers), fail = #f | (pipe STEP ERR) | (port X)
 (struct st (env db stack lines events n) #:transparent)
@@ -207,20 +242,6 @@
       [(list 'add x y) (+ (fn-ev x b) (fn-ev y b))]
       [(list 'sub x y) (- (fn-ev x b) (fn-ev y b))]
       [_ (refuse "defn body ~s" e)]))
-  (define (call-fmt fm vs)
-    (match-define (list 'formatter _ (list (list ps _) ...) _ body _ ...) fm)
-    (define b (map cons ps vs))
-    (let fe ([e body])
-      (match e
-        [(? string? x) x]
-        [(? exact-integer? n) n]
-        [(? symbol? x) (cdr (assq x b))]
-        [(list 'concat xs ...) (string-append* (map fe xs))]
-        [(list 'to-text x) (number->string (fe x))]
-        [(list 'pad-left-nontrunc x n p)
-         (define str (fe x)) (define need (- (fe n) (string-length str)))
-         (if (<= need 0) str (string-append (substring (string-append* (make-list (add1 need) (fe p))) 0 need) str))]
-        [_ (refuse "formatter body ~s" e)])))
   (define (answer x) (cond [(assq x answers) => cadr] [else (refuse "no script answer for ~a" x)]))
   (define (port-fails? x) (equal? fail (list 'port x)))
   (define (port-of p) (or (hash-ref (md-ports m) p #f) (refuse "no port ~a" p)))
@@ -296,7 +317,7 @@
            ['update-present
             (list 'update (symbol->string tb) (list 'where (wpred s (car (clause 'where cls))))
                   (cons 'assign (for/list ([a (clause 'assign cls)]) (list (symbol->string (car a)) (dml-val (ev s (cadr a)))))))]))
-       (define-values (r db2) (q-dml Q-conc (dschema) (st-db s) stmt-q))
+       (define-values (r db2) (let-values ([(r0 d0) (q-dml Q-conc (dschema) (st-db s) stmt-q)]) (name-index-check kd tb r0 d0 (st-db s))))
        (define s2 (struct-copy st s [db db2]))
        (match r
          [(list 'ok a l)
@@ -746,6 +767,71 @@
   (define answers (for/list ([x (map car (base-answers))]) (list x (var x))))
   (list name (if (eq? (var 'dry) #t) 1 0) #f (var 'got) (sorted inputs) (sorted answers) db))
 
+;; ---------------------------------------------------------------- X1-OP (G2S-08′ review)
+;; inv-x1's op semantics (sym-run / run-op, the code every X1 verdict rests on) against this loop:
+;; every case prep runs, its draws pinned in run-op (inv-x1 x1-op-check), its outcome compared with
+;; the loop's: status, error tag, post rows, counters, the DML statements reached, the ports emitted.
+;; Prints "X1-OP <variant> <i> <case> equal|DIFFERENT <what>" per case and "X1-OP-CORPUS ...".
+;; The text functions and a text cell's write error are the loop's: trim / blank? / today-of as `ev`
+;; reads them, the formatters by call-fmt, the write error by q-dml's text rule (varchar(n): longer
+;; than n unless the rest is spaces, utf8mb3 above U+FFFF; date: YYYY-MM-DD, a Gregorian date).
+(define (ymd-ok? s)
+  (match (regexp-match #px"^([0-9]{4})-([0-9]{2})-([0-9]{2})$" s)
+    [(list _ y mo d)
+     (define-values (yy mm dd) (values (string->number y) (string->number mo) (string->number d)))
+     (define leap (and (zero? (modulo yy 4)) (or (not (zero? (modulo yy 100))) (zero? (modulo yy 400)))))
+     (and (>= yy 1) (<= 1 mm 12) (<= 1 dd (list-ref (list 31 (if leap 29 28) 31 30 31 30 31 31 30 31 30 31) (sub1 mm))))]
+    [_ #f]))
+(define (text-write-err? t c s)
+  (define tb (or (for/first ([tb (dschema)] #:when (equal? (dtable-name tb) t)) tb) (refuse "x1-op: no table ~a" t)))
+  (define col (or (for/first ([d (dtable-cols tb)] #:when (equal? (dcol-name d) c)) d) (refuse "x1-op: no column ~a.~a" t c)))
+  (match (dcol-type col)
+    [(list 'text kind n)
+     (or (and (equal? kind "varchar") (> (string-length s) n) (not (regexp-match? #px"^ *$" (substring s n))))
+         (and (equal? (dcol-charset col) "utf8mb3") (for/or ([ch (in-string s)]) (> (char->integer ch) #xFFFF))))]
+    [(list 'date) (not (ymd-ok? s))]
+    [ty (refuse "x1-op: a text write to ~a.~a of type ~s" t c ty)]))
+(define (x1-op variant [tparam #f])
+  (define text (variant-text variant))
+  (define m (load-module text))
+  (define-values (traces _skips _sha _aurora) (trace-cases (build-path l3dir "issues-post.json")))
+  (define cases (append (l3-cases) (if (equal? variant "as-is") (map car traces) '())))
+  (define bs (file->bytes c7-path))
+  (define keys (hash-ref (fixture) 'keys))
+  (define facts (call-with-input-file (R "lang" "shen" "kx" "inv" "c7-facts.rktd") read))
+  (define errs (for/hash ([f (md-forms m)] #:when (and (pair? f) (eq? (car f) 'http-error))) (values (cadr f) (car (clause 'status (cddr f))))))
+  (define procs (hasheq 'trim strim 'blank? (lambda (s) (equal? (strim s) "")) 'today-of (lambda (s) (substring s 0 10))
+                        'fmt (lambda (f vs) (call-fmt (hash-ref (md-fmts m) f) vs)) 'text-err text-write-err?))
+  (define label (if tparam (string-append variant "+name-index") variant))
+  (define (split db) (values (for/hash ([(k v) (in-hash db)] #:when (string? k)) (values k v))
+                             (for/hash ([(k v) (in-hash db)] #:when (pair? k)) (values (cdr k) v))))
+  (define n-equal
+    (for/sum ([c cases] [i (in-naturals)])
+      (match-define (list* name dry fail lock inputs answers _) c)
+      (define own (and (= (length c) 7) (list-ref c 6)))
+      (define-values (lines events out) (parameterize ([case-db0 own] [name-index tparam]) (run-case m c)))
+      (define-values (db0 ctr0) (split (parameterize ([case-db0 own]) (the-db0))))
+      (define verdict
+        (match out
+          [(list resp post)
+           (define-values (post-rows post-ctr) (split post))
+           (define-values (status etag)
+             (match resp
+               [(list 'status n _) (values n 'none)]
+               [(list (or 'error 'errors) e _) (values (hash-ref errs e) e)]
+               [(list 'abort) (values 0 'none)]))
+           (x1-op-check bs variant keys facts
+                        (hasheq 'dry dry 'fail fail 'lock lock 'inputs inputs 'answers answers 'db db0 'counters ctr0 'tparam tparam)
+                        (hasheq 'status status 'etag etag 'post post-rows 'counters post-ctr
+                                'dml (for/list ([e events] #:when (eq? (car e) 'dml)) (cons (list-ref e 1) (list-ref e 3)))
+                                'emits (remove-duplicates (for/list ([e events] #:when (eq? (car e) 'emit)) (list-ref e 1))))
+                        procs)]
+          [_ (list 'DIFFERENT (format "the loop refused: ~a" (car lines)))]))
+      (printf "X1-OP ~a ~a ~a ~a\n" label i name (string-join (map (lambda (x) (format "~a" x)) verdict) " "))
+      (if (equal? verdict '(equal)) 1 0)))
+  (printf "X1-OP-CORPUS variant=~a cases=~a equal=~a~a\n" label (length cases) n-equal
+          (if tparam (format " index-dup-key=~a" index-dups) "")))
+
 ;; ---------------------------------------------------------------- vendor
 (define (vendor issues manifest out)
   (define bs (file->bytes issues))
@@ -781,5 +867,6 @@
                 (case mode
                   [("prep") (prep (path->complete-path (car rest)) (if (pair? (cdr rest)) (cadr rest) "as-is"))]
                   [("replay") (replay (path->complete-path (car rest)) (cadr rest))]
+                  [("x1-op") (x1-op (car rest) (and (member "--name-index" (cdr rest)) #t))]
                   [("vendor") (apply vendor rest)]
                   [else (error 'l3-loop "mode prep | vendor")])))

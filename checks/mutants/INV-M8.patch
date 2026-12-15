@@ -1,0 +1,13 @@
+INV-M8 (G2S-08′ review, X1-OP): run-op's identity counter is not advanced by an INSERT.
+Caught by X1-OP (g2s-kx --suite x1op: the issue counter differs).
+--- a/compiler/lang/inv-x1.rkt	2026-12-15 05:58:18
++++ b/compiler/lang/inv-x1.rkt	2026-12-15 05:58:18
+@@ -731,7 +731,7 @@
+     (define s0 (reach s g (cons 'insert v)))
+     ;; the row slot exists in every path (live only under g ∧ ok), so the structure stays static
+     (define db1 (hash-set (S-db s0) t (append rows (list (srow (&& g ok) vals)))))
+-    (define ctr (if idc (hash-set (S-ctr s) t (gif g (+ n0 1) n0)) (S-ctr s)))
++    (define ctr (if idc (hash-set (S-ctr s) t n0) (S-ctr s)))
+     (define-values (s2 g2) (dml-done s0 g v ok db1 ctr ctx cls))
+     (values (bind-rec s2 (&& g ok) v (list (cons 'affected 1) (cons 'last-id (if idc id 'null)))) g2))
+   (define (dml-update s g v t cls ctx)

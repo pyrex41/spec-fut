@@ -1,0 +1,13 @@
+INV-M6 (G2S-08′ review, X1-OP): run-op's response no longer rolls back the open transactions
+(the dry-run outer one included). Caught by X1-OP (g2s-kx --suite x1op: dry cases' post rows differ).
+--- a/compiler/lang/inv-x1.rkt	2026-12-15 05:58:18
++++ b/compiler/lang/inv-x1.rkt	2026-12-15 05:58:18
+@@ -475,7 +475,7 @@
+   ;; a response under guard g: status n, tag e; every open transaction rolled back
+   (define (end s g n e)
+     (struct-copy S s [st (gif g n (S-st s))] [et (gif g e (S-et s))]
+-                 [db (db-merge g (rollback-all (S-db s) (S-stk s)) (S-db s))]))
++                 [db (S-db s)]))
+   (define (status-of e) (hash-ref (md-errors m) e (lambda () (fail "no http-error ~a" e))))
+   (define (reach s g k) (struct-copy S s [rch (hash-update (S-rch s) k (lambda (o) (|| o g)) #f)]))
+   ;; values
