@@ -84,5 +84,19 @@
                                    (list (list "send" #t "xs" "keep" '(("emit" "events" "put" "post_commit") ("sql-begin" "t") ("sql-commit" "t"))
                                                (list good)))))
                 "effect-phase" "EM-01: through kir-verify")
+  ;; G2S-07 (RATIFY W5; the G2-34 advisory): the emit-token <-> request-slot link through kir-verify.
+  ;; A slot that can be some needs its (emit events put _) token in the row; a token whose op has no
+  ;; request slot names a request no word carries. A token with its slot none (dry-run, or a
+  ;; conditional request) is allowed: `good` above.
+  (define (with-effects sp effs) (hash-set sp 'transitions (list (list-set (car (hash-ref sp 'transitions)) 4 effs))))
+  (check-equal? (rule-of (with-effects (spec good) '(("sql-begin" "t") ("sql-commit" "t")))) "slot-link"
+                "SL-1: a request slot that can be some with no emit token must be rejected")
+  (check-equal? (rule-of (with-effects (spec '("none")) '(("sql-begin" "t") ("sql-commit" "t") ("emit" "events" "put" "post_commit") ("emit" "events" "put" "post_commit"))))
+                #f "two tokens, no request: allowed (at most, not exactly)")
+  (check-equal? (rule-of (with-effects (spec good #:port (hash-set port 'ops (list (hasheq 'op "put" 'in "Ev" 'out "unit" 'max_per_step 1) (hasheq 'op "peek" 'in "Ev" 'out "unit"))))
+                                       '(("sql-begin" "t") ("sql-commit" "t") ("emit" "events" "put" "post_commit") ("emit" "events" "peek" "post_commit"))))
+                "slot-link" "SL-1: an emit token on an op with no request slot must be rejected")
+  (check-equal? (rule-of (spec '("if" ("=" "dry" 1) ("none") ("some" ("record" "Ev" "project" "qty"))) #:port (hash-set port 'ops (list (hasheq 'op "put" 'in "Ev" 'out "unit" 'max_per_step 2)))))
+                #f "one token, two slots of which at most one is some: allowed")
   ;; A port record error is reported by kir-verify (EM-06).
   (check-equal? (rule-of (spec good #:port (hash-remove port 'sync))) "port-field" "EM-06: through kir-verify"))

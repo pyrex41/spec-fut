@@ -168,7 +168,9 @@
           # G2-34: op-elab's mutants, killed by its unit tests in the same suite.
           "QM-48" "EM-03op" "OE-SLOT1" "OE-DRY1" "QM-19op"
           # G2S-07: the phase-index twin, op-elab side (DSL-KERNEL K8: only fail/abort/rollback-to at (err D))
-          "OE-ERR1" ];
+          "OE-ERR1"
+          # G2S-07: the K-IR emit-token <-> request-slot link (effect-sig.rkt, through kir-verify; RATIFY W5)
+          "SL-1" ];
       g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3"
         # G2S-03b stage b-q: suite q's mutants (forms.shen ON scope, select names, duplicate params;
         # QM-28, the q-rules oracle side, is also check-q-mutants.sh's)

@@ -356,8 +356,10 @@
     (define base (hasheq 'module "g2_16_oe" 'transitions rows 'signature sg))
     (if types (hash-set base 'types types) base))
   (define oe-ok '("and" ("<=" 0 "src") ("<=" "src" 1) ("<=" 0 "qty") ("<=" "qty" 1000)))
+  ;; G2S-07 slot link: every request slot that can be some has its (emit jobs put _) token
+  (define fx-jobs (append fx '(("sql-begin" "s") ("emit" "jobs" "put" "in_tx") ("emit" "jobs" "put" "in_tx") ("sql-commit" "s"))))
   (define o-rows
-    (list (list "send" oe-ok '("set" "xs" "src" "qty") "keep" fx "qty" '("some" "qty")
+    (list (list "send" oe-ok '("set" "xs" "src" "qty") "keep" fx-jobs "qty" '("some" "qty")
                 '(("some" ("record" "Job" "qty" ("none"))) ("if" (">" "qty" 5) ("some" ("record" "Job" 1 ("some" "qty"))) ("none"))))
           (list "quiet" oe-ok "xs" "keep" fx '("get" "xs" "src") '("none") '())))
   (define oe-typed (ospec o-rows))
@@ -382,6 +384,10 @@
                   "jobs__put__s1__val__m__val"))
   (check-equal? (sig-tail-rejects oe-es) '(7 0 0 0 0 0 0 0 0 0 0))
   (check-false (diag (lambda () (kir-verify oe-erased kir-rules))))
+  ;; G2S-07 slot link: the same rows with the request tokens dropped (G2-16's original fixture) are
+  ;; rejected: the slots can be some with no (emit jobs put _) token
+  (check-equal? (hash-ref (diag (lambda () (kir-verify (elaborate-spec (ospec (list (list-set (first o-rows) 4 fx) (second o-rows)))) kir-rules))) 'rule)
+                "slot-link")
   ;; D-conc: accept emits O and E; reject (guard false, or no clause) gives the reject values and none.
   (match-define (list oe-cl _ _) (call-with-values (lambda () (kir-verify oe-erased kir-rules)) list))
   (define (oe-run op src qty) (k-step D-conc oe-es oe-cl (k-env oe-es (list '(0 0)) op (list src qty))))
@@ -406,7 +412,7 @@
   ;; An untyped spec whose ports declare max_per_step is elaborated too (inline in type).
   (define untyped-port (hasheq 'name "log" 'kind "append" 'sync "async" 'ops (list (hasheq 'op "add" 'in (hasheq 'int (hasheq 'bits 8 'signed #f)) 'out "unit" 'max_per_step 1))
                                'phase '("in_tx") 'failure (hasheq 'policy "swallow") 'dry_run "execute" 'scope_key "tenant" 'delivery "at_least_once" 'model "delayed_fifo" 'verify "forall_valuations"))
-  (define oe-u (elaborate-spec (ospec (list (list "send" oe-ok "xs" "keep" fx '(("some" "src"))))
+  (define oe-u (elaborate-spec (ospec (list (list "send" oe-ok "xs" "keep" (append fx '(("sql-begin" "s") ("emit" "log" "add" "in_tx") ("sql-commit" "s"))) '(("some" "src"))))
                                    #:fields '() #:rv (hasheq) #:ports (list untyped-port) #:types #f)))
   (check-equal? (length (hash-ref (hash-ref (hash-ref oe-u 'signature) 'effects) 'slots)) 2)
   (check-false (diag (lambda () (kir-verify oe-u kir-rules))))
@@ -444,7 +450,7 @@
                                                                'ops (list (hasheq 'op "add" 'in it 'out "unit" 'max_per_step 1))
                                                                'phase '("in_tx") 'failure (hasheq 'policy "swallow") 'dry_run "execute" 'scope_key "tenant" 'delivery "at_least_once" 'model "delayed_fifo" 'verify "forall_valuations"))))))
   (define moe-rows
-    (list (list "put" room '("map_insert" "m" "k" "v") "keep" fx '("map_lookup" "m" "k") '(("some" "v")))
+    (list (list "put" room '("map_insert" "m" "k" "v") "keep" (append fx '(("sql-begin" "s") ("emit" "log" "add" "in_tx") ("sql-commit" "s"))) '("map_lookup" "m" "k") '(("some" "v")))
           (list "read" #t "m" "keep" fx '("map_lookup" "m" "k") '())))
   (define moe-em (elaborate-spec (moe-spec moe-rows)))
   ;; Both elaborator outputs: the maps record and the O/E leaves.

@@ -1,0 +1,18 @@
+SL-1 (G2S-07; RATIFY "Orchestrator rulings after W5": the K-IR emit-token <-> request-slot link, the
+G2-34 advisory on protocol-rules.rkt:80): effect-obligations no longer calls slot-link
+(compiler/effect-sig.rkt), so kir-verify accepts a K-IR row whose request slot can be some with no
+(emit P O _) token (the request escapes the protocol judgment of its phase), and a token on an op
+with no request slot. Caught by compiler/test-fixtures/effect-sig-test.rkt "SL-1: ..." through
+kir-verify. Run by checks/check-em-mutants.sh (signature SL-1).
+
+--- a/compiler/effect-sig.rkt
++++ b/compiler/effect-sig.rkt
+@@ -459,7 +459,7 @@
+ ;;    request no K-IR word carries (rule "slot-link", static).
+ (define (effect-obligations s env words path source oblige)
+   (effect-obligations0 s env words path source oblige)
+-  (slot-link s words path source oblige))
++  (void))
+ (define (slot-op t) (second (string-split (first t) "__" #:trim? #f)))
+ (define (slot-link s words path row oblige)
+   (define w (for/hash ([p (sig-tail s)] [v words]) (values (sig-port-name p) v)))

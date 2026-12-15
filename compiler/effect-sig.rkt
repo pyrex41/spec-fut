@@ -228,7 +228,7 @@
 
 ;; env: the symbolic environment (inputs by name); words: the row's O/E word values,
 ;; in sig-tail order.
-(define (effect-obligations s env words path source oblige)
+(define (effect-obligations0 s env words path source oblige)
   (define w (for/hash ([p (sig-tail s)] [v words]) (values (sig-port-name p) v)))
   (for ([h (sig-ports s)])
     (for ([t (slot-tags s (hash-ref h 'name))])
@@ -447,3 +447,36 @@
                 (list (hash-set* lock 'name "issue_seq" 'template "x" 'participants
                                  (list (hasheq 'role "external" 'system "legacy_app" 'site "M" 'handed_to "g2e")))))
   (check-equal? (rule-of (lambda () (sir->ports '((port p (kind enqueue) (kind append)))))) "sir"))
+
+;; ---- the emit-token <-> request-slot link on K-IR rows (G2S-07; RATIFY "Orchestrator rulings after
+;; W5", the G2-34 advisory on protocol-rules.rkt:80). kir-verify calls effect-obligations once per row
+;; with the row as `source`, so the link reads the row's effects column here (kir-verify unchanged):
+;;  - per port op with request slots, the number of slots whose tag is some never exceeds the row's
+;;    (emit P O _) tokens: no request escapes the protocol judgment of its phase (rule "slot-link",
+;;    an obligation: tags are symbolic). A token with its slot none is allowed (a conditional or a
+;;    dry-run-suppressed request; EM-05 obliges the suppression itself);
+;;  - an (emit P O _) token on a declared request-kind port whose op has no request slot names a
+;;    request no K-IR word carries (rule "slot-link", static).
+(define (effect-obligations s env words path source oblige)
+  (effect-obligations0 s env words path source oblige)
+  (slot-link s words path source oblige))
+(define (slot-op t) (second (string-split (first t) "__" #:trim? #f)))
+(define (slot-link s words path row oblige)
+  (define w (for/hash ([p (sig-tail s)] [v words]) (values (sig-port-name p) v)))
+  (define effects (sig-row-effects s row))
+  (define (tokens p o)
+    (for/sum ([e effects]) (match e [(list "emit" (== p) (== o) _) 1] [_ 0])))
+  (for ([h (sig-ports s)])
+    (define p (hash-ref h 'name))
+    (define tags (slot-tags s p))
+    (for ([o (remove-duplicates (map slot-op tags))])
+      (define requests (apply + (for/list ([t tags] #:when (equal? (slot-op t) o)) (if (= (hash-ref w (second t)) 0) 0 1))))
+      (oblige path (<= requests (tokens p o)) row "slot-link"))
+    (when (member (hash-ref h 'kind) request-kinds)
+      (for ([e effects])
+        (match e
+          [(list "emit" (== p) o _)
+           (unless (member o (map slot-op tags))
+             (fail "slot-link" "emit ~a ~a: the op has no request slot (max_per_step), so no K-IR word carries the request" p o))]
+          [_ (void)])))))
+

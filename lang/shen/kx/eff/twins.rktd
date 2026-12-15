@@ -323,6 +323,9 @@
   (sig-dry "dry-run" "port ~a suppresses dry-run requests: the signature needs the input word dry (0..1)" no-schema "check-ports!: needs the K-IR signature's request slots; op-elab (G2-34) builds the op machine, not K-IR rows, and does not call check-ports! (the K-IR lowering of ops: G2S-07/G4)")
   (sig-scope "scope" "port ~a is project-scoped: the signature needs the context input project" no-schema "check-ports!: needs the K-IR signature; op-elab (G2-34) does not call it (the K-IR lowering of ops: G2S-07/G4)")
   (sig-scope-slot "scope" "port ~a is project-scoped: slot ~a has no one-word project field" no-schema "check-ports!: needs the K-IR signature's request slots; op-elab (G2-34) does not call it (the K-IR lowering of ops: G2S-07/G4)")
+  ;; G2S-07 (RATIFY W5): the emit-token <-> request-slot link on K-IR rows (effect-obligations, run by
+  ;; kir-verify per row; the obligation half has no site here). Killed through kir-verify by SL-1.
+  (slot-link-noslot "slot-link" "emit ~a ~a: the op has no request slot (max_per_step), so no K-IR word carries the request" no-schema "effect-obligations on K-IR rows (kir-verify): the Shen kernel types DSL ops, not K-IR rows; op-elab's slot-link is its op-machine twin (suite op)")
   (locks-list "lock" "locks must be a list" no-schema "check-locks: lock records; the Shen kernel has lock-name facts only")
   (lock-record "lock" "lock ~s: bad record" no-schema "check-locks: lock records; the Shen kernel has lock-name facts only")
   (lock-scope "lock" "lock ~a: scope must be server; GET_LOCK crosses tenant databases (C2)" no-schema "check-locks: lock records; the Shen kernel has lock-name facts only")
