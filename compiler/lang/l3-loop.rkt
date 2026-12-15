@@ -35,7 +35,9 @@
          (only-in "../q-dom.rkt" Q-conc run-q-conc)
          (only-in "../q-coll.rkt" coll-named coll-width coll-key)
          (only-in "l2-diff.rkt" dml-schema text-val shen-int sl sl* show-text)
-         "dsl-read.rkt" "op-elab.rkt" (only-in "g2s-decl.rkt" read-shen-forms bracket? bracket-items))
+         "dsl-read.rkt" "op-elab.rkt" (only-in "g2s-decl.rkt" read-shen-forms bracket? bracket-items)
+         (only-in "../diagnostics.rkt" exn:diagnostic? exn:diagnostic-payload)
+         (only-in "../effect-sig.rkt" sir->ports) (only-in "../protocol-rules.rkt" check-protocol))
 (provide run-case l3-cases)
 
 (define-runtime-path here ".")
@@ -611,6 +613,23 @@
       (printf "L3-TRACE ~a status=~a tables=~a replayed-status=~a replayed-tables=~a\n" (car (car t)) (cadr t)
               (string-join (filter (lambda (x) (member x watched)) (caddr t)) ",") got-status (string-join got-tables ",")))
     (for ([s skips]) (printf "L3-SKIP ~a ~a\n" (car s) (cadr s))))
+  ;; op-elab's own judgments on the variant module (check-protocol with EM-01/EM-07, the slot link,
+  ;; sql-snapshot, err-cooccur): the machine the walk uses must be one op-elab accepts
+  (printf "L3-CHECK ~a ~a\n" variant
+          (with-handlers ([exn:diagnostic? (lambda (e) (let ([p (exn:diagnostic-payload e)]) (format "reject ~a ~a" (hash-ref p 'rule) (hash-ref p 'reason))))])
+            (op-check-forms (md-forms m)) "pass"))
+  ;; every token program op-elab elaborates, through check-protocol: how many put a post-commit emit
+  ;; where no outermost commit precedes it (EM-01, EL-3's symptom); 0 on an accepted module
+  (define ports (hash-ref (sir->ports (md-forms m)) 'ports))
+  (define progs (append-map cdr (op-programs-forms (md-forms m))))
+  (define em01
+    (for/sum ([p progs])
+      (with-handlers ([exn:diagnostic? (lambda (e) (if (regexp-match? #rx"post_commit: not after an outermost commit" (hash-ref (exn:diagnostic-payload e) 'reason "")) 1 0))])
+        (check-protocol (for/list ([t p] #:unless (memq (car t) '(sql-snapshot lock)))
+                          (match t [(list 'emit p o ph) (list "emit" p o ph)] [(list a x) (list (symbol->string a) x)]))
+                        ports)
+        0)))
+  (printf "L3-PROTOCOL ~a programs=~a em01=~a\n" variant (length progs) em01)
   (cond [(null? bad) (printf "L3-MACHINE ok=~a\n" (length cases))]
         [else (for ([b (reverse bad)]) (printf "L3-MACHINE MISMATCH ~a\n" b)) (exit 1)]))
 (define (sha256-hex bs) (bytes->hex-string (sha256-bytes bs)))

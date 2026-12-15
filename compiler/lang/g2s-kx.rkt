@@ -1446,7 +1446,9 @@
   (for ([variant l3-variants])
     (define dir (build-path gen "l3" variant))
     (define-values (ok out) (racket-run (R "compiler" "lang" "l3-loop.rkt") "prep" dir variant))
-    (for ([l (regexp-match* #px"(?m:^L3-(?:CORPUS|TRACES|MACHINE) .*$)" out)]) (printf "~a\n" l))
+    (for ([l (regexp-match* #px"(?m:^L3-(?:CORPUS|TRACES|MACHINE|CHECK|PROTOCOL) .*$)" out)]) (printf "~a\n" l))
+    (unless (regexp-match? (pregexp (string-append "(?m:^L3-CHECK " (regexp-quote variant) " pass$)")) out)
+      (bad! "l3 ~a: op-elab rejects the module (see L3-CHECK)" variant))
     (cond
       [(not ok) (bad! "l3-loop prep ~a failed: ~a" variant (tail-lines out 8))]
       [(not (regexp-match? #px"(?m:^L3-MACHINE ok=[0-9]+$)" out)) (bad! "l3-loop ~a: no L3-MACHINE ok line" variant)]
@@ -1499,7 +1501,9 @@
        (define (emits path) (for/sum ([l (file->lines path)]) (match (regexp-match #px"^([0-9]+) REQ emit issue-events " l)
                                                               [(list _ i) (if (memv (string->number i) dry-cases) 1 0)] [#f 0])))
        (define dry-emits (+ (emits (f "l3.expected")) (if (file-exists? (f "out1")) (emits (f "out1")) 0)))
-       (printf "L3 ~a dry-run cases=~a issue-events requests=~a\n" variant (length dry-cases) dry-emits)
+       (define live-emits (for/sum ([l (file->lines (f "l3.expected"))]) (if (regexp-match? #px"^[0-9]+ REQ emit issue-events " l) 1 0)))
+       (printf "L3 ~a dry-run cases=~a issue-events requests=~a (all cases: ~a)\n" variant (length dry-cases) dry-emits live-emits)
+       (when (zero? live-emits) (bad! "L3 ~a: no case requests issue-events (the dry-run check would be vacuous)" variant))
        (when (null? dry-cases) (bad! "L3 ~a: no dry-run case" variant))
        (unless (zero? dry-emits) (bad! "L3 ~a: issue-events receives ~a requests under dry-run" variant dry-emits))]))
   (reverse problems))
@@ -1815,8 +1819,8 @@ ERL
     ;; G2S-07: L3. SM-6 (sir-eval reads a NULL lock answer as acquired) is red on the as-is cases (the
     ;; busy-422 shape: the gate on, GET_LOCK NULL); EL-3 (op-elab continues an op tx's body past its
     ;; commit, so dev-4224's post-commit emit comes before any commit) is red on the machine walk
-    ("SM-6" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT)")
-    ("EL-3" l3 "(?m:^RED l3-loop prep dev-4224 failed)")))
+    ("SM-6" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT [0-9]+ of [0-9]+ cases, first case=[0-9]+ \\S+-lnull )")
+    ("EL-3" l3 "(?m:^L3-PROTOCOL dev-4224 programs=[0-9]+ em01=[1-9][0-9]*$)" "(?m:^RED l3-loop prep dev-4224 failed)")))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
