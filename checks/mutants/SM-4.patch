@@ -1,0 +1,14 @@
+G2S-06′a mutant SM-4: sir-eval rolls the identity counter back with the transaction (G2-39′ says a
+draw stands). Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; suite l2 must
+report the transaction corpus DIFFERENT (rollback_then_insert draws 7 again instead of 9).
+--- a/lang/shen/sir-eval/q.shen
++++ b/lang/shen/sir-eval/q.shen
+@@ -847,7 +847,7 @@
+ (define q.after-stmt
+   _ [ok A L Post] Ss I _ Sps Held Cx Tr Hs -> (q.steps Ss (+ I 1) Post Sps Held Cx [[ok A L] | Tr] [Held | Hs])
+   continue [err S Post] Ss I _ Sps Held Cx Tr Hs -> (q.steps Ss (+ I 1) Post Sps Held Cx [[err | S] | Tr] [Held | Hs])
+-  fail [err S Post] _ I _ _ Held [Db0 _] Tr Hs -> [(reverse [[err | S] | Tr]) [rollback I] (q.keep-counters Post Db0) (reverse [Held | Hs])])
++  fail [err S Post] _ I _ _ Held [Db0 _] Tr Hs -> [(reverse [[err | S] | Tr]) [rollback I] Db0 (reverse [Held | Hs])])
+ 
+ \\ ---- output: one line per fact, each prefixed with the case index
+ (define q.show

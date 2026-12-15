@@ -265,6 +265,14 @@
 # mutant SM-1 (SM-0F also; the reverse M1 is caught by it). specs/ledger.g2s.shen is `spec-source`.
 # compiler/lang/l0-kstep.rkt (k-step D-conc over dsl-read's typed core, L0's second leg, EL-1) is
 # `untrusted`: its output is compared with the goldens. None is counted in TCB-K or TCB-Q.
+# G2S-06′a (G2-DAG-PG row G2S-06′a): sir-eval for queries and DML, lang/shen/sir-eval/q.shen, is a
+# `checked` test oracle: its differential is L2 (g2s-kx.rkt --suite l2: q-interp under Q-conc on the
+# q-oracle DB and the NULL, contains, strict, lock and transaction corpora) and its mutant SM-3 (SM-4,
+# SM-5 also; the reverse QM-00 is caught by it); DX (suite dx, mutant DX-1) checks native defns
+# against machine.shen, which gains min2/max2. compiler/lang/l2-diff.rkt (the Q-IR -> DSL translator
+# and expectation writer) is `untrusted`: its output is compared, never believed.
+# lang/shen/kx/l2/skips.rktd (the pinned cases without a DSL spelling) is test data (`out`). None is
+# counted in TCB-K or TCB-Q.
 # G2S-04c (G2S-DAG row G2S-04c): no new file is classified. Suite ledger is added to g2s-kx.rkt
 # (support) and its must-fail checks/mutants/LG-1.patch edits specs/ledger.g2s.shen (spec-source,
 # unchanged); dsl-read.rkt's `checked` row gains suite ledger as a further differential.
@@ -484,6 +492,7 @@ checked compiler/codec-ref.rkt checks/check-codec.sh checks/mutants/QM-46.patch
 checked compiler/lang/dsl-read.rkt compiler/lang/g2s-kx.rkt checks/mutants/RD-1.patch
 checked lang/shen/kernel/sir.shen compiler/lang/g2s-kx.rkt checks/mutants/RD-2.patch
 checked lang/shen/sir-eval/machine.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-1.patch
+checked lang/shen/sir-eval/q.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-3.patch
 checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
 checked compiler/q-render.rkt checks/check-postgres.sh checks/mutants/QM-10p.patch
 checked compiler/legacy.rkt checks/check-postgres.sh checks/mutants/QM-12.patch
@@ -517,6 +526,7 @@ out lang/shen/kx/doc/c5-list.g2s.shen
 out lang/shen/kx/doc/controls.rktd
 out lang/shen/kx/gread/edge.g2s.shen
 out lang/shen/kx/gread/ledger-core.g2s.shen
+out lang/shen/kx/l2/skips.rktd
 out lang/shen/kx/c7-k12.kx.shen
 out lang/shen/kx/c5-list.kx.shen
 out lang/shen/kx/c5-probe.kx.shen
@@ -656,6 +666,7 @@ untrusted compiler/obligations-report.rkt
 untrusted compiler/harness-gen.rkt
 untrusted compiler/lang/shen-bridge.rkt
 untrusted compiler/lang/l0-kstep.rkt
+untrusted compiler/lang/l2-diff.rkt
 untrusted checks/check-kir-lint.rkt
 untrusted checks/check-emitter-purity.rkt
 untrusted checks/check-q-single-semantics.sh

@@ -1,0 +1,263 @@
+{
+ "queries": [
+  {
+   "name": "max_score",
+   "scope": "admin",
+   "params": [
+    [
+     "g",
+     "int"
+    ]
+   ],
+   "spec": [
+    "group",
+    [],
+    [],
+    [
+     [
+      "m",
+      [
+       "max",
+       "score"
+      ]
+     ]
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "grp",
+      [
+       "param",
+       "g",
+       "int"
+      ]
+     ],
+     [
+      "scan",
+      "items"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "min_max_score",
+   "scope": "admin",
+   "params": [
+    [
+     "g",
+     "int"
+    ]
+   ],
+   "spec": [
+    "group",
+    [],
+    [],
+    [
+     [
+      "lo",
+      [
+       "min",
+       "score"
+      ]
+     ],
+     [
+      "hi",
+      [
+       "max",
+       "score"
+      ]
+     ]
+    ],
+    [
+     "filter",
+     [
+      "=",
+      "grp",
+      [
+       "param",
+       "g",
+       "int"
+      ]
+     ],
+     [
+      "scan",
+      "items"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "max_id_contains",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "group",
+    [],
+    [],
+    [
+     [
+      "m",
+      [
+       "max",
+       "id"
+      ]
+     ]
+    ],
+    [
+     "filter",
+     [
+      "contains",
+      "label",
+      [
+       "param",
+       "p",
+       "text"
+      ]
+     ],
+     [
+      "scan",
+      "items"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "not_contains_label",
+   "scope": "admin",
+   "params": [
+    [
+     "p",
+     "text"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "not",
+      [
+       "contains",
+       "label",
+       [
+        "param",
+        "p",
+        "text"
+       ]
+      ]
+     ],
+     [
+      "scan",
+      "items"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "or_null_not",
+   "scope": "admin",
+   "params": [
+    [
+     "s",
+     "int"
+    ]
+   ],
+   "spec": [
+    "project",
+    [
+     "id"
+    ],
+    [
+     "filter",
+     [
+      "not",
+      [
+       "or",
+       [
+        "=",
+        "score",
+        [
+         "param",
+         "s",
+         "int"
+        ]
+       ],
+       [
+        "=",
+        "grp",
+        9
+       ]
+      ]
+     ],
+     [
+      "scan",
+      "items"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "left_join_plain",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "project",
+    [
+     "id",
+     "tag"
+    ],
+    [
+     "left-join",
+     [
+      "scan",
+      "items"
+     ],
+     [
+      "scan",
+      "tags"
+     ],
+     [
+      "=",
+      [
+       "col",
+       "r",
+       "item_id"
+      ],
+      [
+       "col",
+       "l",
+       "id"
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "distinct_label",
+   "scope": "admin",
+   "params": [],
+   "spec": [
+    "distinct",
+    [
+     "project",
+     [
+      "label"
+     ],
+     [
+      "scan",
+      "items"
+     ]
+    ]
+   ]
+  }
+ ]
+}

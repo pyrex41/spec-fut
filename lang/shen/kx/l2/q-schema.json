@@ -1,0 +1,53 @@
+{
+ "tables": [
+  {
+   "name": "items",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "not_null": true,
+     "primary_key": true
+    },
+    {
+     "name": "grp",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "score",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "label",
+     "type": "text",
+     "collation": "utf8mb3_general_ci",
+     "not_null": false
+    }
+   ]
+  },
+  {
+   "name": "tags",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "not_null": true,
+     "primary_key": true
+    },
+    {
+     "name": "item_id",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "tag",
+     "type": "text",
+     "collation": "utf8mb3_general_ci",
+     "not_null": true
+    }
+   ]
+  }
+ ]
+}

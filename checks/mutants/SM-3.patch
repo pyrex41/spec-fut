@@ -1,0 +1,14 @@
+G2S-06′a mutant SM-3 (Kleene flip): sir-eval's n-ary or drops U, so U or F reads as F (G2-DAG-PG row
+G2S-06′a). Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; suite l2 must report
+the L2 supplement DIFFERENT (or_null_not: NOT over an or with a NULL cell).
+--- a/lang/shen/sir-eval/q.shen
++++ b/lang/shen/sir-eval/q.shen
+@@ -213,7 +213,7 @@
+   [P | Ps] Env Acc -> (let V (q.pr P Env) (if (= V ff) ff (q.and Ps Env (if (= V uu) uu Acc)))))
+ (define q.or
+   [] _ Acc -> Acc
+-  [P | Ps] Env Acc -> (let V (q.pr P Env) (if (= V tt) tt (q.or Ps Env (if (= V uu) uu Acc)))))
++  [P | Ps] Env Acc -> (let V (q.pr P Env) (if (= V tt) tt (q.or Ps Env Acc))))
+ \\ the Kleene or of X = M over the members, at the left operand's type
+ (define q.in
+   [] _ _ _ Acc -> Acc

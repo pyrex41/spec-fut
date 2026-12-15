@@ -1,0 +1,227 @@
+{
+ "tables": [
+  {
+   "name": "project",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "not_null": true,
+     "primary_key": true
+    },
+    {
+     "name": "default_issue_status",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": true
+    },
+    {
+     "name": "default_issue_code",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": true
+    },
+    {
+     "name": "show_issue_lessons_learned",
+     "type": "bool",
+     "not_null": true
+    },
+    {
+     "name": "cx_company_id",
+     "type": "int",
+     "not_null": false
+    }
+   ]
+  },
+  {
+   "name": "issue",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "not_null": true,
+     "primary_key": true
+    },
+    {
+     "name": "project_id",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "uuid",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": false
+    },
+    {
+     "name": "name",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": false
+    },
+    {
+     "name": "seq_num",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "proj_seq_num",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "sort_code",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": false
+    },
+    {
+     "name": "state",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "status",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "priority",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "description",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": false
+    },
+    {
+     "name": "lessons_learned",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": false
+    },
+    {
+     "name": "created_by_user_id",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "reported_by",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "reported_on",
+     "type": "text",
+     "not_null": true
+    }
+   ]
+  },
+  {
+   "name": "issue_status",
+   "columns": [
+    {
+     "name": "project_id",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "label",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": true
+    },
+    {
+     "name": "code",
+     "type": "int",
+     "not_null": true
+    }
+   ]
+  },
+  {
+   "name": "issue_priority",
+   "columns": [
+    {
+     "name": "project_id",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "label",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": true
+    },
+    {
+     "name": "code",
+     "type": "int",
+     "not_null": true
+    }
+   ]
+  },
+  {
+   "name": "webhook_subscriptions",
+   "columns": [
+    {
+     "name": "id",
+     "type": "int",
+     "not_null": true,
+     "primary_key": true
+    },
+    {
+     "name": "project_id",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "status",
+     "type": "int",
+     "not_null": true
+    },
+    {
+     "name": "orphan_of",
+     "type": "int",
+     "not_null": false
+    },
+    {
+     "name": "paused_reason",
+     "type": "text",
+     "collation": "utf8mb4_unicode_ci",
+     "domains": [
+      "ascii"
+     ],
+     "not_null": false
+    }
+   ]
+  }
+ ]
+}

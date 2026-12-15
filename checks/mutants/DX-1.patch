@@ -1,0 +1,14 @@
+G2S-06′a mutant DX-1: a native-only edit to a defn: the defn macro compiles add as k.sub, so the
+native define changes while the S-IR (and sir-eval of it) does not. Applied by compiler/lang/g2s-kx.rkt
+--suite mutants to a scratch copy; suite dx must report the C7 defns DIFFERENT (next-seq).
+--- a/lang/shen/kernel/forms.shen
++++ b/lang/shen/kernel/forms.shen
+@@ -301,7 +301,7 @@
+   [] -> []
+   [[k.fits? X T] | Rest] -> (let B (g2s.range-of T) [[k.in? (g2s.defn-body-1 X) (head B) (head (tail B))] | (g2s.defn-body Rest)])
+   [X | Rest] -> [(g2s.defn-body-1 X) | (g2s.defn-body Rest)])
+-(define g2s.defn-op add -> k.add  sub -> k.sub  eq -> k.eq  ne -> k.ne  le -> k.le  lt -> k.lt
++(define g2s.defn-op add -> k.sub  sub -> k.sub  eq -> k.eq  ne -> k.ne  le -> k.le  lt -> k.lt
+   ge -> k.ge  gt -> k.gt  min2 -> k.min2  max2 -> k.max2  some-is -> k.some-is  X -> X)
+ (define g2s.defn-body-1
+   [k.fits? X T] -> (let B (g2s.range-of T) [k.in? (g2s.defn-body-1 X) (head B) (head (tail B))])

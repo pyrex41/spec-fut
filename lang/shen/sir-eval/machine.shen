@@ -143,6 +143,8 @@
   Env [lt A B] -> (k.lt (sir.ev Env A) (sir.ev Env B))
   Env [ge A B] -> (k.ge (sir.ev Env A) (sir.ev Env B))
   Env [gt A B] -> (k.gt (sir.ev Env A) (sir.ev Env B))
+  Env [min2 A B] -> (let X (sir.ev Env A) Y (sir.ev Env B) (if (k.le X Y) X Y))
+  Env [max2 A B] -> (let X (sir.ev Env A) Y (sir.ev Env B) (if (k.le X Y) Y X))
   Env [and | Xs] -> (sir.and Env Xs)
   Env [or | Xs] -> (sir.or Env Xs)
   Env [not A] -> (not (sir.bool (sir.ev Env A)))

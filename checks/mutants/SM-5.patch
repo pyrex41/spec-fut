@@ -1,0 +1,13 @@
+G2S-06′a mutant SM-5: sir-eval reads contains(NULL, p) as F instead of U (A9). Applied by
+compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; suite l2 must report the contains corpus
+DIFFERENT (not_contains_name keeps the NULL-name row).
+--- a/lang/shen/sir-eval/q.shen
++++ b/lang/shen/sir-eval/q.shen
+@@ -240,6 +240,7 @@
+ \\ a comparison with a NULL side is U
+ (define q.cmp-v Op A B T -> (q.cmp-n (or (= A null) (= B null)) Op A B T))
+ (define q.cmp-n
++  true contains _ _ _ -> ff
+   true _ _ _ _ -> uu
+   false Op A B T -> (q.cmp-op Op A B T))
+ (define q.cmp-op

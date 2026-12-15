@@ -85,6 +85,12 @@
 ;;             (kir-sig, type slots erased as in suite core), transition rows and kir-verify's checked
 ;;             clauses equal; the compiled kernel.c, kir_abi.h, .erl and .rir byte-identical; the K-IR
 ;;             oracle over the core gives the golden-pinned corpora (Racket only, no Shen)
+;;   l2        (G2S-06′a) L2: sir-eval's queries and DML (lang/shen/sir-eval/q.shen) against q-interp
+;;             (Q-conc) on the q-oracle DB and the NULL, contains, strict, lock and transaction
+;;             corpora plus lang/shen/kx/l2/, through compiler/lang/l2-diff.rkt (see suite-l2); the
+;;             cases without a DSL spelling must equal lang/shen/kx/l2/skips.rktd
+;;   dx        (G2S-06′a) DX: every defn of specs/c7-shaped.g2s.shen and of the KX prelude, native
+;;             define vs sir-eval of its S-IR on boundary arguments (see suite-dx)
 ;;   mutants   each checks/mutants/<M>.patch applied to a scratch copy must turn its suite red (and,
 ;;             where the entry lists them, print the named lines: the leg it must be caught on)
 ;;
@@ -1309,6 +1315,147 @@
     (unless (equal? sv "equal") (bad! "L0 ~a shen-vs-oracle ~a" name sv)))
   (reverse problems))
 
+;; ---------------------------------------------------------------- L2 and DX (G2S-06′a)
+;; L2 (INTEGRATION §6.2; G2-DAG-PG row G2S-06′a): sir-eval's queries and DML
+;; (lang/shen/sir-eval/q.shen) against q-interp under Q-conc on the q-oracle DB and the NULL
+;; (checks/qnull), contains / collation (checks/qcoll), strict (checks/qstrict), lock (checks/qlock)
+;; and transaction (checks/qtx) corpora, plus the L2 supplement lang/shen/kx/l2/ (keyless max/min,
+;; NOT over a NULL contains / Kleene or, a plain left-join; the qtx update cases with a literal touch;
+;; corpus c7: specs/c7-shaped.g2s.shen's own queries against hand-written Q-IR twins).
+;; compiler/lang/l2-diff.rkt (untrusted) translates every Q-IR case with a DSL spelling into a DSL
+;; module, writes the data and q-interp's expectation; sir-eval runs over the Shen reader's S-IR of
+;; that module, twice in one process each (G2S-R1), and the two outputs must be byte-identical. Per
+;; corpus, every case's facts must equal q-interp's (bags: rows sorted; HELD items sorted). The cases
+;; without a DSL spelling are listed and must equal lang/shen/kx/l2/skips.rktd exactly. Lines:
+;; "L2 <corpus> source sha256=... cases=N skipped=K", "L2 <corpus> shen-vs-q-interp equal|DIFFERENT ...",
+;; and sir-eval's "L2 cases=N inferences=I" per corpus.
+(define l2-corpora '("qoracle" "qnull" "qcoll" "l2supp" "c7" "qstrict" "l2strict" "qlock" "qtx" "l2tx"))
+(define (l2-facts path)
+  (define h (make-hash))
+  (for ([l (file->lines path)])
+    (match (regexp-match #px"^([0-9]+) (.*)$" l)
+      [(list _ i r)
+       (define r* (match (regexp-match #px"^(T[0-9]+ HELD [0-9]+) ?(.*)$" r)
+                    [(list _ h items) (string-append h " " (string-join (sort (string-split items ",") string<?) ","))]
+                    [#f r]))
+       (hash-update! h (string->number i) (lambda (xs) (cons r* xs)) '())]
+      [_ (hash-update! h 'bad (lambda (xs) (cons l xs)) '())]))
+  (for/hash ([(k v) (in-hash h)]) (values k (sort v string<?))))
+(define (l2-shen-leg gen dir out)
+  (define props (build-path gen "g2s-sir-props.shen"))
+  (call-with-output-file props #:exists 'truncate (lambda (o) (display (sir-props-text (read-table)) o)))
+  (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) '("int64.shen" "printer.shen" "forms.shen" "sir.shen"))
+                    (list "-l" (path->string (R "lang" "shen" "sir-eval" "machine.shen"))
+                          "-l" (path->string (R "lang" "shen" "sir-eval" "q.shen")) "-l" (path->string props))
+                    (append* (for/list ([c l2-corpora])
+                               (list "-e" "(g2s.sir-begin)" "-l" (path->string (build-path dir (format "~a.g2s.shen" c)))
+                                     "-l" (path->string (build-path dir (format "~a.data.shen" c)))
+                                     "-e" (format "(q.l2-run ~s)" (path->string (build-path dir (format "~a.~a" c out))))))))
+            #:timeout 1200))
+(define (suite-l2 gen)
+  (define problems '())
+  (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
+  (define dir (build-path gen "l2"))
+  (define-values (ok out) (racket-run (R "compiler" "lang" "l2-diff.rkt") "prep" dir))
+  (cond
+    [(not ok) (bad! "l2-diff prep failed: ~a" (tail-lines out 8))]
+    [else
+     (define skips (for/list ([m (regexp-match* #px"(?m:^L2-SKIP (\\S+) (\\S+) (.*)$)" out #:match-select cdr)]) m))
+     (for ([s skips]) (printf "L2-SKIP ~a ~a ~a\n" (car s) (cadr s) (caddr s)))
+     (define pinned (call-with-input-file (R "lang" "shen" "kx" "l2" "skips.rktd") read))
+     (define got (sort (for/list ([s skips]) (list (car s) (cadr s))) string<? #:key (lambda (x) (string-join x " "))))
+     (define want (sort (for/list ([p pinned]) (list (symbol->string (car p)) (symbol->string (cadr p)))) string<? #:key (lambda (x) (string-join x " "))))
+     (unless (equal? got want)
+       (bad! "L2 skip set differs from lang/shen/kx/l2/skips.rktd: new ~a, gone ~a" (remove* want got) (remove* got want)))
+     (define legs (for/list ([k '(1 2)]) (call-with-values (lambda () (l2-shen-leg gen dir (format "out~a" k))) list)))
+     (define v1 (car (car legs))) (define v2 (car (cadr legs)))
+     (for ([l (regexp-match* #px"(?m:^L2 cases=[0-9]+ inferences=[0-9]+ secs=\\S+$)" (caddr (car legs)))] [c l2-corpora])
+       (printf "L2 ~a sir-eval ~a\n" c (substring l 3)))
+     (for ([c l2-corpora])
+       (define (f ext) (build-path dir (format "~a.~a" c ext)))
+       (define names (file->lines (f "names")))
+       (printf "L2 ~a source sha256=~a data sha256=~a cases=~a skipped=~a\n" c (file-sha (f "g2s.shen")) (file-sha (f "data.shen"))
+               (length names) (count (lambda (s) (equal? (car s) c)) skips))
+       (when (null? names) (bad! "L2 ~a: no case with a DSL spelling" c))
+       (define verdict
+         (cond
+           [(not (and (eq? v1 'pass) (eq? v2 'pass)))
+            (format "~a shen legs ~a/~a (G2S-R1)\n~a" (if (memq 'unknown (list v1 v2)) "UNKNOWN" "ERROR") v1 v2
+                    (tail-lines (caddr (if (eq? v1 'pass) (cadr legs) (car legs))) 6))]
+           [(not (and (file-exists? (f "out1")) (file-exists? (f "out2")))) "ERROR no output"]
+           [(not (equal? (file->bytes (f "out1")) (file->bytes (f "out2")))) "ERROR the two runs differ"]
+           [else
+            (define e (l2-facts (f "expected")))
+            (define g (l2-facts (f "out1")))
+            (define diff (for/list ([i (in-range (length names))] #:unless (equal? (hash-ref e i #f) (hash-ref g i #f))) i))
+            (cond [(hash-ref g 'bad #f) (format "ERROR unframed output ~s" (hash-ref g 'bad))]
+                  [(null? diff) (format "equal cases=~a" (length names))]
+                  [else (define i (car diff))
+                        (format "DIFFERENT ~a of ~a cases, first case=~a ~a\n  q-interp ~s\n  sir-eval ~s" (length diff) (length names) i
+                                (list-ref names i) (hash-ref e i #f) (hash-ref g i #f))])]))
+       (printf "L2 ~a shen-vs-q-interp ~a\n" c verdict)
+       (unless (regexp-match? #rx"^equal" verdict) (bad! "L2 ~a shen-vs-q-interp ~a" c (car (string-split verdict "\n")))))])
+  (reverse problems))
+
+;; DX (G2S-DESIGN §2.5): every defn of specs/c7-shaped.g2s.shen and of the KX prelude with its defn
+;; cases, loaded typed (the defn macro's native define) and captured by the Shen reader in the same
+;; process, is applied to l2-diff.rkt's boundary arguments (each int type's bounds, 2^31-1 for a
+;; 32-bit signed type; options as none and some of each); native must equal sir-eval (machine.shen's
+;; sir.call over the S-IR) on every call, ERROR included. Twice, byte-identical. DX-1 edits only the
+;; native side.
+(define dx-modules '("c7" "kx"))
+(define (suite-dx gen)
+  (define problems '())
+  (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
+  (define dir (build-path gen "dx"))
+  (define-values (ok out) (racket-run (R "compiler" "lang" "l2-diff.rkt") "dx" dir))
+  (define props (build-path gen "g2s-sir-props.shen"))
+  (call-with-output-file props #:exists 'truncate (lambda (o) (display (sir-props-text (read-table)) o)))
+  (cond
+    [(not ok) (bad! "l2-diff dx failed: ~a" (tail-lines out 8))]
+    [else
+     (for ([m dx-modules])
+       (define (f ext) (build-path dir (format "dx-~a.~a" m ext)))
+       (define mod (f "g2s.shen"))
+       (define calls (string->number (cadr (or (regexp-match (pregexp (format "(?m:^DX-CORPUS ~a defns=[0-9]+ calls=([0-9]+)$)" m)) out) '(#f "0")))))
+       (define-values (pp dp) (write-decls (read-table) mod gen))
+       (define (leg k)
+         (run-shen (append (append-map (lambda (x) (list "-l" (path->string (kernel-path x)))) kernel-files)
+                           (list "-l" (path->string pp) "-e" "(tc +)" "-e" "(maxinferences 3000000)"
+                                 "-l" (path->string (build-path gen "g2s-kernel-schemata.shen")) "-l" (path->string dp)
+                                 "-e" "(tc -)" "-e" "(set g2s.active true)" "-e" "(tc +)" "-l" (path->string mod)
+                                 "-e" "(tc -)" "-e" "(set g2s.active false)"
+                                 "-l" (path->string (kernel-path "sir.shen"))
+                                 "-l" (path->string (R "lang" "shen" "sir-eval" "machine.shen"))
+                                 "-l" (path->string (R "lang" "shen" "sir-eval" "q.shen")) "-l" (path->string props)
+                                 "-e" "(g2s.sir-begin)" "-l" (path->string mod) "-l" (path->string (f "data.shen"))
+                                 "-e" (format "(q.dx-run ~s)" (path->string (f (format "out~a" k))))))
+                   #:timeout 1200))
+       (define legs (for/list ([k '(1 2)]) (call-with-values (lambda () (leg k)) list)))
+       (define v1 (car (car legs))) (define v2 (car (cadr legs)))
+       (define fns (file->lines (f "fns")))
+       (printf "DX ~a source sha256=~a defns=~a calls=~a typing inferences=~a\n" m (file-sha mod) (length fns) calls (inferences (caddr (car legs))))
+       (define verdict
+         (cond
+           [(not (and (eq? v1 'pass) (eq? v2 'pass)))
+            (format "~a shen legs ~a/~a (G2S-R1)\n~a" (if (memq 'unknown (list v1 v2)) "UNKNOWN" "ERROR") v1 v2
+                    (tail-lines (caddr (if (eq? v1 'pass) (cadr legs) (car legs))) 8))]
+           [(not (equal? (file->bytes (f "out1")) (file->bytes (f "out2")))) "ERROR the two runs differ"]
+           [else
+            (define lines (file->lines (f "out1")))
+            (define parsed (for/list ([l lines]) (regexp-match #px"^DX (\\S+) (.*) native=(.*) sir=(.*)$" l)))
+            (define uncovered (for/list ([fn fns] #:unless (for/or ([p parsed]) (and p (equal? (cadr p) fn)))) fn))
+            (define diff (for/list ([p parsed] [l lines] #:unless (and p (equal? (cadddr p) (car (cddddr p))))) l))
+            (cond [(not (= (length lines) calls)) (format "ERROR ~a lines for ~a calls" (length lines) calls)]
+                  [(pair? uncovered) (format "ERROR defns without a call: ~a" uncovered)]
+                  [(and (equal? m "c7") (not (for/or ([l lines]) (regexp-match? #rx" some:2147483647 " l))))
+                   "ERROR no 2^31-1 argument"]
+                  [(pair? diff) (format "DIFFERENT ~a of ~a calls, first: ~a" (length diff) calls (car diff))]
+                  [else (format "equal calls=~a errors-on-both=~a" calls (count (lambda (l) (regexp-match? #rx"native=ERROR sir=ERROR$" l)) lines))])]))
+       (printf "DX ~a native-vs-sir-eval ~a\n" m verdict)
+       (unless (regexp-match? #rx"^equal" verdict) (bad! "DX ~a native-vs-sir-eval ~a" m (car (string-split verdict "\n")))))])
+  (reverse problems))
+
 ;; ---------------------------------------------------------------- L4 (G2S-10)
 ;; L4 end to end (G2S-DESIGN §2.5): sir-eval against the lowered ledger workers. Per machine of
 ;; specs/ledger.g2s.shen, on the seed-42 corpus (checks/oracle.rkt over the JSON spec writes
@@ -1538,7 +1685,18 @@ ERL
     ;; pins); LG-1, a one-token guard edit in specs/ledger.g2s.shen (withdraw's le as lt), red on the
     ;; core comparison
     ("M1" ledger "(?m:^LEDGER ledger golden DIFFERENT)" "(?m:^LEDGER ledger-v2 golden DIFFERENT)")
-    ("LG-1" ledger "(?m:^LEDGER ledger core vs specs/ledger.k2.json sig=equal transitions=DIFFERENT clauses=DIFFERENT$)")))
+    ("LG-1" ledger "(?m:^LEDGER ledger core vs specs/ledger.k2.json sig=equal transitions=DIFFERENT clauses=DIFFERENT$)")
+    ;; G2S-06′a: L2 and DX. SM-3 (sir-eval's Kleene or drops U: U or F read as F) is red on the L2
+    ;; supplement (or_null_not, NOT over an or with a NULL cell; checks/qnull has no NOT over an or);
+    ;; SM-4 (the identity counter rolled back with the transaction) on the transaction corpus;
+    ;; SM-5 (contains(NULL, p) read as F) on the contains corpus; the reverse QM-00 (q-interp's Kleene
+    ;; AND as OR) is caught by sir-eval on the NULL corpus; DX-1 (the defn macro's native add as k.sub,
+    ;; the S-IR unchanged) is red on the C7 defns.
+    ("SM-3" l2 "(?m:^L2 l2supp shen-vs-q-interp DIFFERENT)")
+    ("SM-4" l2 "(?m:^L2 qtx shen-vs-q-interp DIFFERENT)")
+    ("SM-5" l2 "(?m:^L2 qcoll shen-vs-q-interp DIFFERENT)")
+    ("QM-00" l2 "(?m:^L2 qnull shen-vs-q-interp DIFFERENT)")
+    ("DX-1" dx "(?m:^DX c7 native-vs-sir-eval DIFFERENT)")))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))
@@ -1614,7 +1772,7 @@ ERL
 
 ;; measured serial seconds per suite (2026-12-13, quiet machine): only the start order uses them
 (define suite-cost
-  '((l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (op . 30) (kir . 21) (gread . 17) (doc . 13)
+  '((l2 . 90) (dx . 60) (l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (op . 30) (kir . 21) (gread . 17) (doc . 13)
     (int64 . 9) (sound . 9) (core . 8) (c7 . 6) (printer . 5) (bridge . 5) (text . 4) (version . 3)))
 (define (cost-of s) (cond [(assq s suite-cost) => cdr] [else 30]))
 ;; every suite of `all` (but mutants) as a child, and every mutant, in one pool, costliest first.
@@ -1680,7 +1838,7 @@ ERL
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir q eff op c7 doc int64 text printer sound gread bridge core l0 l4 ledger mutants))
+  (define all '(version kx kir q eff op c7 doc int64 text printer sound gread bridge core l0 l4 ledger l2 dx mutants))
   (define problems
     (if (and (not suite) (> (jobs) 1))
      (run-all-parallel all)
@@ -1705,6 +1863,8 @@ ERL
          [(l0) (suite-l0 gen)]
          [(l4) (suite-l4 gen)]
          [(ledger) (suite-ledger gen)]
+         [(l2) (suite-l2 gen)]
+         [(dx) (suite-dx gen)]
          [(mutants) (suite-mutants)]
          [else (list (format "unknown suite ~a" s))])))))
   (delete-directory/files gen)
