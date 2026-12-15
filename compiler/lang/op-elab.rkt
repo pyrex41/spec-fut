@@ -272,7 +272,7 @@
       (err-cooccur (list kd x tb) classes mapping))
     (define err-pc
       (cond
-        [on (match on
+        [on (match (err-phase name on)
               [(list 'on (list 'sql-err (? symbol? sv)) arm ...)
                (define cont (if (and (pair? arm) (pair? (car arm)) (eq? (caar arm) 'rollback-to)) k
                                 (stop "A6: an (on (sql-err s)) arm that continues must start with rollback-to" (ctx-stack c))))
@@ -563,6 +563,17 @@
     (cons (machine-op m) (hash-keys all))))
 (provide op-programs-forms)
 
+;; DSL-KERNEL K8 statement typing (A6; the G2S-07 phase-index twin): an (on (sql-err s)) arm starts at
+;; (err D), where only fail, abort or rollback-to is a statement; anything else (a DML statement, a
+;; let, an emit) would run after the SQL error and before any rollback. An empty arm falls through
+;; to the A6 stop. -> the on clause, unchanged.
+(define (err-phase name on)
+  (match on
+    [(list 'on (list 'sql-err _) (cons (? symbol? h) _) _ ...)
+     #:when (not (memq h '(fail abort rollback-to)))
+     (reject "err-phase" "~a: ~a at (err D): after an SQL error only fail, abort or rollback-to (DSL-KERNEL K8, A6)" name h)]
+    [_ on]))
+
 (module+ main
   (run-cli "op-elab"
            (lambda ()
@@ -574,7 +585,7 @@
              (printf "PASS op-elab: ~a\n" path))))
 
 (module+ test
-  (require rackunit racket/runtime-path)
+  (require rackunit racket/runtime-path racket/file racket/string)
   (define-runtime-path c7-path "../../specs/c7-shaped.g2s.shen")
   (define c7 (sir-module-forms (dsl-read-file c7-path)))
   (define (rule-of forms)
@@ -697,7 +708,10 @@
   (check-equal? (rule-of (mod #:body ins-no-on #:extra emulated #:sql "(sql-errors rejected (dup-key fk-missing not-null out-of-range too-long))"))
                 "err-cooccur" "E4: bad-param left unmapped must be rejected under emulated prepares")
   ;; QM-19 through the elaborator: an (on (sql-err s)) arm is one handler; it may not branch on s
-  (define (arm body) (string-append "(tx (insert ins t (values (id p) (name (ctor some \"a\"))) (on (sql-err s) " body "))) (respond 201 p)"))
+  ;; (the arm continues after rollback-to, so the K8 err-phase rule does not stop it first; the same
+  ;; bodies at (err D) itself are rejected by err-phase, below)
+  (define (arm body) (string-append "(tx (savepoint sp) (insert ins t (values (id p) (name (ctor some \"a\"))) (on (sql-err s) (rollback-to sp) " body "))) (respond 201 p)"))
+  (define (arm0 body) (string-append "(tx (insert ins t (values (id p) (name (ctor some \"a\"))) (on (sql-err s) " body "))) (respond 201 p)"))
   (define qm19-sql "(sql-errors rejected (too-long not-null out-of-range dup-key fk-missing))")
   (for ([b (list "(if (has s (enum too-long)) (fail toolong) (fail rejected))"
                  "(when (has s (enum too-long)) (fail toolong)) (fail rejected)"
@@ -707,7 +721,13 @@
                  "(fail rejected (detail s))")])
     (check-equal? (rule-of (mod #:body (arm b) #:sql qm19-sql)) "err-cooccur"
                   (format "QM-19: an on-arm that reads its sql-err binder outside (cause s) must be rejected: ~a" b)))
+  (for ([b (list "(if (has s (enum too-long)) (fail toolong) (fail rejected))"
+                 "(when (has s (enum too-long)) (fail toolong)) (fail rejected)"
+                 "(let z s) (fail rejected)")])
+    (check-equal? (rule-of (mod #:body (arm0 b) #:sql qm19-sql)) "err-phase"
+                  (format "OE-ERR1: only fail, abort or rollback-to at (err D): ~a" b)))
   (check-equal? (rule-of (mod #:body (arm "(fail rejected (cause s))") #:sql qm19-sql)) 'pass)
+  (check-equal? (rule-of (mod #:body (arm0 "(fail rejected (cause s))") #:sql qm19-sql)) 'pass)
   (check-equal? (rule-of (mod #:body (arm "(fail rejected (cause q))") #:sql qm19-sql)) "scope")
   ;; the where predicate of a DML statement in the arm is a read too (G2S-LANGUAGE §5A resolves the binder there)
   (check-equal? (rule-of (mod #:body "(tx (savepoint sp) (insert ins t (values (id p) (name (ctor some \"a\"))) (on (sql-err s) (rollback-to sp) (update-present u t (where (has s (enum too-long))) (assign (name (ctor some \"b\")))) (when (= u.affected 1) (fail toolong)) (fail rejected)))) (respond 201 p)" #:sql qm19-sql))
@@ -726,7 +746,22 @@
                 "the dry-run outer tx stands where the body starts (terms.shen)")
   (check-equal? (rule-of (mod #:body "(lock got lk p) (respond 201 p)")) "lock")
   (check-equal? (rule-of (mod #:body "(emit flags enabled p (phase post-commit)) (respond 201 p)")) "port-call")
-  (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (id p)) (on (sql-err s) (let z p)))) (respond 201 p)")) "respond" "A6")
+  (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (id p)) (on (sql-err s)))) (respond 201 p)")) "respond" "A6")
+  ;; EM-LP2 (G2S-07 row): specs/c7-shaped.g2s.shen with (legacy-phase in-tx) deleted from issue-events
+  ;; fails check: its in-tx kick is then an in-tx emit on a port without legacy_phase (EM-LP1)
+  (let* ([src (file->string c7-path)]
+         [cut (string-replace src "(phase post-commit) (legacy-phase in-tx)" "(phase post-commit)" #:all? #f)])
+    (check-not-equal? cut src)
+    (check-equal? (rule-of (sir-module-forms (dsl-read (string->bytes/utf-8 cut)))) "phase"
+                  "EM-LP2: c7 without (legacy-phase in-tx) on issue-events must fail check"))
+  ;; the G2S-07 phase-index twin (DSL-KERNEL K8): a statement at (err D) other than fail, abort or
+  ;; rollback-to is rejected; after rollback-to the arm is at (in D) again
+  (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (id p)) (on (sql-err s) (let z p)))) (respond 201 p)")) "err-phase"
+                "OE-ERR1: a let after sql-err")
+  (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (id p)) (on (sql-err s) (insert i2 t (values (id p))) (fail rejected)))) (respond 201 p)"))
+                "err-phase" "OE-ERR1: a DML statement after sql-err")
+  (check-equal? (rule-of (mod #:body "(tx (savepoint sp) (insert ins t (values (id p)) (on (sql-err s) (rollback-to sp) (insert i2 t (values (id p))) (fail rejected)))) (respond 201 p)"))
+                'pass "a DML statement after rollback-to")
   (check-equal? (rule-of (mod #:body "(let x p)")) "respond" "a path ends without a response")
   (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (id p))) (respond 201 p))")) "respond")
   (check-equal? (rule-of (mod #:body "(tx (insert ins t (values (nope p)))) (respond 201 p)")) "dml")

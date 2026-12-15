@@ -166,7 +166,9 @@
       emMutants = map (m: ./checks/mutants + "/${m}.patch")
         [ "EM-01" "EM-02" "EM-03" "EM-04" "EM-05" "EM-06" "EM-07" "EM-08" "EM-09" "EM-10" "EM-LP1-rkt" "emnoop"
           # G2-34: op-elab's mutants, killed by its unit tests in the same suite.
-          "QM-48" "EM-03op" "OE-SLOT1" "OE-DRY1" "QM-19op" ];
+          "QM-48" "EM-03op" "OE-SLOT1" "OE-DRY1" "QM-19op"
+          # G2S-07: the phase-index twin, op-elab side (DSL-KERNEL K8: only fail/abort/rollback-to at (err D))
+          "OE-ERR1" ];
       g2sKxMutants03b = map (m: ./checks/mutants + "/${m}.patch") [ "KIR-1" "KIR-2" "KIR-3"
         # G2S-03b stage b-q: suite q's mutants (forms.shen ON scope, select names, duplicate params;
         # QM-28, the q-rules oracle side, is also check-q-mutants.sh's)
@@ -177,7 +179,11 @@
         # G2S-03b stage b-op: suite op's mutants (terms.shen let-port phase in a tx, permissive; the
         # rollback-to rule at (err D), strict; EM-03op, the op-elab oracle side, is also
         # check-em-mutants.sh's)
-        "OPX-1" "OPX-2" "EM-03op" ];
+        "OPX-1" "OPX-2" "EM-03op"
+        # G2S-07: k-dry-no-outer (RATIFY W5 option (a)): forms.shen types the dry leg only under (outer-tx)
+        "OPX-3"
+        # G2S-07: the phase-index twin, op-elab side (also check-em-mutants.sh's)
+        "OE-ERR1" ];
       # G2S-11: the synthetic C7 module specs/c7-shaped.g2s.shen (spec-source), typed and linted by
       # g2s-kx.rkt --suite doc with the controls in lang/shen/kx/doc/ (inside ./lang).
       # G2S-03b stage b-kir: suite kir parses each twin's JSON with kir-sig (the verdict oracle) and

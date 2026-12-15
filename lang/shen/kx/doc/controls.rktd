@@ -56,4 +56,9 @@
   ;; (text255) is not the column type (company-id) or a narrowing of it
   (L42-2 "(cx_company_id (option company-id))"
          "(cx_company_id (option text255))"
-         g2s.refine-widens.project.cx_company_id)))
+         g2s.refine-widens.project.cx_company_id)
+  ;; EM-LP2 (G2S-07 row): (legacy-phase in-tx) deleted from issue-events, so the as-is in-tx kick
+  ;; (phase legacy-in-tx) no longer types (EM-LP1, Shen side); op-elab's unit EM-LP2 is the Racket side
+  (EM-LP2 "(phase post-commit) (legacy-phase in-tx)"
+          "(phase post-commit)"
+          g2s.op.c7-create-issue)))

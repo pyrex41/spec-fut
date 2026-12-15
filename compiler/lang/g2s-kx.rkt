@@ -1680,6 +1680,11 @@ ERL
     ;; (EM-03op: op-elab then fails the let-port's Port request at slot-link, not at EM-03; the twin's
     ;; site integrity catches it)
     ("EM-03op" op "(?m:^RED em03-fail: fail twin at em03, op-elab reject slot-link)")
+    ;; G2S-07 (RATIFY W5, k-dry-no-outer option (a)): OPX-3 (Shen permissive: the dry leg typed only
+    ;; under (outer-tx), as before the ruling), red on suite op's dry-noouter-fail twin
+    ("OPX-3" op "(?m:^RED dry-noouter-fail: Shen pass, Racket reject)")
+    ;; G2S-07 phase-index twin: OE-ERR1 (op-elab admits a statement at (err D)), red on errphase-dml-fail
+    ("OE-ERR1" op "(?m:^RED errphase-dml-fail: Shen reject, Racket pass)")
     ;; G2S-04a: G-READ (dsl-read drops an and conjunct; the Shen reader reverses enum cases; dsl-read
     ;; swaps a defn's first two clauses; dsl-read's printer nests a 3-conjunct and) and the bridge
     ;; (the type-error text, the inference-budget mapping, the sentinel requirement dropped)

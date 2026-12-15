@@ -35,11 +35,13 @@
 #   OE-SLOT1    lang/op-elab.rkt       OE-SLOT1  an emit token without its request slot (or the reverse) accepted
 #   OE-DRY1     lang/op-elab.rkt       OE-DRY1   the dry-run commit -> rollback rewrite dropped
 #   QM-19op     lang/op-elab.rkt       QM-19  an (on (sql-err s)) arm that branches on s accepted
+#   (G2S-07: the phase-index twin, DSL-KERNEL K8)
+#   OE-ERR1     lang/op-elab.rkt       OE-ERR1   a statement other than fail/abort/rollback-to at (err D) accepted
 set -u
 SRC=$(pwd)
 PER_TIMEOUT=900
 MODS="compiler/effect-sig.rkt compiler/protocol-rules.rkt compiler/test-fixtures/effect-sig-test.rkt compiler/lang/op-elab.rkt"
-MUTANTS="EM-01:EM-01 EM-07:EM-07 EM-LP1-rkt:EM-LP1 EM-02:EM-02 EM-03:EM-03 EM-04:EM-04 EM-05:EM-05 EM-06:EM-06 EM-08:EM-08 EM-09:EM-09 EM-10:EM-10 QM-48:QM-48 EM-03op:EM-03 OE-SLOT1:OE-SLOT1 OE-DRY1:OE-DRY1 QM-19op:QM-19"
+MUTANTS="EM-01:EM-01 EM-07:EM-07 EM-LP1-rkt:EM-LP1 EM-02:EM-02 EM-03:EM-03 EM-04:EM-04 EM-05:EM-05 EM-06:EM-06 EM-08:EM-08 EM-09:EM-09 EM-10:EM-10 QM-48:QM-48 EM-03op:EM-03 OE-SLOT1:OE-SLOT1 OE-DRY1:OE-DRY1 QM-19op:QM-19 OE-ERR1:OE-ERR1"
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/em-mutants.XXXXXX") || exit 2
 trap 'chmod -R u+w "$W" 2>/dev/null; rm -rf "$W"' EXIT
@@ -111,4 +113,4 @@ else
   cat "$W/r-emnoop"; echo "em-mutants: the emnoop canary did not run clean (r=$r)" >&2; fail=1
 fi
 if [ $fail -ne 0 ]; then echo "FAIL em-mutants" >&2; exit 1; fi
-echo "PASS em-mutants: 11 EM mutants and 5 op-elab mutants (QM-48, EM-03op, OE-SLOT1, OE-DRY1, QM-19op) KILLED, emnoop NOT KILLED"
+echo "PASS em-mutants: 11 EM mutants and 6 op-elab mutants (QM-48, EM-03op, OE-SLOT1, OE-DRY1, QM-19op, OE-ERR1) KILLED, emnoop NOT KILLED"

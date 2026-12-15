@@ -1,0 +1,16 @@
+OE-ERR1 (G2S-07; DSL-KERNEL K8 statement typing, A6; the G2S-07 phase-index twin, op-elab side): the
+err-phase rule admits a let, a DML statement or a branch at (err D) (compiler/lang/op-elab.rkt), so a
+statement runs after an SQL error and before any rollback. Caught by op-elab's unit tests "OE-ERR1: ..."
+and by suite op's errphase-dml-fail twin. Run by checks/check-em-mutants.sh (signature OE-ERR1).
+
+--- a/compiler/lang/op-elab.rkt
++++ b/compiler/lang/op-elab.rkt
+@@ -570,7 +570,7 @@
+ (define (err-phase name on)
+   (match on
+     [(list 'on (list 'sql-err _) (cons (? symbol? h) _) _ ...)
+-     #:when (not (memq h '(fail abort rollback-to)))
++     #:when (not (memq h '(fail abort rollback-to let insert update-present update-dirty soft-delete delete if when unless)))
+      (reject "err-phase" "~a: ~a at (err D): after an SQL error only fail, abort or rollback-to (DSL-KERNEL K8, A6)" name h)]
+     [_ on]))
+ 

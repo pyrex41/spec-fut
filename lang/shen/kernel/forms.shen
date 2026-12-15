@@ -12,7 +12,7 @@
 \\   qfn        -> (define g2s.qfn.f {(row T)|(expr A nn) ... --> (pred nl)} ...)
 \\   query      -> (define g2s.q.q {aliases... params... --> (rel D)} ...)
 \\   op         -> (define g2s.op.o {inputs... --> (stmts out done)} ...), plus g2s.dry.o at
-\\                 (in (s dz)) when the pipeline has (dry-run ... (outer-tx))
+\\                 (in (s dz)) when the pipeline has any (dry-run ...) step (RATIFY W5 k-dry-no-outer (a))
 \\   invariant  -> the op's term with (hook claim) before every respond (shapes step, inductive)
 \\   syntax     -> stored; uses are substituted (pure template substitution, K5)
 \\ G2S-03c: update-present/update-dirty/soft-delete/delete -> [dml X W ...] (g2s.dml; a bare name that
@@ -340,7 +340,7 @@
   _ -> false)
 
 (define g2s.dry? [] -> false
-  [[dry-run | Opts] | _] -> (element? [outer-tx] Opts)
+  [[dry-run | _] | _] -> true
   [_ | Ps] -> (g2s.dry? Ps))
 
 (define g2s.op [Name | Fs] ->

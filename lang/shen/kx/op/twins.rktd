@@ -158,7 +158,18 @@
   (body (tx (savepoint sp) (insert ins issue (values (id p) (project_id p)) (on (sql-err s) (rollback-to sp) (let z p)))) (respond 201 1)))")
   (a6-fail fail a6-continue g2s.op.o
    "(op o (route post \"/x\") (pipeline) (input (p uid (in path)))
-  (body (tx (savepoint sp) (insert ins issue (values (id p) (project_id p)) (on (sql-err s) (let z p)))) (respond 201 1)))")
+  (body (tx (savepoint sp) (insert ins issue (values (id p) (project_id p)) (on (sql-err s)))) (respond 201 1)))")
+  ;; the G2S-07 phase-index twin (DSL-KERNEL K8 statement typing): at (err D), after an SQL error and
+  ;; before rollback-to, only fail, abort or rollback-to; a DML statement there is rejected by both
+  (errphase-pass pass err-phase
+   "(op o (route post \"/x\") (pipeline) (input (p uid (in path)))
+  (body (tx (savepoint sp) (insert ins issue (values (id p) (project_id p)) (on (sql-err s) (rollback-to sp) (insert i2 issue (values (id p) (project_id p))) (fail rejected (cause s))))) (respond 201 1)))")
+  (errphase-dml-fail fail err-phase g2s.op.o
+   "(op o (route post \"/x\") (pipeline) (input (p uid (in path)))
+  (body (tx (savepoint sp) (insert ins issue (values (id p) (project_id p)) (on (sql-err s) (insert i2 issue (values (id p) (project_id p))) (fail rejected (cause s))))) (respond 201 1)))")
+  (errphase-let-fail fail err-phase g2s.op.o
+   "(op o (route post \"/x\") (pipeline) (input (p uid (in path)))
+  (body (tx (savepoint sp) (insert ins issue (values (id p) (project_id p)) (on (sql-err s) (let z p) (fail rejected (cause s))))) (respond 201 1)))")
   ;; QM-19 through op-elab: the on-arm is one handler; the sql-err binder is not inspected (Shen: the
   ;; binder has type sql-err, which no predicate takes)
   (cooc-pass pass binder-read
@@ -226,6 +237,16 @@
   (dry-exec-fail fail phase-wrap g2s.dry.o
    "(op o (route post \"/x\") (pipeline (dry-run (header \"X\") (outer-tx))) (input (p uid (in path)))
   (body (tx (insert ins issue (values (id p) (project_id p)))) (emit ev-exec created (record (issue-id p)) (phase post-commit)) (respond 201 1)))"
+   "not after an outermost commit")
+  ;; dry-run with no (outer-tx) (RATIFY W5, k-dry-no-outer option (a)): Shen types the dry leg too;
+  ;; op-elab rewrites the op's commit to rollback on dry = 1 (OE-DRY1), so only a suppressed port's
+  ;; post-commit emit is legal there
+  (dry-noouter-pass pass phase-wrap
+   "(op o (route post \"/x\") (pipeline (dry-run (header \"X\"))) (input (p uid (in path)))
+  (body (tx (insert ins issue (values (id p) (project_id p)))) (emit ev-post created (record (issue-id p)) (phase post-commit)) (respond 201 1)))")
+  (dry-noouter-fail fail phase-wrap g2s.dry.o
+   "(op o (route post \"/x\") (pipeline (dry-run (header \"X\"))) (input (p uid (in path)))
+  (body (tx (insert ins issue (values (id p) (project_id p)))) (emit ev-exec created (record (issue-id p)) (phase post-commit)) (respond 201 1)))"
    "not after an outermost commit"))
  (neighbours
   (noport-fail letport-pass) (noop-fail letport-pass) (letport-phase-fail letport-tx-pass)
@@ -233,9 +254,11 @@
   (unbound-fail respond-pass) (noquery-fail read-pass) (qarity-fail read-pass)
   (notable-fail insert-pass) (nocol-fail insert-pass) (dmlout-fail insert-pass)
   (badclause-fail update-pass) (badon-fail onarm-pass) (a6-fail a6-pass) (cooc-fail cooc-pass)
+  (errphase-dml-fail errphase-pass) (errphase-let-fail errphase-pass)
   (sp-out-fail sp-pass) (nolock-fail lock-pass) (lockout-fail lock-pass) (swallow-fail swallow-pass)
   (noresp-fail let-pass) (or-fail or-pass) (case-fail respond-pass)
-  (phase-intx-fail emit-pass) (legacy-out-fail legacy-pass) (dry-exec-fail dry-pass))
+  (phase-intx-fail emit-pass) (legacy-out-fail legacy-pass) (dry-exec-fail dry-pass)
+  (dry-noouter-fail dry-noouter-pass))
  (known
   ;; the on-arm binder is cause-only in op-elab (G2-34 review round 1); Shen types no fail argument
   ;; and binds the binder as a value, so these reads of it type
@@ -267,11 +290,6 @@
    "(op o (route post \"/x\") (pipeline) (input (p uid (in path)))
   (body (tx (insert ins issue (values (id p) (project_id p))) (respond 201 1))))"
    "Shen's respond needs I : open, which (in D) is; op-elab rejects a respond inside an op transaction (the commit would never run)")
-  ;; dry-run with no (outer-tx): Shen types no dry leg
-  (k-dry-no-outer pass phase-wrap
-   "(op o (route post \"/x\") (pipeline (dry-run (header \"X\"))) (input (p uid (in path)))
-  (body (tx (insert ins issue (values (id p) (project_id p)))) (emit ev-exec created (record (issue-id p)) (phase post-commit)) (respond 201 1)))"
-   "forms.shen emits g2s.dry.O only under (outer-tx); op-elab rewrites the op's commit to rollback on dry = 1, so an executed post-commit emit is rejected (OE-DRY1)")
   ;; op-level checks DSL-KERNEL K9 lists as Racket-only
   (k-on-env-unknown pass on-env-unknown
    "(op o (route post \"/x\") (pipeline) (input (p uid (in path)))
@@ -336,6 +354,7 @@
   (no-body "statement" "~a: no body" no-schema "an op with no body: the Shen macro expands only ops with a body, and the module then fails to load (ERROR, never a verdict)")
   (respond-in-tx "respond" "~a: respond inside an open transaction" no-schema "Shen's respond needs only I : open (known k-respond-in-tx, for a ruling)")
   (or-falls-through "respond" "~a: an `or` arm falls through (it must end in fail, abort or respond) (dry=~a)" twin)
+  (err-phase "err-phase" "~a: ~a at (err D): after an SQL error only fail, abort or rollback-to (DSL-KERNEL K8, A6)" twin)
   (a6-continue "respond" "~a: A6: an (on (sql-err s)) arm that continues must start with rollback-to (dry=~a)" twin)
   (no-response "respond" "~a: a path ends without respond or fail (dry=~a)" twin)
   ;; the machine: guards on op-elab's own output, and the exploration bounds

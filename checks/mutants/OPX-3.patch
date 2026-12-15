@@ -1,0 +1,13 @@
+G2S-07 mutant OPX-3 (Shen permissive, k-dry-no-outer): the dry-run leg g2s.dry.O is typed only under (outer-tx), as before the RATIFY W5 ruling (option (a)), so an executed post-commit emit after a dry-run tx with no outer tx types (suite op, dry-noouter-fail).
+Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; it must turn its suite red.
+--- a/lang/shen/kernel/forms.shen
++++ b/lang/shen/kernel/forms.shen
+@@ -340,7 +340,7 @@
+   _ -> false)
+ 
+ (define g2s.dry? [] -> false
+-  [[dry-run | _] | _] -> true
++  [[dry-run | Opts] | _] -> (element? [outer-tx] Opts)
+   [_ | Ps] -> (g2s.dry? Ps))
+ 
+ (define g2s.op [Name | Fs] ->
