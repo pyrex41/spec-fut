@@ -31,11 +31,12 @@
 ;;       byte for byte with NO renaming (its names are positional: w<k>, v<n>,
 ;;       o<k>), every other artifact byte for byte after renaming each
 ;;       identifier token of dir-a's copy through the map. Exit 1 otherwise.
-;;   shape-spec <1|3|typed|1k2|3k2> <spec.json>
+;;   shape-spec <1|3|typed|typed-rp|1k2|3k2> <spec.json>
 ;;       A scratch spec with 1 or 3 state fields and its own guards; `typed`
 ;;       (G2-15) is a typed spec: record, option (of a record and of a date),
 ;;       enum, patch, text and time leaves, a text literal and `case`, and
-;;       (G2-16) two output fields and two request slots of one port op.
+;;       (G2-16) two output fields and two request slots of one port op; `typed-rp`
+;;       (G2S-05b) is `typed` restricted to its rows reset and peek (the L1 fixture).
 ;;   width-spec <n> <v1|v2> <spec.json>
 ;;       A scratch ledger-shaped spec with n cells (G1-14 width control): the
 ;;       shipped specs' signature names and rows, with guards regenerated for n
@@ -304,9 +305,10 @@
             (list "reset" `("and" ,@in-idx ("=" ("get" "locked" "idx") 1))
                   "stock" '("set" "locked" "idx" 0) '("set" "hits" "idx" 0) "same" effects)))]
     ["typed" typed-shape-spec]
+    ["typed-rp" typed-rp-spec]
     ["1k2" (k2-style (shape-spec 1) (quote Ops))]
     ["3k2" (k2-style (shape-spec 3) (quote Ops))]
-    [_ (error 'mutant-build "shape-spec takes 1, 3, typed, 1k2 or 3k2, got ~s" k)]))
+    [_ (error 'mutant-build "shape-spec takes 1, 3, typed, typed-rp, 1k2 or 3k2, got ~s" k)]))
 
 ;; G2-18 (G2-DESIGN §9): the .k2 style. No top-level `accounts` (per-field len
 ;; only); a `types` table: each state field's min/max becomes a named int type
@@ -388,6 +390,35 @@
                                 ("case" ("get" "extra" "idx") ("some" #t) ("none" #f)))
                  "slots" "seen" '("set" "extra" "idx" ("none")) "last" "keep" effects-jobs
                  '("none") 1 '(("get" "extra" "idx")))))))
+
+;; G2S-05b step A (RATIFY "Orchestrator ruling: G2S-05's L1 leg"): typed-rp, shape_typed restricted
+;; to reset and peek, the L1 fixture; specs/typed-rp.g2s.shen is its DSL spelling and g2s-kx.rkt
+;; --suite l1 checks the two are identical (sig, rows and checked clauses, types included). Derived
+;; from typed-shape-spec, never re-typed: the put and hold rows go, and with them the inputs qty, who
+;; and at and their types QtyPatch, Name and When; the selector's enum_open keeps reset and peek.
+;; Two respellings the DSL forces, neither changing a word: every type name is lower-cased (an
+;; upper-case Shen symbol is a variable), and idx (an untyped port bounded 0..1) gets the inline type
+;; int 64 signed 0..1 (a DSL input names a type); both erase to the same words and bounds.
+(define typed-rp-spec
+  (let* ([names '(("Qty" . "qty") ("Mode" . "mode") ("Slot" . "slot") ("Inner" . "inner") ("Day" . "day")
+                  ("Stamp" . "stamp") ("Ops" . "ops"))]
+         [rn (lambda (t) (let walk ([x t])
+                           (cond [(string? x) (let ([p (assoc x names)]) (if p (cdr p) x))]
+                                 [(list? x) (map walk x)]
+                                 [(hash? x) (for/hasheq ([(k v) (in-hash x)]) (values k (walk v)))]
+                                 [else x])))]
+         [sg (hash-ref typed-shape-spec 'signature)]
+         [types (for/hasheq ([(k v) (in-hash (hash-ref typed-shape-spec 'types))]
+                             #:unless (memq k '(QtyPatch Name When)))
+                  (values (string->symbol (cdr (assoc (symbol->string k) names)))
+                          (if (eq? k 'Ops) (hasheq 'enum_open '("reset" "peek")) v)))]
+         [inputs (for/list ([h (hash-ref sg 'input)] #:unless (member (hash-ref h 'name) '("qty" "who" "at")))
+                   (if (equal? (hash-ref h 'name) "idx")
+                       (hasheq 'name "idx" 'type (hasheq 'int (hasheq 'bits 64 'signed #t) 'min 0 'max 1))
+                       h))]
+         [rows (filter (lambda (r) (member (car r) '("reset" "peek"))) (hash-ref typed-shape-spec 'transitions))])
+    (rn (hash-set* typed-shape-spec 'module "shape_typed_rp" 'types types
+                   'signature (hash-set sg 'input inputs) 'transitions rows))))
 
 ;; ---- Width (G1-14) -------------------------------------------------------------
 ;; The shipped ledger's signature and rows for n cells, guards regenerated for n.

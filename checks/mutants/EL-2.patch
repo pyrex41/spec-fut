@@ -1,0 +1,21 @@
+G2S-05b mutant EL-2 (RATIFY.md "Orchestrator ruling: G2S-05's L1 leg"): the elaborator numbers enum
+codes in string order (kir-rules.rkt enum-order), not declaration order. Every enum it elaborates
+(guard constants, enc, dec) moves together, so the K-IR machine is consistent with itself; only an
+input encoding independent of the elaborator (the codec's declaration index, compiler/lang/
+l1-kstep.rkt) exposes it. Applied by compiler/lang/g2s-kx.rkt --suite mutants; suite l1 must report
+the K-IR leg (codec-encoded inputs) DIFFERENT while the Shen leg stays equal to the K-IR control
+leg whose inputs the elaborator's own enc made (sir-eval does not use the elaborator).
+
+diff --git a/compiler/kir-rules.rkt b/compiler/kir-rules.rkt
+index 12b97df..54d76ac 100644
+--- a/compiler/kir-rules.rkt
++++ b/compiler/kir-rules.rkt
+@@ -137,7 +137,7 @@
+           [else (efail "type" "no type constructor in ~s" t)])))
+ 
+ ;; The code order of an enum's symbols: the declaration order (G2-DESIGN §1.2).
+-(define (enum-order syms) syms)
++(define (enum-order syms) (sort syms string<?))
+ (define (enum-code l sym)
+   (or (index-of (lay-sub l) sym) (efail "type" "~s is not a symbol of enum ~s" sym (lay-sub l))))
+ 

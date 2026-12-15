@@ -48,7 +48,7 @@
 ;;   racket compiler/lang/dsl-read.rkt --core FILE -> "DEFN <name> covered|rejected <detail>" per defn,
 ;;                                               then "CORE <machine> <jsexpr>" per machine (exit 1 if
 ;;                                               the module has no typed core)
-(require racket/list racket/string racket/match racket/file file/sha1 "g2s-table.rkt" "g2s-lint.rkt")
+(require racket/list racket/string racket/match racket/file racket/runtime-path file/sha1 "g2s-table.rkt" "g2s-lint.rkt")
 (provide (struct-out sir-module) (struct-out exn:fail:dsl-read) (struct-out sir-core)
          dsl-read dsl-read-file sir->string sir-props-text top-heads
          dsl-core defn-verdicts kir-word-heads)
@@ -447,14 +447,64 @@
   (sir-core (sir-module-sha256 m)
             (for/list ([f forms] #:when (eq? (car f) 'machine))
               (with-handlers ([exn:misc:match? (lambda (e) (fail "malformed machine ~a" (short f)))])
-                (cons (cadr f) (machine-core c f))))
+                (cons (cadr f) (machine-core c f forms))))
             vs))
 
-(define (machine-core c f)
+;; G2S-05b: a typed machine's expression -> the G2-LANGUAGE surface form kir-rules elaborates
+;; (G2-LANGUAGE §10: K-IR forms plus case field record some none get_or enum). Head for head:
+;; eq ne le gt add sub and if get put -> = != <= > + - and if get set; lt ge swap onto > <= (as for
+;; words); (ctor none) (ctor some x) -> (none) (some x); get-or -> get_or; (enum T l) and
+;; (field e f) keep their names; (case e (l v) ... [(else v)]) keeps its arms, an option's arms being
+;; (ctor some v) and (ctor none v). A record is written (record (f e) ...) and needs its type from the
+;; context (WANT: the element type of the put array, the output field or the slot's option payload):
+;; it becomes (record "T" e ...) in T's declaration order, every field exactly once. Typing is
+;; kir-rules' and kir-verify's; this is a spelling map. No defn call is admitted here.
+(define (typed-surface c tn env ftypes e want)
+  (define tys (ctx-tys c))
+  (define (go e want)
+    (define (sub x) (go x #f))
+    (match e
+      [(? exact-integer?) (lit e)]
+      [(list 'i64 _) (lit (int-of e))]
+      ['true #t] ['false #f]
+      [(? symbol?) (unless (hash-ref env e #f) (fail "transition ~a: unbound name ~a" tn e)) (symbol->string e)]
+      [(list 'ctor 'none) '("none")]
+      [(list 'ctor 'some x) (list "some" (go x (match want [(list 'option u) u] [_ #f])))]
+      [(list (and h (or 'eq 'ne 'le 'gt 'add 'sub)) a b)
+       (list (cdr (assq h '((eq . "=") (ne . "!=") (le . "<=") (gt . ">") (add . "+") (sub . "-")))) (sub a) (sub b))]
+      [(list 'lt a b) (list ">" (sub b) (sub a))]
+      [(list 'ge a b) (list "<=" (sub b) (sub a))]
+      [(list* 'and (? pair? xs)) (cons "and" (map sub xs))]
+      [(list 'if x a b) (list "if" (sub x) (go a want) (go b want))]
+      [(list 'get (? symbol? a) i) (list "get" (go a #f) (sub i))]
+      [(list 'put (? symbol? a) i v) (list "set" (go a #f) (sub i) (go v (hash-ref ftypes a (lambda () (fail "transition ~a: put on ~a, not a state field" tn a)))))]
+      [(list 'field x (? symbol? f)) (list "field" (sub x) (symbol->string f))]
+      [(list 'get-or x d) (list "get_or" (sub x) (sub d))]
+      [(list 'enum (? symbol? t) (? symbol? l)) (list "enum" (symbol->string t) (symbol->string l))]
+      [(list* 'case x (? pair? arms))
+       (list* "case" (sub x)
+              (for/list ([a arms])
+                (match a
+                  [(list 'ctor (and l (or 'some 'none)) v) (list (symbol->string l) (go v want))]
+                  [(list (? symbol? l) v) (list (symbol->string l) (go v want))]
+                  [_ (fail "transition ~a: bad case arm ~a" tn (short a))])))]
+      [(list* 'record (? pair? fs))
+       (define tname (and (symbol? want) want))
+       (define decl (and tname (match (hash-ref tys tname #f) [(list* 'record ds) ds] [_ #f])))
+       (unless decl (fail "transition ~a: a record needs a named record type from its context: ~a" tn (short e)))
+       (define given (for/list ([x fs]) (match x [(list (? symbol? n) v) (cons n v)] [_ (fail "transition ~a: bad record field ~a" tn (short x))])))
+       (unless (and (= (length given) (length decl)) (andmap (lambda (d) (assq (car d) given)) decl))
+         (fail "transition ~a: record ~a needs each field of ~a exactly once" tn (short e) (map car decl)))
+       (list* "record" (symbol->string tname) (for/list ([d decl]) (go (cdr (assq (car d) given)) (cadr d))))]
+      [_ (fail "transition ~a: no typed surface form for ~a" tn (short e))]))
+  (go e want))
+
+(define-runtime-path effect-sig-path "../effect-sig.rkt")
+(define (machine-core c f forms)
   (match-define (list* 'machine (? symbol? name) cls) f)
   (define (one h [d #f]) (match (filter (lambda (x) (and (pair? x) (eq? (car x) h))) cls)
                            ['() (or d (fail "machine ~a: no ~a" name h))] [(list x) x] [_ (fail "machine ~a: two ~a" name h)]))
-  (for ([x cls]) (unless (and (pair? x) (memq (car x) '(state selector input reject contracts transition)))
+  (for ([x cls]) (unless (and (pair? x) (memq (car x) '(state selector input reject contracts transition outputs reject-values ports)))
                    (fail "machine ~a: unknown clause ~a" name (short x))))
   (define tys (ctx-tys c))
   (define used '())
@@ -464,6 +514,18 @@
       [(list* 'int (? exact-integer? w) s opts)
        (for/fold ([h (hasheq 'int (hasheq 'bits w 'signed (eq? s 'signed)))]) ([o opts])
          (match o [(list (and k (or 'min 'max)) v) (hash-set h k (int-of v))] [_ (fail "bad int option ~a" (short o))]))]
+      ;; G2S-05b (typed machines, G2-LANGUAGE §1 / G2-DESIGN §1.9 JSON shapes)
+      [(list 'option u) (hasheq 'option (jtype u))]
+      [(list* 'record (? pair? fs))
+       (hasheq 'record (for/list ([x fs]) (match x [(list (? symbol? n) t (and p (or 'always 'nullable 'omittable))) (list (symbol->string n) (jtype t) (symbol->string p))]
+                                             [_ (fail "machine ~a: bad record field ~a" name (short x))])))]
+      [(list 'enum (list 'storage (and st (or 'int 'string))) (list* 'cases (? pair? cs)))
+       (hasheq 'storage (symbol->string st)
+               'enum (for/list ([x cs]) (match x [(list (? symbol? l) (? (if (eq? st 'int) exact-integer? string?) v)) (list (symbol->string l) v)]
+                                          [_ (fail "machine ~a: bad enum case ~a (a ~a spelling)" name (short x) st)])))]
+      [(list* 'enum-open (? pair? ls)) #:when (andmap symbol? ls) (hasheq 'enum_open (map symbol->string ls))]
+      [(list 'date) (hasheq 'date (hasheq))]
+      [(list (and k (or 'datetime 'timestamp)) (list 'fsp (? exact-nonnegative-integer? n))) (hasheq k (hasheq 'fsp n))]
       [_ (fail "machine ~a: no typed-core form for type ~a" name (short ty))]))
   (define (port n ty) (if (eq? ty 'i64) (hasheq 'name (symbol->string n)) (hasheq 'name (symbol->string n) 'type (jtype ty))))
   (define fields
@@ -483,7 +545,33 @@
   (define inputs (match (one 'input '(input)) [(list* 'input ps) (for/list ([p ps]) (match p [(list (? symbol? n) ty) (port n ty)] [_ (fail "bad input ~a" (short p))]))]))
   (define reject (match (one 'reject) [(list 'reject n) (int-of n)] [x (fail "bad reject ~a" (short x))]))
   (define contracts (match (one 'contracts) [(list* 'contracts cs) (for/hasheq ([x cs]) (match x [(list (? symbol? k) v) (values k (int-of v))] [_ (fail "bad contract ~a" (short x))]))]))
+  ;; G2S-05b: output fields, reject values and ports (D§2.1 output.fields, reject_values, effects.ports)
+  (define outs (match (one 'outputs '(outputs)) [(list* 'outputs os) (for/list ([o os]) (match o [(list (? symbol? n) t) (cons n t)] [_ (fail "bad output ~a" (short o))]))]))
+  (define reject-values (match (one 'reject-values '(reject-values))
+                          [(list* 'reject-values rs) (for/hasheq ([x rs]) (match x [(list (? symbol? k) v) #:when (assq k outs) (values k (int-of v))]
+                                                                             [_ (fail "bad reject value ~a" (short x))]))]))
+  (define ports (match (one 'ports '(ports))
+                  [(list 'ports (? symbol? ps) ...)
+                   (if (null? ps) '()
+                       (let ([all (hash-ref ((dynamic-require effect-sig-path 'sir->ports) forms) 'ports)])
+                         (for/list ([p ps]) (or (findf (lambda (h) (equal? (hash-ref h 'name) (symbol->string p))) all)
+                                                (fail "machine ~a: no port ~a" name p)))))]
+                  [x (fail "bad ports ~a" (short x))]))
+  (for* ([p ports] [o (hash-ref p 'ops)] [k '(in out)])   ; a port op's named types enter `types`
+    (define t (hash-ref o k))
+    (when (and (string? t) (hash-ref tys (string->symbol t) #f)) (jtype (string->symbol t))))
+  ;; the port ops that erase to request slots: ((port op in-type m) ...) in declaration order
+  (define slot-ops (for*/list ([p ports] [o (hash-ref p 'ops)] #:when (hash-ref o 'max_per_step #f))
+                     (list (hash-ref p 'name) (hash-ref o 'op) (hash-ref o 'in) (hash-ref o 'max_per_step))))
+  ;; typed: any non-int state, selector or input type, or any output or port; its rows are G2-LANGUAGE
+  ;; surface forms that kir-rules elaborates (typed-surface), not words
+  (define typed? (or (pair? outs) (pair? ports)
+                     (for/or ([t (append (for/list ([fd (cdr (one 'state))]) (match fd [(list* _ (list 'array ty _) _) ty] [_ 'i64]))
+                                         (match (one 'selector) [(list 'selector _ ty) (list ty)] [_ '()])
+                                         (match (one 'input '(input)) [(list* 'input ps) (for/list ([p ps]) (if (pair? p) (cadr p) 'i64))]))])
+                       (not (eq? (car (let ([k (tclass tys t)]) (if (pair? k) k (list k)))) 'int)))))
   (define fnames (for/list ([fd fields]) (string->symbol (hash-ref fd 'name))))
+  (define ftypes (for/hasheq ([fd (cdr (one 'state))]) (match fd [(list* n (list 'array ty _) _) (values n ty)])))
   (define env (for/fold ([e (for/hasheq ([n fnames]) (values n (list '(arr) (symbol->string n))))])
                         ([p (cons selector inputs)])
                 (hash-set e (string->symbol (hash-ref p 'name)) (list I64 (hash-ref p 'name)))))
@@ -492,20 +580,44 @@
       (match-define (list* 'transition (? symbol? tn) tcls) x)
       (define (tone h [d #f]) (match (filter (lambda (y) (and (pair? y) (eq? (car y) h))) tcls)
                                 ['() (or d (fail "transition ~a: no ~a" tn h))] [(list y) y] [_ (fail "transition ~a: two ~a" tn h)]))
-      (for ([y tcls]) (unless (and (pair? y) (memq (car y) '(guard update contract effects))) (fail "transition ~a: unknown clause ~a" tn (short y))))
-      (define guard (match (tone 'guard) [(list 'guard e) (bool1 c env e)]))
+      (for ([y tcls]) (unless (and (pair? y) (memq (car y) '(guard update contract effects out slots))) (fail "transition ~a: unknown clause ~a" tn (short y))))
+      (define (sx e want) (typed-surface c tn env ftypes e want))
+      (define guard (match (tone 'guard) [(list 'guard e) (if typed? (sx e #f) (bool1 c env e))]))
       (define ups (match (tone 'update '(update)) [(list* 'update us) us]))
       (for ([u ups]) (unless (and (list? u) (= (length u) 2) (memq (car u) fnames)) (fail "transition ~a: bad update ~a" tn (short u))))
-      (define cols (for/list ([n fnames]) (match (assq n ups) [#f (symbol->string n)] [(list _ e) (arr1 c env e)])))
+      (define cols (for/list ([n fnames]) (match (assq n ups) [#f (symbol->string n)] [(list _ e) (if typed? (sx e #f) (arr1 c env e))])))
       (define contract (match (tone 'contract) [(list 'contract (? symbol? k)) (symbol->string k)] [y (fail "bad contract ~a" (short y))]))
+      ;; an effect token: a bare symbol names the transaction "tx"; a list of symbols is the token as written
       (define effects (match (tone 'effects '(effects))
                         [(list* 'effects es) (for/list ([y es]) (match y [(? symbol?) (list (symbol->string y) "tx")]
-                                                                     [(list (? symbol? a) (? symbol? b)) (list (symbol->string a) (symbol->string b))]
+                                                                     [(list (? symbol? a) (? symbol? bs) ..1) (map symbol->string (cons a bs))]
                                                                      [_ (fail "bad effect ~a" (short y))]))]))
-      (check-words! (list guard) (list* "get" "set" "sum" kir-word-heads))
-      (check-words! cols (list* "get" "set" "sum" kir-word-heads))
-      (append (list (symbol->string tn) guard) cols (list contract effects))))
-  (define sig (hasheq 'state fields 'selector selector 'input inputs 'output (hasheq 'tag (hasheq 'reject reject)) 'contracts contracts))
+      ;; G2S-05b: one expression per output field, then one array per slot port op (at most m option(in))
+      (define out-es (match (tone 'out '(out))
+                       [(list* 'out os)
+                        (unless (equal? (map (lambda (o) (and (pair? o) (car o))) os) (map car outs))
+                          (fail "transition ~a: (out ...) must give every output field once, in order ~a" tn (map car outs)))
+                        (for/list ([o os] [d outs]) (sx (cadr o) (cdr d)))]))
+      (define slots (match (tone 'slots '(slots))
+                      [(list* 'slots ss)
+                       (for ([x ss]) (unless (match x [(list* (? symbol? p) (? symbol? o) _) (for/or ([so slot-ops]) (equal? (take so 2) (map symbol->string (list p o))))] [_ #f])
+                                       (fail "transition ~a: ~a names no port op with request slots" tn (short x))))
+                       (for/list ([so slot-ops])
+                         (define es (for/first ([x ss] #:when (equal? (map symbol->string (take x 2)) (take so 2))) (cddr x)))
+                         (when (and es (> (length es) (cadddr so))) (fail "transition ~a: more than ~a slots for ~a" tn (cadddr so) (take so 2)))
+                         (for/list ([e (or es '())]) (sx e `(option ,(string->symbol (caddr so))))))]))
+      (unless typed?
+        (check-words! (list guard) (list* "get" "set" "sum" kir-word-heads))
+        (check-words! cols (list* "get" "set" "sum" kir-word-heads)))
+      (append (list (symbol->string tn) guard) cols (list contract effects) out-es slots)))
+  (define output (hash-set* (hasheq 'tag (hasheq 'reject reject))
+                            'fields (for/list ([o outs]) (hasheq 'name (symbol->string (car o)) 'type (jtype (cdr o))))
+                            'reject_values reject-values))
+  (define sig (let ([s (hasheq 'state fields 'selector selector 'input inputs
+                               'output (for/fold ([h output]) ([k '(fields reject_values)] #:when (zero? (length (let ([v (hash-ref h k)]) (if (hash? v) (hash-keys v) v)))))
+                                         (hash-remove h k))
+                               'contracts contracts)])
+                (if (null? ports) s (hash-set s 'effects (hasheq 'ports ports)))))
   (define types (let loop ([todo used] [acc (hasheq)])
                   (cond [(null? todo) acc]
                         [(hash-ref acc (car todo) #f) (loop (cdr todo) acc)]
@@ -615,6 +727,23 @@
                         'transitions '(("t" (">" 2 ("+" "k" 1)) ("set" "xs" "k" ("+" ("get" "xs" "k") 1)) "keep" (("begin" "tx") ("commit" "tx"))))
                         'types (hasheq 'c (hasheq 'int (hasheq 'bits 8 'signed #f) 'max 9))))
   (check-exn #rx"unknown clause" (lambda () (dsl-core (dsl-read "(machine m (state) (zork 1))"))))
+  ;; G2S-05b: a typed machine's rows are surface forms; a record takes its type from the context
+  (define (tm body) (cdar (sir-core-machines (dsl-core (dsl-read (string-append "(type q (int 32 signed (min 0) (max 9)))
+(type md (enum (storage string) (a \"A\") (b \"B\")))
+(type r (record (m md always) (n q always)))
+(machine m (state (xs (array r 2) (diag x))) (selector op) (input (k (int 64 signed (min 0) (max 1)))) (reject -1)
+  (outputs (o (option q))) (reject-values) (contracts (keep 0))
+  (transition t " body "))"))))))
+  (define tm1 (tm "(guard (case (field (get xs k) m) (a true) (else false))) (update (xs (put xs k (record (n 0) (m (enum md b)))))) (contract keep) (out (o (some (get-or none 1))))"))
+  (check-equal? (hash-ref tm1 'transitions)
+                '(("t" ("case" ("field" ("get" "xs" "k") "m") ("a" #t) ("else" #f)) ("set" "xs" "k" ("record" "r" ("enum" "md" "b") 0))
+                       "keep" () ("some" ("get_or" ("none") 1)))))
+  (check-equal? (hash-ref (hash-ref tm1 'signature) 'output) (hasheq 'tag (hasheq 'reject -1) 'fields (list (hasheq 'name "o" 'type (hasheq 'option "q")))))
+  (check-equal? (hash-ref (hash-ref tm1 'types) 'md) (hasheq 'storage "string" 'enum '(("a" "A") ("b" "B"))))
+  (check-exn #rx"needs each field of" (lambda () (tm "(guard true) (update (xs (put xs k (record (n 0))))) (contract keep) (out (o none))")))
+  (check-exn #rx"must give every output field" (lambda () (tm "(guard true) (contract keep)")))
+  (check-exn #rx"names no port op with request slots" (lambda () (tm "(guard true) (contract keep) (out (o none)) (slots (jobs put none))")))
+  (check-exn #rx"unbound name zz" (lambda () (tm "(guard (eq zz 1)) (contract keep) (out (o none))")))
   (check-exn #rx"malformed machine" (lambda () (dsl-core (dsl-read "(machine m (state (xs (array i64 1) (diag x))) (selector s) (reject -1) (contracts) (transition t (guard)))"))))
   (check-equal? (vs "(type w (int 64 signed)) (defn f {i64 --> boolean} N -> (k.fits? N w))")
                 '((covered (("and" ("<=" ("-" ("-" 0 9223372036854775807) 1) "f:0") ("<=" "f:0" 9223372036854775807))))))

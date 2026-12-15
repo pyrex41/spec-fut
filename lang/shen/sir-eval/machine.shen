@@ -137,8 +137,8 @@
   _ [i64 S] -> (k.i64-of-string S)
   Env [add A B] -> (k.add (sir.ev Env A) (sir.ev Env B))
   Env [sub A B] -> (k.sub (sir.ev Env A) (sir.ev Env B))
-  Env [eq A B] -> (k.eq (sir.ev Env A) (sir.ev Env B))
-  Env [ne A B] -> (k.ne (sir.ev Env A) (sir.ev Env B))
+  Env [eq A B] -> (sir.teq (sir.ev Env A) (sir.ev Env B))
+  Env [ne A B] -> (not (sir.teq (sir.ev Env A) (sir.ev Env B)))
   Env [le A B] -> (k.le (sir.ev Env A) (sir.ev Env B))
   Env [lt A B] -> (k.lt (sir.ev Env A) (sir.ev Env B))
   Env [ge A B] -> (k.ge (sir.ev Env A) (sir.ev Env B))
@@ -157,6 +157,11 @@
   Env [ctor some X] -> [some (sir.ev Env X)]
   Env [some-is X V] -> (sir.some-is (sir.ev Env X) (sir.ev Env V))
   Env [k.fits? X Ty] -> (sir.fits? (sir.ev Env X) (sir.int-range Ty))
+  _ [enum _ L] -> L
+  Env [field X F] -> (sir.rfield F (sir.ev Env X))
+  Env [get-or X D] -> (sir.get-or (sir.ev Env X) (sir.ev Env D))
+  Env [record | Fs] -> [rec | (map (/. P [(head P) (sir.ev Env (head (tail P)))]) Fs)]
+  Env [case X | Arms] -> (sir.case Arms (sir.ev Env X) Env)
   Env X -> (sir.lookup X Env) where (symbol? X)
   Env [F | As] -> (sir.call (sir.fn F (value sir.fns)) (map (/. A (sir.ev Env A)) As)) where (symbol? F)
   _ X -> (sir.err "no machine-level meaning for" X))
@@ -180,6 +185,37 @@
 (define sir.sum
   [X] -> X
   [X | Xs] -> (k.add X (sir.sum Xs)))
+
+\\ typed equality: int64 by k.eq, an enum label or boolean by =, an option by its payload, a record
+\\ field by field (by name: a record expression may list its fields in any order)
+(define sir.teq
+  [rec | Fs] [rec | Gs] -> (and (= (length Fs) (length Gs)) (sir.rec-eq Fs Gs))
+  [some X] [some Y] -> (sir.teq X Y)
+  [some _] _ -> false
+  [none] Y -> (= Y [none])
+  X Y -> (= X Y) where (or (symbol? X) (boolean? X))
+  X Y -> (k.eq X Y))
+(define sir.rec-eq
+  [] _ -> true
+  [[F X] | Fs] Gs -> (and (sir.teq X (sir.rfield F [rec | Gs])) (sir.rec-eq Fs Gs)))
+(define sir.rfield
+  F [rec | Ps] -> (sir.rfield-h F Ps)
+  F X -> (sir.err (cn "field " (cn (str F) " of a non-record")) X))
+(define sir.rfield-h
+  F [] -> (sir.err "no record field" F)
+  F [[F V] | _] -> V
+  F [_ | Ps] -> (sir.rfield-h F Ps))
+(define sir.get-or
+  [some X] _ -> X
+  [none] D -> D
+  X _ -> (sir.err "get-or on a non-option" X))
+\\ case: an enum label's arm (L E), an option's (ctor some E) / (ctor none E), else (else E)
+(define sir.case
+  [] V _ -> (sir.err "no case arm for" V)
+  [[ctor some E] | Arms] V Env -> (if (cons? V) (if (= (head V) some) (sir.ev Env E) (sir.case Arms V Env)) (sir.case Arms V Env))
+  [[ctor none E] | Arms] V Env -> (if (= V [none]) (sir.ev Env E) (sir.case Arms V Env))
+  [[else E] | _] _ Env -> (sir.ev Env E)
+  [[L E] | Arms] V Env -> (if (= L V) (sir.ev Env E) (sir.case Arms V Env)))
 
 (define sir.some-is
   [some X] V -> (k.eq X V)
@@ -281,3 +317,208 @@
   [] -> ""
   [B | Bs] -> (cn (n->string B) (sir.string Bs)))
 (define sir.token S -> (k.i64-of-string S))
+
+\\ ---- L1 (G2S-05b): typed machines, typed frames in, typed frames out
+\\ Typed values: an int (and a date's day number, a timestamp's microseconds) as int64; an enum as
+\\ its label; an option as [none] / [some V]; a record as [rec [F V] ...]. Tokens (compiler/lang/
+\\ l1-kstep.rkt writes and prints the same): an int-like value in decimal, an enum as its label, an
+\\ option as none / some + payload, a record as its fields in declaration order; an enum-open selector
+\\ is a label or a decimal code. Type-directed both ways, from the module's (type N D) forms.
+\\ Meaning (the K-IR D-conc reading, kir-interp.rkt k-step and kir-sig's reject frame):
+\\   dispatch  a label selects the transition of that name; a code, the transition with that 0-based
+\\             source index; none -> reject
+\\   fire      guard true -> state updated, tag = index, each (out (F e)) evaluated, each slot port op's
+\\             (slots (P OP e ...)) evaluated and padded with none to max-per-step
+\\   reject    state unchanged, tag = (reject n), an output its (reject-values (F v)) or its canonical
+\\             (all-minimum) value, every slot none
+\\
+\\   (g2s.sir-begin) -l MODULE (sir.l1-run MACHINE "IN" "OUT") -> prints "L1 MACHINE frames=N"
+
+\\ a type to its definition: named types resolved, (newtype T) to T, i64 to (int 64 signed)
+(define sir.tdef
+  i64 -> [int 64 signed]
+  [newtype T] -> (sir.tdef T)
+  T -> (sir.tdef (sir.type-def T (value sir.types))) where (symbol? T)
+  T -> T)
+
+\\ machine: [Fields SelName SelDef Inputs Reject Outs RejectValues SlotOps Transitions]
+\\   Fields [[F Def Len] ...], Inputs/Outs [[N Def] ...], SlotOps [[Port Op Def M] ...] (Def: option of the op's in)
+(define sir.tmachine N ->
+  (let Fs (sir.module-forms)
+       _ (set sir.fns (sir.heads fn Fs))
+       _ (set sir.types (sir.heads type Fs))
+       Ports (sir.heads port Fs)
+       Cls (sir.find-machine N Fs)
+       Sel (tail (sir.one selector Cls fail))
+    [(map (/. F (sir.tfield F)) (tail (sir.one state Cls fail)))
+     (head Sel) (sir.tdef (head (tail Sel)))
+     (map (/. P [(head P) (sir.tdef (head (tail P)))]) (tail (sir.one input Cls [input])))
+     (sir.lit (head (tail (sir.one reject Cls fail))))
+     (map (/. P [(head P) (sir.tdef (head (tail P)))]) (tail (sir.one outputs Cls [outputs])))
+     (tail (sir.one reject-values Cls [reject-values]))
+     (sir.slot-ops (tail (sir.one ports Cls [ports])) Ports)
+     (sir.heads transition Cls)]))
+(define sir.tfield
+  [F [array T N] | _] -> [F (sir.tdef T) N] where (and (symbol? F) (and (integer? N) (> N 0)))
+  X -> (sir.err "bad state field" X))
+(define sir.slot-ops
+  [] _ -> []
+  [P | Ps] Ports -> (append (sir.port-slots P (tail (tail (sir.port-named P Ports)))) (sir.slot-ops Ps Ports)))
+(define sir.port-named
+  P [] -> (sir.err "no port" P)
+  P [[port P | Cs] | _] -> [port P | Cs]
+  P [_ | Ports] -> (sir.port-named P Ports))
+(define sir.port-slots
+  _ [] -> []
+  P [[op Op [in T] _ [max-per-step M]] | Cs] -> [[P Op [option T] M] | (sir.port-slots P Cs)]
+  P [_ | Cs] -> (sir.port-slots P Cs))
+
+\\ ---- typed tokens -> values ([V | Rest])
+(define sir.tread
+  [int | _] [T | Ts] -> [(k.i64-of-string T) | Ts]
+  [date] [T | Ts] -> [(k.i64-of-string T) | Ts]
+  [timestamp _] [T | Ts] -> [(k.i64-of-string T) | Ts]
+  [datetime _] [T | Ts] -> [(k.i64-of-string T) | Ts]
+  [enum [storage _] [cases | Cs]] [T | Ts] -> [(sir.label T Cs) | Ts]
+  [enum [cases | Cs]] [T | Ts] -> [(sir.label T Cs) | Ts]
+  [enum-open | Ls] [T | Ts] -> [(sir.open-label T Ls) | Ts]
+  [option _] ["none" | Ts] -> [[none] | Ts]
+  [option U] ["some" | Ts] -> (sir.some-of (sir.tread (sir.tdef U) Ts))
+  [record | Fs] Ts -> (sir.tread-rec Fs Ts [])
+  D _ -> (sir.err "no typed reading (or no token) for" D))
+(define sir.some-of [V | Ts] -> [[some V] | Ts])
+(define sir.tread-rec
+  [] Ts Acc -> [[rec | (reverse Acc)] | Ts]
+  [[F T | _] | Fs] Ts Acc -> (let R (sir.tread (sir.tdef T) Ts) (sir.tread-rec Fs (tail R) [[F (head R)] | Acc])))
+(define sir.label
+  T [] -> (sir.err "not an enum label" T)
+  T [[L | _] | Cs] -> (if (= (str L) T) L (sir.label T Cs)))
+(define sir.open-label
+  T [] -> (k.i64-of-string T)
+  T [L | Ls] -> (if (= (str L) T) L (sir.open-label T Ls)))
+(define sir.tread-n
+  0 _ Ts -> [[] | Ts]
+  N D Ts -> (let R (sir.tread D Ts) Rs (sir.tread-n (- N 1) D (tail R)) [[(head R) | (head Rs)] | (tail Rs)]))
+
+\\ ---- values -> typed tokens
+(define sir.tprint
+  [int | _] V -> [(k.to-string V)]
+  [date] V -> [(k.to-string V)]
+  [timestamp _] V -> [(k.to-string V)]
+  [datetime _] V -> [(k.to-string V)]
+  [enum | _] V -> [(str V)]
+  [option _] [none] -> ["none"]
+  [option U] [some X] -> ["some" | (sir.tprint (sir.tdef U) X)]
+  [record | Fs] V -> (sir.tprint-rec Fs V)
+  D V -> (sir.err (cn "no typed printing for " (g2s.print-sir D)) V))
+(define sir.tprint-rec
+  [] _ -> []
+  [[F T | _] | Fs] V -> (append (sir.tprint (sir.tdef T) (sir.rfield F V)) (sir.tprint-rec Fs V)))
+
+\\ the canonical (all-minimum) value of a type, for a reject frame's outputs and slots
+(define sir.canon
+  [option _] -> [none]
+  [int | Opts] -> (head (sir.int-range [int | Opts]))
+  [record | Fs] -> [rec | (map (/. F [(head F) (sir.canon (sir.tdef (head (tail F))))]) Fs)]
+  D -> (sir.err "no canonical value for" D))
+
+\\ ---- one typed step: a frame's tokens -> the output tokens
+(define sir.tstep M Toks ->
+  (let Fields (head M)
+       Rest (tail M)
+       St (sir.tread-state Fields Toks [])
+       Sel (sir.tread (head (tail Rest)) (tail St))
+       Ins (sir.tread-ins (head (tail (tail Rest))) (tail Sel) [])
+       _ (if (= (tail Ins) []) ok (sir.err "frame length: tokens left" (tail Ins)))
+       Env (append (sir.zip-cells Fields (head St)) [[(head Rest) (head Sel)] | (head Ins)])
+       Ts (sir.nth9 9 M)
+    (sir.tdispatch M Env (sir.sel-index (head Sel) Ts 0) 0 Ts)))
+(define sir.nth9
+  1 [X | _] -> X
+  N [_ | Xs] -> (sir.nth9 (- N 1) Xs))
+(define sir.tread-state
+  [] Ts Acc -> [(reverse Acc) | Ts]
+  [[_ D N] | Fs] Ts Acc -> (let R (sir.tread-n N D Ts) (sir.tread-state Fs (tail R) [(head R) | Acc])))
+(define sir.tread-ins
+  [] Ts Acc -> [(reverse Acc) | Ts]
+  [[I D] | Is] Ts Acc -> (let R (sir.tread D Ts) (sir.tread-ins Is (tail R) [[I (head R)] | Acc])))
+(define sir.zip-cells
+  [] [] -> []
+  [[F _ _] | Fs] [Cs | Css] -> [[F Cs] | (sir.zip-cells Fs Css)])
+\\ a label -> its transition's source index (none: -1); a code is the index itself
+(define sir.sel-index
+  V _ _ -> V where (integer? V)
+  V [] _ -> -1
+  V [[transition V | _] | _] I -> I
+  V [_ | Ts] I -> (sir.sel-index V Ts (+ I 1)))
+(define sir.tdispatch
+  M Env _ _ [] -> (sir.treject M Env)
+  M Env E I [T | Ts] -> (sir.tfire M Env I T) where (k.eq E I)
+  M Env E I [_ | Ts] -> (sir.tdispatch M Env E (+ I 1) Ts))
+(define sir.tfire M Env I [transition _ | Cls] ->
+  (if (sir.bool (sir.ev Env (head (tail (sir.one guard Cls fail)))))
+      (let Ups (tail (sir.one update Cls [update]))
+           Outs (tail (sir.one out Cls [out]))
+           Slots (tail (sir.one slots Cls [slots]))
+        (append (sir.tcells (head M) Ups Env)
+                [(k.to-string I)]
+                (sir.tout-vals (sir.nth9 6 M) Outs Env)
+                (sir.tslot-vals (sir.nth9 8 M) Slots Env)))
+      (sir.treject M Env)))
+(define sir.treject M Env ->
+  (append (sir.tcells (head M) [] Env)
+          [(k.to-string (sir.nth9 5 M))]
+          (sir.treject-outs (sir.nth9 6 M) (sir.nth9 7 M))
+          (sir.treject-slots (sir.nth9 8 M))))
+(define sir.tcells
+  [] _ _ -> []
+  [[F D N] | Fs] Ups Env -> (append (sir.tprint-all D (sir.new-field F N (sir.up F Ups) Env)) (sir.tcells Fs Ups Env)))
+(define sir.tprint-all
+  _ [] -> []
+  D [V | Vs] -> (append (sir.tprint D V) (sir.tprint-all D Vs)))
+(define sir.tout-vals
+  [] [] _ -> []
+  [[F D] | Os] [[F E] | Es] Env -> (append (sir.tprint D (sir.ev Env E)) (sir.tout-vals Os Es Env))
+  Os Es _ -> (sir.err "out does not match outputs" Es))
+(define sir.tslot-vals
+  [] _ _ -> []
+  [[P Op D M] | Ss] Slots Env -> (append (sir.tprint-all D (sir.pad M (map (/. E (sir.ev Env E)) (sir.slot-es P Op Slots))))
+                                         (sir.tslot-vals Ss Slots Env)))
+\\ the row's (slots (P OP e ...)) expressions of one port op; none given: no slot used
+(define sir.slot-es
+  _ _ [] -> []
+  P Op [[P Op | Es] | _] -> Es
+  P Op [_ | Ss] -> (sir.slot-es P Op Ss))
+(define sir.pad
+  M Vs -> (sir.pad-h (- M (length Vs)) (reverse Vs)) where (>= M (length Vs))
+  _ Vs -> (sir.err "more slots than max-per-step" Vs))
+(define sir.pad-h
+  0 Acc -> (reverse Acc)
+  K Acc -> (sir.pad-h (- K 1) [[none] | Acc]))
+(define sir.treject-outs
+  [] _ -> []
+  [[F D] | Os] Rvs -> (append (sir.tprint D (sir.reject-value F D Rvs)) (sir.treject-outs Os Rvs)))
+(define sir.reject-value
+  _ D [] -> (sir.canon D)
+  F _ [[F V] | _] -> (sir.lit V)
+  F D [_ | Rvs] -> (sir.reject-value F D Rvs))
+(define sir.treject-slots
+  [] -> []
+  [[_ _ D M] | Ss] -> (append (sir.tprint-all D (sir.pad M [])) (sir.treject-slots Ss)))
+
+(define sir.l1-run N In Out ->
+  (let M (sir.tmachine N)
+       Frames (sir.read-frames In)
+       S (open Out out)
+       K (sir.write-tframes M Frames S 0)
+       _ (close S)
+    (do (pr (cn "L1 " (cn (str N) (cn " frames=" (str K)))) (stoutput)) (nl) K)))
+(define sir.write-tframes
+  _ [] _ K -> K
+  M [F | Fs] S K -> (do (pr (sir.tframe M F) S) (pr (n->string 10) S) (sir.write-tframes M Fs S (+ K 1))))
+(define sir.tframe M F ->
+  (trap-error (sir.words (sir.tstep M F))
+              (/. E (cn "ERROR " (sir.one-line (error-to-string E))))))
+(define sir.words
+  [W] -> W
+  [W | Ws] -> (cn W (cn " " (sir.words Ws))))

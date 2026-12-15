@@ -301,6 +301,15 @@
 # reached, emits) equal to compiler/lang/l3-loop.rkt's. Its mutants INV-M6 (no rollback at a
 # response; the row's mutant), INV-M7 (no tenant-param unique check) and INV-M8 (identity counter not
 # advanced) are killed there. INV-M1 (X2) and INV-M2 (X3) cover the query elaboration and claim reading.
+# G2S-05b (RATIFY "Orchestrator ruling: G2S-05's L1 leg", step A): machine.shen (still `checked`, row
+# mutant SM-1) gains typed values and a typed-frame reader; its further differential is L1 (g2s-kx.rkt
+# --suite l1: byte-equal to k-step D-conc on the erased frames, decoded with the elaborator's dec), where
+# SM-1 is also killed and EL-2 (kir-rules enum codes in string order) turns the K-IR leg red.
+# specs/typed-rp.g2s.shen (the L1 fixture typed-rp, shape_typed restricted to reset and peek) is
+# `spec-source`. compiler/lang/l1-kstep.rkt (the K-IR leg: the independent frame encoder, k-step, dec)
+# is `untrusted`: its output is compared, never believed. dsl-read.rkt (checked) gains typed machines
+# (surface rows for kir-rules; suite l1's identity check is a further differential). None is counted
+# in TCB-K or TCB-Q.
 # G2S-04c (G2S-DAG row G2S-04c): no new file is classified. Suite ledger is added to g2s-kx.rkt
 # (support) and its must-fail checks/mutants/LG-1.patch (and LG-2.patch, G2S-04cf) edits specs/ledger.g2s.shen (spec-source,
 # unchanged); dsl-read.rkt's `checked` row gains suite ledger as a further differential.
@@ -553,6 +562,7 @@ checked lang/shen/kernel/forms.shen compiler/lang/g2s-kx.rkt checks/mutants/DF-1
 out lang/shen/kx/prelude.kx.shen
 spec-source specs/c7-shaped.g2s.shen
 spec-source specs/ledger.g2s.shen
+spec-source specs/typed-rp.g2s.shen
 out lang/shen/kx/doc/c5-list.g2s.shen
 out lang/shen/kx/doc/controls.rktd
 out lang/shen/kx/gread/edge.g2s.shen
@@ -700,6 +710,7 @@ untrusted compiler/obligations-report.rkt
 untrusted compiler/harness-gen.rkt
 untrusted compiler/lang/shen-bridge.rkt
 untrusted compiler/lang/l0-kstep.rkt
+untrusted compiler/lang/l1-kstep.rkt
 untrusted compiler/lang/l2-diff.rkt
 untrusted compiler/lang/l3-loop.rkt
 untrusted checks/check-kir-lint.rkt

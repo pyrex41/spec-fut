@@ -91,6 +91,7 @@
 ;;   fail: children after the error name are (name e)             (K9; http-error args)
 ;;   read-one read-page: child 3 is the argument tuple            (K9)
 ;;   on: child 1 is the (sql-err s) pattern                       (K8 DML)
+;;   case: child 1 is the scrutinee, the rest are arms (tag e ...) (K7/K9; L§1: every tag or an else)
 ;;   unique: (group c) (key k) (where p)                          (K11 claim language)
 (define binder-heads '(record values aggs serialize headers keys update assign touch))
 (define unique-clauses '(group key where))
@@ -286,6 +287,8 @@
         [(eq? h 'select) (unless (null? ks) (call-walk (car ks) locals x) (bindings (cdr ks)))]
         [(eq? h 'fail) (unless (null? ks) (each (list (car ks))) (bindings (cdr ks)))]
         [(eq? h 'on) (unless (null? ks) (each (cdr ks)))]
+        ;; case (K7/K9, L§1): child 1 is the scrutinee, the rest are arms (tag e ...) or (else e ...)
+        [(eq? h 'case) (unless (null? ks) (call-walk (car ks) locals x) (bindings (cdr ks)))]
         [(memq h '(read-one read-page))
          (for ([a ks] [i (in-naturals 1)])
            (if (and (= i 3) (list-node? a)) (each (kids a)) (call-walk a locals x)))]
@@ -897,6 +900,9 @@ END-OF-K12
   (check-equal? (codes (body "(insert ins issue (values (a (frobnicate 1))))")) '(unknown-head))
   (check-equal? (codes (body "(read-one r q (frobnicate 1) (or (fail server-error)))")) '() "binding: read-one argument tuple")
   (check-equal? (codes (body "(fail db-rejected (cause s))")) '() "binding: fail arguments")
+  (check-equal? (codes (body "(let k (case m (done 1) (else 0)))")) '() "binding: case arm tags are not calls")
+  (check-equal? (codes (body "(let k (case (frobnicate m) (done 1) (else 0)))")) '(unknown-head) "case: the scrutinee is a call position")
+  (check-equal? (codes (body "(let k (case m (done (frobnicate 1)) (else 0)))")) '(unknown-head) "case: an arm's value is a call position")
   (check-equal? (codes (body "(fail db-rejected (cause (frobnicate s)))")) '(unknown-head))
   (check-equal? (codes (body "(insert i t (values) (on (sql-err s) (fail db-rejected (cause s))))")) '() "binding: the on pattern")
   ;; DML clause spelling (DECIDE orchestrator rulings 2026-12-10, 12-10b, 12-10c): assign/touch children bind columns

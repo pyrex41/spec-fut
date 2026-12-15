@@ -1,12 +1,13 @@
 G2S-05 mutant SM-1: sir-eval evaluates the guard comparison le as k.lt (INTEGRATION 6.5).
 Applied by compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; suite l0 must report the Shen
-leg DIFFERENT while the dsl-read k-step leg stays equal.
---- a/lang/shen/sir-eval/machine.shen	2026-12-11 16:59:59
-+++ b/lang/shen/sir-eval/machine.shen	2026-12-11 16:59:59
+leg DIFFERENT while the dsl-read k-step leg stays equal. G2S-05b: suite l1 must report the Shen leg
+DIFFERENT from both K-IR legs (peek's hold <= 500 at hold = 500). Same edit, regenerated at G2S-05b.
+--- a/lang/shen/sir-eval/machine.shen
++++ b/lang/shen/sir-eval/machine.shen
 @@ -139,7 +139,7 @@
    Env [sub A B] -> (k.sub (sir.ev Env A) (sir.ev Env B))
-   Env [eq A B] -> (k.eq (sir.ev Env A) (sir.ev Env B))
-   Env [ne A B] -> (k.ne (sir.ev Env A) (sir.ev Env B))
+   Env [eq A B] -> (sir.teq (sir.ev Env A) (sir.ev Env B))
+   Env [ne A B] -> (not (sir.teq (sir.ev Env A) (sir.ev Env B)))
 -  Env [le A B] -> (k.le (sir.ev Env A) (sir.ev Env B))
 +  Env [le A B] -> (k.lt (sir.ev Env A) (sir.ev Env B))
    Env [lt A B] -> (k.lt (sir.ev Env A) (sir.ev Env B))

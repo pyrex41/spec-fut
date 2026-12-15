@@ -480,6 +480,18 @@
        (note "(reject n): the output tag's reject value, n < 0 (G2S-04b; a state field also takes (diag D) and (conserved X))"))
   (row machine:contracts contracts machine "K10" "D§2.1" ratified (note "(contracts (C k) ...): the coefficient table"))
   (row transition:contract contract transition "K10" "D§2.1" ratified (note "(contract C): the row's contract column"))
+  ;; G2S-05b: spellings of the signature keys output.fields, reject_values and effects.ports (D§2.1;
+  ;; L§10 "output.fields and effects.ports add output words only when declared") and of a row's output
+  ;; expressions and request-slot arrays (G2-16, D§2.1 / §5.2), as G2S-04b spelt reject and contracts
+  (row machine:outputs outputs machine "K10" "L§10" ratified
+       (note "(outputs (F T) ...): output.fields, O words after the tag; a row then needs (out (F e) ...); spelled outputs because output is a banned raw-Shen head (K13)"))
+  (row machine:reject-values reject-values machine "K10" "D§2.1" ratified
+       (note "(reject-values (F v) ...): output.reject_values, a one-word output's value on reject"))
+  (row machine:ports ports machine "K10" "L§10" ratified
+       (note "(ports P ...): the module's port declarations in effects.ports; an op with max-per-step m erases to m request slots"))
+  (row transition:out out transition "K10" "L§10" ratified (note "(out (F e) ...): one expression per output field"))
+  (row transition:slots slots transition "K10" "D§2.1" ratified
+       (note "(slots (P OP e ...) ...): per port op with max-per-step m, at most m option(in) expressions, padded with none"))
   (row expr:get get expr "K10" "L§10" ratified)
   (row expr:put put expr "K10" "L§10" ratified
        (note "L§10 set, K-IR set; spelled put because set is a banned raw-Shen head (K13)"))
@@ -744,8 +756,11 @@
         stmt:emit emit:phase stmt:fail stmt:respond respond:headers)
   (item L "§10 machines" top:machine machine:state machine:selector machine:input machine:transition
         transition:guard transition:update transition:effects)
+  (item L "§10 output.fields and effects.ports" machine:outputs machine:ports transition:out)
   (item D "§2.1 signature keys output.tag.reject and contracts, and the row contract column" machine:reject
         machine:contracts transition:contract)
+  (item D "§2.1 signature keys output.reject_values and effects slots, the row's request-slot arrays"
+        machine:reject-values transition:slots)
   (item L "§10 get set sum if field record get_or" expr:get expr:put expr:sum expr:if expr:field
         expr:record expr:get-or)
   (item L "§11 example forms: has_permission map row link_header via on_bad"

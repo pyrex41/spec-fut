@@ -1,0 +1,14 @@
+l1noop (G2S-05b, the control of the controls for suite l1): a comment-only change to the L1 part of
+sir-eval (lang/shen/sir-eval/machine.shen). compiler/lang/g2s-kx.rkt --suite mutants runs it against
+suite l1 and is red unless it is NOT KILLED (suite l1 stays GREEN on the patched copy).
+--- a/lang/shen/sir-eval/machine.shen
++++ b/lang/shen/sir-eval/machine.shen
+@@ -445,7 +445,7 @@
+ (define sir.zip-cells
+   [] [] -> []
+   [[F _ _] | Fs] [Cs | Css] -> [[F Cs] | (sir.zip-cells Fs Css)])
+-\\ a label -> its transition's source index (none: -1); a code is the index itself
++\\ a label -> the source index of its transition (none: -1); a code is the index itself
+ (define sir.sel-index
+   V _ _ -> V where (integer? V)
+   V [] _ -> -1

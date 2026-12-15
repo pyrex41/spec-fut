@@ -77,6 +77,11 @@
 ;;             corpora, three legs per machine (see suite-l0): the JSON oracle's corpus equals the
 ;;             golden pins, k-step over dsl-read's typed core equals oracle-expected, and sir-eval
 ;;             (lang/shen/sir-eval/machine.shen) over the Shen reader's S-IR equals it, twice
+;;   l1        (G2S-05b) L1 on the typed fixture typed-rp (shape_typed restricted to reset and peek):
+;;             the DSL spelling specs/typed-rp.g2s.shen and the JSON one (checks/mutant-build.rkt
+;;             shape-spec typed-rp) identical (types, sig, rows, checked clauses), then sir-eval on typed
+;;             frames against k-step D-conc on the erased frames, decoded with the elaborator's dec,
+;;             twice (see suite-l1)
 ;;   l4        (G2S-10) L4 end to end: sir-eval over specs/ledger.g2s.shen against the lowered C worker
 ;;             and Erlang module of ledger and ledger-v2 on the golden-pinned input corpora, byte-equal
 ;;             (see suite-l4); the C7 step machine leg waits for G2S-07
@@ -1072,7 +1077,7 @@
 (define (gread-modules gen)
   (append
    (for/list ([f '("specs/c7-shaped.g2s.shen" "lang/shen/kx/doc/c5-list.g2s.shen" "lang/shen/kx/gread/edge.g2s.shen"
-                   "lang/shen/kx/gread/ledger-core.g2s.shen" "specs/ledger.g2s.shen" "lang/shen/kx/c7-k12.kx.shen" "lang/shen/kx/c5-list.kx.shen" "lang/shen/kx/c5-probe.kx.shen"
+                   "lang/shen/kx/gread/ledger-core.g2s.shen" "specs/ledger.g2s.shen" "specs/typed-rp.g2s.shen" "lang/shen/kx/c7-k12.kx.shen" "lang/shen/kx/c5-list.kx.shen" "lang/shen/kx/c5-probe.kx.shen"
                    "lang/shen/kx/prelude.kx.shen")])
      (cons f (apply R (string-split f "/"))))
    (for/list ([c (cdr (assq 'known (read-labels)))])
@@ -1342,6 +1347,101 @@
             [else (frames-cmp (build-path (cdr d) "oracle-expected") (out 1))]))
     (printf "L0 ~a shen-vs-oracle ~a\n" name sv)
     (unless (equal? sv "equal") (bad! "L0 ~a shen-vs-oracle ~a" name sv)))
+  (reverse problems))
+
+;; ---------------------------------------------------------------- L1 (G2S-05b)
+;; RATIFY.md "Orchestrator ruling: G2S-05's L1 leg (2026-12-15)", step A. The fixture typed-rp, spelt
+;; twice: specs/typed-rp.g2s.shen (the DSL; sir-eval reads it) and checks/mutant-build.rkt shape-spec
+;; typed-rp (the JSON G2-15 fixture; the K-IR leg runs it).
+;;   identity  dsl-read's typed core of machine typed-rp against the JSON spelling: types, signature and
+;;             transition rows equal?, and kir-verify's checked clauses (compiler.rkt checked-ledger)
+;;             equal? -- typed, nothing erased (G2S-04c's condition 1). Non-vacuity: the DSL with one
+;;             token edited (peek's 500 -> 501; reject-values cnt 3 -> 2) must come out DIFFERENT.
+;;   K-IR      compiler/lang/l1-kstep.rkt (seed l1-seed, l1-frames frames plus its boundary frames):
+;;             the typed frames for sir-eval, k-step D-conc on their words made by its own encoder
+;;             (the codec's declaration index; never the elaborator's enc) decoded by the elaborator's
+;;             dec (kir-out), and the control leg whose words the elaborator's enc made (kir-elab-out)
+;;   Shen      sir-eval (machine.shen, sir.l1-run) over the Shen reader's S-IR of the DSL file on the
+;;             typed frames, run twice (G2S-R1; the two outputs identical, no ERROR frame)
+;; Lines: "L1 typed-rp identity ...", "L1 typed-rp shen-vs-kir equal|DIFFERENT ...",
+;; "L1 typed-rp shen-vs-kir-elab-enc equal|DIFFERENT ...". SM-1 makes both comparisons DIFFERENT; EL-2
+;; only the first (it moves the elaborator's codes, enc and dec together).
+(define l1-source "specs/typed-rp.g2s.shen")
+(define l1-seed 42)
+(define l1-frames 2000)
+(define (suite-l1 gen)
+  (define problems '())
+  (define (bad! fmt . a) (set! problems (cons (apply format fmt a) problems)))
+  (define src (R l1-source))
+  (define dir (build-path gen "l1"))
+  (make-directory* dir)
+  (printf "L1 source ~a sha256=~a\n" l1-source (file-sha src))
+  (for ([d (lint-file src)]) (bad! "~a lint: ~a" l1-source d))
+  (define json (build-path dir "typed-rp.json"))
+  (define-values (jok jmsg) (racket-run (R "checks" "mutant-build.rkt") "shape-spec" "typed-rp" json))
+  (unless jok (bad! "L1 mutant-build shape-spec typed-rp: ~a" (tail-lines jmsg 4)))
+  ;; identity
+  (define compiler-fn (lambda (n) (dynamic-require (R "compiler" "compiler.rkt") n)))
+  (define (core-of text) (cdr (or (assq 'typed-rp (sir-core-machines (dsl-core (dsl-read text)))) (error 'l1 "no machine typed-rp"))))
+  (define (try thunk) (with-handlers ([exn:fail? (lambda (e) (list 'error (exn-message e)))]) (thunk)))
+  (define (cmp a b) (if (equal? a b) "equal" "DIFFERENT"))
+  (define (identity core j)
+    (define checked-ledger (compiler-fn 'checked-ledger))
+    (list (cmp (hash-ref core 'types #f) (hash-ref j 'types))
+          (cmp (hash-ref core 'signature #f) (hash-ref j 'signature))
+          (cmp (hash-ref core 'transitions #f) (hash-ref j 'transitions))
+          (cmp (try (lambda () (checked-ledger core))) (try (lambda () (checked-ledger j))))))
+  (define text (file->bytes src))
+  (when jok
+    (define j (call-with-input-file json read-json))
+    (define id (try (lambda () (identity (core-of text) j))))
+    (define line (if (eq? (car id) 'error) (format "ERROR ~a" (cadr id))
+                     (apply format "types=~a sig=~a transitions=~a clauses=~a" id)))
+    (printf "L1 typed-rp identity ~a\n" line)
+    (unless (equal? id '("equal" "equal" "equal" "equal")) (bad! "L1 typed-rp identity ~a" line))
+    (for ([c '(("peek-hold-501" "(le (get-or (field (get slots idx) hold) 0) 500)" "(le (get-or (field (get slots idx) hold) 0) 501)")
+               ("reject-cnt-2" "(reject-values (cnt 3))" "(reject-values (cnt 2))"))])
+      (match-define (list cid from to) c)
+      (define t2 (string->bytes/utf-8 (string-replace (bytes->string/utf-8 text) from to #:all? #f)))
+      (define v (cond [(equal? t2 text) (list "ERROR" "the edit did not apply")]
+                      [else (try (lambda () (identity (core-of t2) j)))]))
+      (define ok (and (not (eq? (car v) 'error)) (member "DIFFERENT" v) #t))
+      (printf "L1 control identity ~a: ~a ~a\n" cid (if ok "DIFFERENT, as required" "NOT CAUGHT") v)
+      (unless ok (bad! "L1 control identity ~a not caught: ~a" cid v))))
+  ;; the K-IR leg
+  (define-values (kok kmsg) (if jok (racket-run (R "compiler" "lang" "l1-kstep.rkt") json dir (number->string l1-seed) (number->string l1-frames))
+                                (values #f "no JSON spelling")))
+  (printf "~a\n" (if kok (string-trim kmsg) (format "L1 typed-rp K-IR leg ERROR ~a" (tail-lines kmsg 4))))
+  (unless kok (bad! "L1 typed-rp K-IR leg failed"))
+  ;; the Shen leg, twice
+  (define props (build-path gen "g2s-sir-props.shen"))
+  (call-with-output-file props #:exists 'truncate (lambda (o) (display (sir-props-text (read-table)) o)))
+  (define (shen-leg k)
+    (call-with-values
+     (lambda ()
+       (run-shen (append (append-map (lambda (f) (list "-l" (path->string (kernel-path f)))) '("int64.shen" "printer.shen" "forms.shen" "sir.shen"))
+                         (list "-l" (path->string (R "lang" "shen" "sir-eval" "machine.shen"))
+                               "-l" (path->string props) "-e" "(g2s.sir-begin)" "-l" (path->string src)
+                               "-e" (format "(sir.l1-run typed-rp ~s ~s)" (path->string (build-path dir "l1-input"))
+                                            (path->string (build-path dir (format "shen-out-~a" k))))))
+                 #:timeout 1200))
+     list))
+  (define legs (if kok (list (shen-leg 1) (shen-leg 2)) '()))
+  (when kok
+    (define-values (v1 v2) (values (car (car legs)) (car (cadr legs))))
+    (define out1 (build-path dir "shen-out-1"))
+    (define errors (if (file-exists? out1) (for/sum ([l (file->lines out1)]) (if (regexp-match? #rx"^ERROR" l) 1 0)) 0))
+    (define shen-state
+      (cond [(not (and (eq? v1 'pass) (eq? v2 'pass)))
+             (format "~a shen legs ~a/~a (G2S-R1)\n~a" (if (memq 'unknown (list v1 v2)) "UNKNOWN" "ERROR") v1 v2
+                     (tail-lines (caddr (if (eq? v1 'pass) (cadr legs) (car legs))) 6))]
+            [(not (equal? (file->bytes out1) (file->bytes (build-path dir "shen-out-2")))) "ERROR the two runs differ"]
+            [(> errors 0) (format "ERROR ~a frames raised in sir-eval" errors)]
+            [else #f]))
+    (for ([leg '(("shen-vs-kir" "kir-out") ("shen-vs-kir-elab-enc" "kir-elab-out"))])
+      (define v (or shen-state (frames-cmp (build-path dir (cadr leg)) out1)))
+      (printf "L1 typed-rp ~a ~a\n" (car leg) v)
+      (unless (equal? v "equal") (bad! "L1 typed-rp ~a ~a" (car leg) v))))
   (reverse problems))
 
 ;; ---------------------------------------------------------------- L2 and DX (G2S-06′a)
@@ -1985,6 +2085,13 @@ ERL
     ("SM-1" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT)" "(?m:^L0 ledger dsl-kstep-vs-oracle equal$)")
     ("EL-1" l0 "(?m:^L0 ledger-v2 dsl-kstep-vs-oracle DIFFERENT)" "(?m:^L0 ledger-v2 shen-vs-oracle equal$)")
     ("M1" l0 "(?m:^L0 ledger shen-vs-oracle DIFFERENT)" "(?m:^L0 ledger golden DIFFERENT)")
+    ;; G2S-05b: L1. SM-1 on the Shen leg (both K-IR legs agree, sir-eval differs); EL-2 on the K-IR leg
+    ;; (the elaborator's codes in string order: the codec-encoded leg differs, the elaborator-encoded
+    ;; control leg stays equal to sir-eval, the two spellings stay identical); l1noop must survive
+    ("SM-1" l1 "(?m:^L1 typed-rp shen-vs-kir DIFFERENT)" "(?m:^L1 typed-rp shen-vs-kir-elab-enc DIFFERENT)")
+    ("EL-2" l1 "(?m:^L1 typed-rp shen-vs-kir DIFFERENT)" "(?m:^L1 typed-rp shen-vs-kir-elab-enc equal$)"
+     "(?m:^L1 typed-rp identity types=equal sig=equal transitions=equal clauses=equal$)")
+    ("l1noop" l1 survive)
     ;; G2S-10: L4. M1 (kir-interp's <= as <) moves kernel.c and the .erl together: both worker legs
     ;; differ from sir-eval. M8 (lower-erl prints le as <) is Erlang only: the erl leg differs, the C
     ;; leg stays equal.
@@ -2083,8 +2190,9 @@ ERL
         ;; is not a kill)
         (define-values (code out) (run-child dir (build-path dir "compiler" "lang" "g2s-kx.rkt") (list "--suite" (symbol->string (cadr m)))))
         (define red (and (regexp-match? #rx"(?m:^g2s-kx: RED)" out)
-                         (for/and ([rx (cddr m)]) (regexp-match? (pregexp rx) out))))
-        (list m (if red 'killed 'survived) out)]))
+                         (for/and ([rx (cddr m)] #:when (string? rx)) (regexp-match? (pregexp rx) out))))
+        ;; a survivor must have finished GREEN (a crash is neither killed nor survived)
+        (list m (cond [red 'killed] [(regexp-match? #rx"(?m:^g2s-kx: GREEN)" out) 'survived] [else 'crashed]) out)]))
    (lambda () (delete-directory/files dir #:must-exist? #f))))
 ;; the serial re-check of kills that saw a wall-clock kill
 (define (recheck-mutants rs)
@@ -2093,19 +2201,23 @@ ERL
         (let ([r2 (run-mutant (car r))]) (list (car r) (cadr r2) (caddr r2) 'rechecked))
         r)))
 (define (run-mutants ms) (recheck-mutants (pool-map (jobs) run-mutant ms)))
+(define (survive-canary? m) (and (memq 'survive (cddr m)) #t))   ; a no-op canary: must NOT be killed
 (define (mutant-problems rs)
   (for/list ([r rs]
              #:unless
              (let ([m (car r)] [st (cadr r)])
                (printf "MUTANT ~a (~a): ~a~a\n" (car m) (cadr m)
-                       (case st [(patch-failed) "PATCH-FAILED"] [(killed) "killed"] [else "SURVIVED"])
+                       (case st [(patch-failed) "PATCH-FAILED"] [(killed) "killed"] [(crashed) "CRASHED"]
+                         [else (if (survive-canary? m) "NOT KILLED (canary, as required)" "SURVIVED")])
                        (if (memq 'rechecked r) " (serial re-check after a wall-clock kill)" ""))
-               (eq? st 'killed)))
-    (format "mutant ~a not killed by suite ~a" (car (car r)) (cadr (car r)))))
+               (eq? st (if (survive-canary? m) 'survived 'killed))))
+    (if (survive-canary? (car r))
+        (format "canary ~a was not NOT KILLED by suite ~a (~a)" (car (car r)) (cadr (car r)) (cadr r))
+        (format "mutant ~a not killed by suite ~a" (car (car r)) (cadr (car r))))))
 
 ;; measured serial seconds per suite (2026-12-13, quiet machine): only the start order uses them
 (define suite-cost
-  '((l2 . 90) (dx . 60) (l3 . 160) (inv . 60) (x1op . 60) (l0 . 131) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (op . 30) (kir . 21) (gread . 17) (doc . 13)
+  '((l2 . 90) (dx . 60) (l3 . 160) (inv . 60) (x1op . 60) (l0 . 131) (l1 . 70) (l4 . 115) (ledger . 72) (kx . 50) (q . 27) (eff . 27) (op . 30) (kir . 21) (gread . 17) (doc . 13)
     (int64 . 9) (sound . 9) (core . 8) (c7 . 6) (printer . 5) (bridge . 5) (text . 4) (version . 3)))
 (define (cost-of s) (cond [(assq s suite-cost) => cdr] [else 30]))
 ;; every suite of `all` (but mutants) as a child, and every mutant, in one pool, costliest first.
@@ -2171,7 +2283,7 @@ ERL
             module-file v (if who (format " rejector=~a" who) "") n)
     (exit (if (eq? v 'pass) 0 1)))
   (define gen (gen-dir!))
-  (define all '(version kx kir q eff op c7 doc int64 text printer sound gread bridge core l0 l4 ledger l2 dx l3 inv x1op mutants))
+  (define all '(version kx kir q eff op c7 doc int64 text printer sound gread bridge core l0 l1 l4 ledger l2 dx l3 inv x1op mutants))
   (define problems
     (if (and (not suite) (> (jobs) 1))
      (run-all-parallel all)
@@ -2194,6 +2306,7 @@ ERL
          [(bridge) (suite-bridge gen)]
          [(core) (suite-core gen)]
          [(l0) (suite-l0 gen)]
+         [(l1) (suite-l1 gen)]
          [(l4) (suite-l4 gen)]
          [(ledger) (suite-ledger gen)]
          [(l2) (suite-l2 gen)]
@@ -2216,6 +2329,12 @@ ERL
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) (number->string (- (expt 2 63))))))
   (check-true (for/or ([c (int64-cases)]) (equal? (cadr c) "RANGE")))
   (check-true (for/or ([c (text-cases)]) (string-contains? (car c) "\U1F600")))
+  ;; G2S-05b: a no-op canary must be NOT KILLED (survived, the suite GREEN); killed or crashed is red
+  (check-equal? (mutant-problems (list (list '("l1noop" l1 survive) 'survived ""))) '())
+  (check-equal? (length (mutant-problems (list (list '("l1noop" l1 survive) 'killed "")))) 1)
+  (check-equal? (length (mutant-problems (list (list '("l1noop" l1 survive) 'crashed "")))) 1)
+  (check-equal? (length (mutant-problems (list (list '("SM-1" l1 "x") 'survived "")))) 1)
+  (check-not-false (assoc "l1noop" mutants))
   (check-equal? (sir->string '(and a "\u00e9" 7)) "(and a (text 233) 7)")
   ;; G2S-03b b-kir, the Shen-free half: kir-sig verdicts on the twin skeleton, the site extraction,
   ;; and suite kir's structure check over lang/shen/kx/kir/twins.rktd (dispositions = kir-sig's sites,

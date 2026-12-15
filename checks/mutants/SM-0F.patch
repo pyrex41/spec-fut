@@ -1,11 +1,15 @@
 G2S-05 mutant SM-0F (the frame half of SM-0): frame tokens are number-parsed by the Shen reader
 (read-from-string) instead of k.i64-of-string, so 9223372036854775807 becomes a float. Applied by
 compiler/lang/g2s-kx.rkt --suite mutants; suite l0 must report the Shen leg DIFFERENT at frame 0 or 1.
---- a/lang/shen/sir-eval/machine.shen	2026-12-11 17:00:01
-+++ b/lang/shen/sir-eval/machine.shen	2026-12-11 17:00:01
-@@ -278,4 +278,4 @@
+Same edit, regenerated at G2S-05b.
+--- a/lang/shen/sir-eval/machine.shen
++++ b/lang/shen/sir-eval/machine.shen
+@@ -316,7 +316,7 @@
  (define sir.string
    [] -> ""
    [B | Bs] -> (cn (n->string B) (sir.string Bs)))
 -(define sir.token S -> (k.i64-of-string S))
 +(define sir.token S -> (head (read-from-string S)))
+ 
+ \\ ---- L1 (G2S-05b): typed machines, typed frames in, typed frames out
+ \\ Typed values: an int (and a date's day number, a timestamp's microseconds) as int64; an enum as
