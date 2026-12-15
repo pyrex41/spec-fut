@@ -1,0 +1,15 @@
+G2S-06′b mutant SM-K1: sir-eval's keyset NULL-tail step flipped (a non-NULL key value read as after a
+NULL when NULL is last; L§8.3, "forward from a non-NULL cursor: ... OR created IS NULL"). Applied by
+compiler/lang/g2s-kx.rkt --suite mutants to a scratch copy; suite l2 must report the pagination
+corpus DIFFERENT (asc_high_fwd: the NULL tail no longer follows a non-NULL cursor).
+--- a/lang/shen/sir-eval/q.shen
++++ b/lang/shen/sir-eval/q.shen
+@@ -435,7 +435,7 @@
+ \\ dispatch on the left value: a NULL is before a value iff NULLs come first, a NULL ties a NULL
+ (define q.before-k
+   null B _ Nf _ Sp As Bs -> (q.before-null B Nf Sp As Bs)
+-  A null _ Nf _ _ _ _ -> (not Nf)                         \\ the NULL-tail step: a value before NULL iff NULL is last
++  A null _ Nf _ _ _ _ -> Nf                               \\ the NULL-tail step: a value before NULL iff NULL is last
+   A B T _ D Sp As Bs -> (q.before-v (q.lt T A B D) A B T Sp As Bs))
+ (define q.before-null
+   null _ Sp As Bs -> (q.before? Sp As Bs)

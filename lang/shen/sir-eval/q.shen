@@ -1,10 +1,11 @@
-\\ sir-eval, queries and DML (G2S-06′a; G2-DAG-PG row G2S-06′a; G2S-DESIGN §0.2; INTEGRATION §6.2 L2).
+\\ sir-eval, queries and DML (G2S-06′a, G2S-06′b; G2-DAG-PG rows G2S-06′a/b; G2S-DESIGN §0.2; INTEGRATION §6.2 L2).
 \\ tcb-report class: checked (a test oracle; no Shen result raises a status). Differential: L2,
 \\ compiler/lang/g2s-kx.rkt --suite l2 (q-interp Q-conc on the q-oracle DB and the NULL, strict,
-\\ contains, lock and transaction corpora, through compiler/lang/l2-diff.rkt). Mutants:
+\\ contains, lock and transaction corpora, and (G2S-06′b) the pagination and aggregate corpora,
+\\ through compiler/lang/l2-diff.rkt). Mutants:
 \\ checks/mutants/SM-3.patch (Kleene: U or F read as F), SM-4.patch (the identity counter rolled
 \\ back with the transaction), SM-5.patch (contains(NULL, p) read as F), and the reverse QM-00
-\\ (q-interp's Kleene AND as OR, caught here).
+\\ (q-interp's Kleene AND as OR, caught here), SM-K1.patch (the keyset NULL-tail step flipped).
 \\
 \\ Input: the S-IR of a module, the datums sir.shen builds (machine.shen's sir.module-forms), and
 \\ the corpus data the harness writes as Shen code (l2.* globals, below). Never printed S-IR read back.
@@ -25,7 +26,16 @@
 \\   distinct  first occurrence by key_c over the tuple (NULL = NULL), shown as the class
 \\             representative: in each collated column the code point least value of the class
 \\   left-join every ON-true pair, then each left row with no ON-true right row, NULL-extended
-\\   group     keyless only (one row), max / min over the live non-NULL values, else NULL
+\\   group     keyless: one row; keyed: one row per key_c class of the keys (NULL = NULL), the
+\\             keys shown as the class representative; count counts rows, count-col / sum / min /
+\\             max read the non-NULL values (sum, min, max NULL when there is none)
+\\   le_c      a collated text by pad-compare over its codec key (the pad unit from the harness),
+\\             an enum by declaration index
+\\   order     ascending keys only (no direction row, NG-3), NULL first unless (nulls-high E);
+\\             a stable merge sort over each row's key tuple
+\\   keyset    the cursor is the decoded one, [cursor after|before V ...] (one value per key; the
+\\             codec is Racket-only), or none for the first page; the rows strictly after it in the
+\\             scan order (the order, reversed for before), then those of rank < limit + probe
 \\   DML       insert / update-present / update-dirty, set-valued SqlErr over every row and column
 \\             (q-interp dml-coerce, dup-key, fk-missing); a failed statement writes nothing; an
 \\             insert draws one identity value per row on every attempt, kept on failure and on
@@ -37,8 +47,10 @@
 \\   lock      a value: 1 when this session holds the key or no other session does, else 0 (busy
 \\             is never SqlErr and aborts nothing); held to the end of the outermost transaction;
 \\             the key is (template id, parameter), the parameter inside the template's range
-\\ Every closure here is a single pass over a finite list (dedupe, in, window, key checks): the
-\\ DSL has no recursive relation, so there is no fixpoint to saturate. Anything q-interp refuses,
+\\ Every evaluation here is deterministic and terminates by construction: dedupe, in, window, the
+\\ key checks, the keyset filter and the cut are single passes over finite lists; grouping is one
+\\ scan per new key; the merge sort recurses on strictly shorter halves (q.front / q.back). The DSL
+\\ has no recursive relation, so there is no fixpoint to saturate. Anything q-interp refuses,
 \\ and every form with no L2 meaning, is an error, never a guess.
 \\ Loaded with (tc -) after int64.shen, printer.shen, forms.shen, sir.shen and machine.shen.
 \\
@@ -49,6 +61,7 @@
 
 \\ ---- corpus data (the harness's data file sets these)
 (set l2.schema [])
+(set l2.pads [])
 (set l2.db [])
 (set l2.counters [])
 (set l2.templates [])
@@ -125,11 +138,32 @@
 (define q.scale N 0 -> N
   N S -> (* 10 (q.scale N (- S 1))))
 
-\\ le_c: int by int64 order, decimal by value, text (any type here) by code points; a collated
-\\ order is not modelled at 06′a (Q-IR orders int only; the collation order is G2S-06′b)
+\\ le_c: a collated text by q-coll's pad-compare over the codec keys (G2S-06′b), an enum by its
+\\ declaration index, int by int64 order, decimal by value, other text by code points
 (define q.le
-  [text C] _ _ -> (q.err "collated order (G2S-06′b) at" [text C])
+  [text C] A B -> (q.coll-le (q.key C A) (q.key C B) (q.pad C))
+  [enum | Ls] A B -> (<= (q.label-index A Ls) (q.label-index B Ls))
   _ A B -> (q.le-v A B))
+\\ pad-compare (q-coll coll-compare): unit by unit; when one side runs out, under PAD it goes on as
+\\ the pad unit P (the weight of U+0020; the keys are trimmed, which pad-compare cannot tell from
+\\ untrimmed), under NO PAD (P = none) a proper prefix sorts first
+(define q.coll-le
+  [] Ys P -> (q.pad-le-r Ys P)
+  [X | Xs] [] P -> (q.pad-le-l [X | Xs] P)
+  [X | Xs] [X | Ys] P -> (q.coll-le Xs Ys P)
+  [X | _] [Y | _] _ -> (< X Y))
+\\ the left side ran out: pad <= the rest of the right side
+(define q.pad-le-r
+  [] _ -> true
+  _ none -> true
+  [Y | Ys] P -> (if (= Y P) (q.pad-le-r Ys P) (< P Y)))
+\\ the right side ran out: the rest of the left side <= pad
+(define q.pad-le-l
+  [] _ -> true
+  _ none -> false
+  [X | Xs] P -> (if (= X P) (q.pad-le-l Xs P) (< X P)))
+(define q.pad C -> (q.assq C (value l2.pads)))
+(define q.label-index [t Cps _] Ls -> (q.index Cps Ls 0))
 (define q.le-v
   [t X _] B -> (q.cp-le X (q.cps-of B))
   [dec N S] B -> (<= N (q.dec-of B S))
@@ -275,6 +309,7 @@
   [option T] -> (q.dsl-type T)
   [text _ _ Coll | _] -> [text Coll]
   [enum [storage int] | _] -> int
+  [cursor | _] -> cursor
   [date] -> text
   [datetime | _] -> text
   [timestamp | _] -> text
@@ -333,6 +368,10 @@
   [select R | Fs] Ps -> (map (/. Row (q.select Fs (append Row Ps))) (q.rel R Ps))
   [distinct R] Ps -> (let Rows (q.rel R Ps) (q.dedupe Rows Rows []))
   [group R [keys] [aggs | As]] Ps -> [(q.group As (map (/. Row (append Row Ps)) (q.rel R Ps)))]
+  [group R [keys | Ks] [aggs | As]] Ps -> (q.groups Ks As (map (/. Row (append Row Ps)) (q.rel R Ps)))
+  [order R | Ks] Ps -> (q.sorted-rows (q.spec Ks) (q.rel R Ps) Ps)
+  [keyset R [order | Ks] [cursor C] [limit L] [probe P]] Ps ->
+    (q.keyset (q.spec Ks) (fst (q.ev C Ps)) (q.count-of L Ps P) (q.rel R Ps) Ps)
   R _ -> (q.err "no L2 meaning for the relation" R))
 (define q.where
   [] _ _ -> []
@@ -384,11 +423,131 @@
   [t X K] [[t Y L] | Vs] -> (if (q.cp-le X Y) (q.cp-min [t X K] Vs) (q.cp-min [t Y L] Vs))
   V [_ | Vs] -> (q.cp-min V Vs))
 
-\\ keyless group: one row; max / min over the live non-NULL values (NULL when there is none)
+\\ ---- order and keyset (G2S-06′b; q-interp order-top, G2-24′, L§8.3). A spec is [[E Nf Desc] ...],
+\\ one per key, Nf true when NULL sorts first: a bare key and (nulls-low E) ascend with NULL first,
+\\ (nulls-high E) ascends with NULL last (no desc row, NG-3: Desc is false). The spec run backwards
+\\ (both flags flipped) is the scan order of a backward page. A row is ordered by its key tuple [[V T] ...], V the key's
+\\ value and T its type, computed once per row.
+(define q.spec
+  [] -> []
+  [[nulls-low E] | Ks] -> [[E true false] | (q.spec Ks)]
+  [[nulls-high E] | Ks] -> [[E false false] | (q.spec Ks)]
+  [E | Ks] -> [[E true false] | (q.spec Ks)])
+(define q.reverse-spec
+  [] -> []
+  [[E Nf D] | Ks] -> [[E (not Nf) (not D)] | (q.reverse-spec Ks)])
+(define q.keyed Spec Rows Ps -> (map (/. Row [(q.key-tuple Spec (append Row Ps)) | Row]) Rows))
+(define q.key-tuple
+  [] _ -> []
+  [[E _ _] | Sp] Env -> (let X (q.ev E Env) [[(fst X) (snd X)] | (q.key-tuple Sp Env)]))
+\\ A strictly before B in Spec (q-interp order-before?): the first key where they differ decides
+(define q.before?
+  [] _ _ -> false
+  [[_ Nf D] | Sp] [[A T] | As] [[B _] | Bs] -> (q.before-k A B T Nf D Sp As Bs))
+\\ dispatch on the left value: a NULL is before a value iff NULLs come first, a NULL ties a NULL
+(define q.before-k
+  null B _ Nf _ Sp As Bs -> (q.before-null B Nf Sp As Bs)
+  A null _ Nf _ _ _ _ -> (not Nf)                         \\ the NULL-tail step: a value before NULL iff NULL is last
+  A B T _ D Sp As Bs -> (q.before-v (q.lt T A B D) A B T Sp As Bs))
+(define q.before-null
+  null _ Sp As Bs -> (q.before? Sp As Bs)
+  _ Nf _ _ _ -> Nf)
+(define q.before-v
+  true _ _ _ _ _ _ -> true
+  false A B T Sp As Bs -> (and (q.key= T A B) (q.before? Sp As Bs)))
+\\ strictly less in the key's direction: not (B <= A) ascending, not (A <= B) descending
+(define q.lt
+  T A B false -> (not (q.le T B A))
+  T A B true -> (not (q.le T A B)))
+\\ a stable merge sort of keyed rows [Keys | Row] (a tie keeps the input order, as q-interp's sort)
+(define q.msort
+  _ [] -> []
+  _ [X] -> [X]
+  Sp Xs -> (q.merge-k Sp (q.msort Sp (q.front Xs Xs)) (q.msort Sp (q.back Xs Xs))))
+\\ the first floor(n/2) elements and the rest (Fast walks two steps per Slow step)
+(define q.front
+  [_ _ | Fast] [S | Slow] -> [S | (q.front Fast Slow)]
+  _ _ -> [])
+(define q.back
+  [_ _ | Fast] [_ | Slow] -> (q.back Fast Slow)
+  _ Slow -> Slow)
+(define q.merge-k
+  _ [] Ys -> Ys
+  _ Xs [] -> Xs
+  Sp [X | Xs] [Y | Ys] -> (if (q.before? Sp (head Y) (head X)) [Y | (q.merge-k Sp [X | Xs] Ys)] [X | (q.merge-k Sp Xs [Y | Ys])]))
+(define q.sorted-rows Spec Rows Ps -> (map (function tail) (q.msort Spec (q.keyed Spec Rows Ps))))
+\\ the cut (q-interp ranked): a row's rank is the number of rows strictly before it, so tied rows
+\\ share one; the rows of rank < Cut, in order. The ranks never fall along the sorted list, so the
+\\ walk stops at the first rank >= Cut
+(define q.cut
+  _ [] _ _ _ _ -> []
+  Sp [X | Xs] Prev N Rank Cut -> (let R (q.rank Sp Prev X N Rank)
+                                   (if (< R Cut) [(tail X) | (q.cut Sp Xs X (+ N 1) R Cut)] [])))
+(define q.rank
+  _ none _ N _ -> N
+  Sp Prev X N Rank -> (if (q.before? Sp (head Prev) (head X)) N Rank))
+\\ limit + probe, a count >= 0 (a NULL or negative limit is refused, as q-interp's)
+(define q.count-of L Ps P -> (q.count-n (fst (q.ev L Ps)) (fst (q.ev P Ps))))
+(define q.count-n
+  N P -> (+ N P) where (and (integer? N) (and (integer? P) (>= N 0)))
+  N _ -> (q.err "limit is not an int >= 0" N))
+\\ keyset: no cursor (none) is the first page; a decoded cursor [cursor after|before V ...] (one value
+\\ per key) keeps the rows strictly after it in the scan order (the order for after, the reversed
+\\ order for before), then the rows of rank < limit + probe in that scan order: a backward page comes
+\\ out nearest the cursor first, probe row last (the page envelope reverses it, G2-34)
+(define q.keyset
+  Spec null Cut Rows Ps -> (q.cut Spec (q.msort Spec (q.keyed Spec Rows Ps)) none 0 0 Cut)
+  Spec [cursor after | Vs] Cut Rows Ps -> (q.keyset-from Spec Vs Cut Rows Ps)
+  Spec [cursor before | Vs] Cut Rows Ps -> (q.keyset-from (q.reverse-spec Spec) Vs Cut Rows Ps)
+  _ C _ _ _ -> (q.err "not a decoded cursor" C))
+(define q.keyset-from Scan Vs Cut Rows Ps ->
+  (let Ks (q.keyed Scan Rows Ps)
+       Cur (q.cursor-tuple Vs Ks)
+    (q.cut Scan (q.msort Scan (q.past Scan Cur Ks)) none 0 0 Cut)))
+\\ the cursor's tuple, each value at its key's type (a NULL on a NOT NULL key is refused at decode,
+\\ ERR-10: here every key is nullable as far as the evaluator knows)
+(define q.cursor-tuple
+  Vs [] -> (map (/. V [V int]) Vs)
+  Vs [[Ks | _] | _] -> (q.cursor-at Vs Ks))
+(define q.cursor-at
+  [] [] -> []
+  [V | Vs] [[_ T] | Ks] -> [[V T] | (q.cursor-at Vs Ks)]
+  Vs _ -> (q.err "a cursor's arity" Vs))
+(define q.past
+  _ _ [] -> []
+  Sp Cur [X | Xs] -> (if (q.before? Sp Cur (head X)) [X | (q.past Sp Cur Xs)] (q.past Sp Cur Xs)))
+
+\\ ---- groups (G2S-06′b; q-interp group, G2-25′). Keyless: one row, even over no rows. Keyed: one row
+\\ per key_c class of the key tuple (NULL = NULL), in first-occurrence order, the key shown as the
+\\ class representative (as distinct) and named by its key expression. count counts the rows;
+\\ count-col, sum, min and max read the non-NULL values only; sum, min and max are NULL when there
+\\ is none
+(define q.groups Ks As Envs -> (q.groups-h Ks As (map (/. Env [(q.group-key Ks Env) | Env]) Envs) []))
+(define q.group-key
+  [] _ -> []
+  [K | Ks] Env -> (let X (q.ev K Env) [[K (fst X) (snd X)] | (q.group-key Ks Env)]))
+\\ Seen: the key tuples already shown
+(define q.groups-h
+  _ _ [] _ -> []
+  Ks As [[Key | Env] | Rest] Seen ->
+    (if (q.any-row= Key Seen)
+        (q.groups-h Ks As Rest Seen)
+        (let Members (q.members Key [[Key | Env] | Rest])
+          [(append (q.rep Key (map (function head) Members)) (q.group As (map (function tail) Members)))
+           | (q.groups-h Ks As Rest [Key | Seen])])))
+(define q.members
+  _ [] -> []
+  Key [[K | Env] | Rest] -> (if (q.row= Key K) [[K | Env] | (q.members Key Rest)] (q.members Key Rest)))
 (define q.group
   [] _ -> []
+  [[F [count]] | As] Envs -> [[F (length Envs) int] | (q.group As Envs)]
+  [[F [count-col E]] | As] Envs -> [[F (q.count-col E Envs 0) int] | (q.group As Envs)]
+  [[F [sum E]] | As] Envs -> [[F (q.agg sum E Envs null) int] | (q.group As Envs)]
   [[F [Agg E]] | As] Envs -> [[F (q.agg Agg E Envs null) (q.agg-type E Envs)] | (q.group As Envs)] where (element? Agg [max min])
-  [A | _] _ -> (q.err "aggregate beyond keyless max / min (G2S-06′b)" A))
+  [A | _] _ -> (q.err "no L2 meaning for the aggregate" A))
+(define q.count-col
+  _ [] N -> N
+  E [Env | Envs] N -> (q.count-col E Envs (if (= (fst (q.ev E Env)) null) N (+ N 1))))
 (define q.agg-type
   _ [] -> int
   E [Env | _] -> (snd (q.ev E Env)))
@@ -398,6 +557,7 @@
 (define q.agg1
   _ null Acc _ -> Acc
   _ V null _ -> V
+  sum V Acc _ -> (k.add Acc V)
   max V Acc T -> (if (q.le T Acc V) V Acc)
   min V Acc T -> (if (q.le T V Acc) V Acc))
 
@@ -417,6 +577,12 @@
        Ps (map (/. D (q.param D Binds)) (tail (sir.one params Fs [params])))
        R (head (tail (sir.one body Fs fail)))
     (map (/. Row (map (/. C (head (tail C))) Row)) (q.rel R Ps))))
+\\ an order-sensitive query (order or keyset at the top) prints each row with its position
+(define q.ordered? N -> (element? (head (head (tail (sir.one body (q.find query N (value q.forms)) fail)))) [order keyset]))
+(define q.rows-out
+  _ [] _ -> []
+  false [Vs | Rows] K -> [(cn "ROW " (q.row-line Vs)) | (q.rows-out false Rows K)]
+  true [Vs | Rows] K -> [(cn "ORD " (cn (str K) (cn " " (q.row-line Vs)))) | (q.rows-out true Rows (+ K 1))])
 (define q.param [P T] Binds -> [P (head (q.assq P Binds)) (q.ptype T)])
 (define q.ptype T -> (q.dsl-type T))
 
@@ -878,7 +1044,7 @@
 
 \\ a query case: [q Name [[P V] ...]]; a tx case: [tx Name [Op ...] [[Template P] ...]]
 (define q.case-lines
-  [q N Binds] -> (map (/. Vs (cn "ROW " (q.row-line Vs))) (q.query-rows N Binds))
+  [q N Binds] -> (q.rows-out (q.ordered? N) (q.query-rows N Binds) 0)
   [tx N Ops Elsewhere] -> (let Cx (map (/. E (q.lock-key (head E) (head (tail E)))) Elsewhere)
                             (q.tx-lines Ops 1 1 (value l2.db0) Cx []))
   C -> (q.err "an L2 case" C))

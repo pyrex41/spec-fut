@@ -1,7 +1,7 @@
 #lang racket/base
-;; l2-diff: the L2 and DX harness (G2S-06′a; G2-DAG-PG row G2S-06′a; INTEGRATION §6.2 L2;
+;; l2-diff: the L2 and DX harness (G2S-06′a, G2S-06′b; G2-DAG-PG rows G2S-06′a/b; INTEGRATION §6.2 L2;
 ;; G2S-DESIGN §2.5 DX). tcb-report class: untrusted. It only translates, runs q-interp and writes
-;; files; g2s-kx.rkt --suite l2 / dx compares, and the mutants SM-3, SM-4, SM-5, QM-00 (L2) and DX-1
+;; files; g2s-kx.rkt --suite l2 / dx compares, and the mutants SM-3, SM-4, SM-5, SM-K1, QM-00 (L2) and DX-1
 ;; check that the comparison can fail in both directions.
 ;;
 ;;   racket compiler/lang/l2-diff.rkt prep OUTDIR
@@ -31,7 +31,7 @@
                   dcol-nullable? dcol-charset dtable-primary dtable-uniques dtable-fks dtable-defaults
                   q-dml q-tx-locks q-identity-sync)
          (only-in "../q-dom.rkt" Q-conc run-q-conc)
-         (only-in "../q-coll.rkt" coll-named coll-width coll-key)
+         (only-in "../q-coll.rkt" coll-named coll-width coll-key coll-pad?)
          "../q-import.rkt"
          "dsl-read.rkt")
 (provide translate-rel)
@@ -97,7 +97,7 @@
       (let loop ([k 1])
         (define cand (if (= k 1) (format "r_~a" base) (format "r~a_~a" k base)))
         (if (member cand used) (loop (add1 k)) cand))))
-(define (translate-rel q schema #:top [top? #t] #:counter [ctr (box 0)])
+(define (translate-rel q schema #:top [top? #t] #:counter [ctr (box 0)] #:cursor [cursor-box (box #f)])
   (define (alias!) (set-box! ctr (add1 (unbox ctr))) (format "a~a" (unbox ctr)))
   (define (go n top?)
     (match n
@@ -140,21 +140,64 @@
        (unless top? (skip! "a distinct below the top has no DSL spelling"))
        (define-values (d env) (go r #t))
        (values `(distinct ,d) env)]
-      [(list (app op 'group) '() '() aggs r)
-       (unless top? (skip! "a group below the top"))
+      ;; G2S-06′b: (group KEYS DEPS AGGS rel) -> (group R (keys K ...) (aggs (F AGG) ...)). The DSL
+      ;; group has no deps clause: a dependent column is written as a further key, the same groups
+      ;; because q-rules fd-group admits only columns the keys determine (a dep's shown value is the
+      ;; row's own, and a key's the class representative: equal under the FD for every corpus case,
+      ;; which L2 checks). After the group, a key or dep is named by its DSL column symbol and an
+      ;; aggregate by its name, so a filter above (HAVING) reads them.
+      [(list (app op 'group) keys deps aggs r)
        (define-values (d env) (go r #f))
-       (values `(group ,d (keys) (aggs ,@(for/list ([a aggs])
-                                            (match a
-                                              [(list nm (list (app op (and f (or 'max 'min))) c))
-                                               (list (string->symbol nm) (list f (lookup env c)))]
-                                              [_ (skip! "an aggregate beyond keyless max / min is G2S-06′b")]))))
-               (for/list ([a aggs]) (cons (car a) #f)))]
-      [(list (app op 'group) _ _ _ _) (skip! "a keyed group is G2S-06′b (aggregates)")]
-      [(list (app op 'group-sum) _ _ _ _) (skip! "group-sum is G2S-06′b (aggregates)")]
+       (define ks (for/list ([c (append keys deps)]) (lookup env c)))
+       (values `(group ,d (keys ,@ks) (aggs ,@(for/list ([a aggs])
+                                               (match a
+                                                 [(list nm (list (app op (and f (or 'max 'min 'sum 'count-col))) c))
+                                                  (list (string->symbol nm) (list f (lookup env c)))]
+                                                 [(list nm (list (app op 'count)))
+                                                  (list (string->symbol nm) (list 'count))]
+                                                 [_ (skip! "an aggregate with no DSL spelling ~s" a)]))))
+               (append (for/list ([c (append keys deps)] [k ks]) (cons c k))
+                       (for/list ([a aggs]) (cons (car a) (string->symbol (car a))))))]
+      ;; (group-sum KEYS COL ALIAS rel) is (group KEYS () ((ALIAS (sum COL))) rel)
+      [(list (app op 'group-sum) keys c alias r)
+       (go (list "group" keys '() (list (list alias (list "sum" c))) r) top?)]
       [(list (app op 'union-all) _ _) (skip! "union-all has no DSL spelling (no rel:union row)")]
       [(list (app op 'fixpoint) _ _ _) (skip! "fixpoint has no DSL spelling (the DSL has no recursive relation)")]
-      [(list (app op (or 'order-by 'limit 'keyset)) _ ...) (skip! "order / limit / keyset is G2S-06′b")]
+      ;; G2S-06′b: order, limit and keyset, at the top only (q-rules order-top). The DSL's keys are
+      ;; ascending only (no direction row, G2S-LANGUAGE §7.4 NG-3): a desc key has no spelling.
+      ;; (order-by KEYS rel) -> (order R K ...); (limit N (order-by KEYS rel)) -> the first page of a
+      ;; keyset with no cursor and no probe, (keyset R (order K ...) (cursor (none)) (limit N) (probe 0));
+      ;; (keyset KEYS (after|before P ...) N PROBE rel) -> (keyset R (order K ...) (cursor kcur) (limit N)
+      ;; (probe PROBE)), kcur the query's one cursor parameter (the decoded cursor: its direction and
+      ;; one value per key, cursor-params below).
+      [(list (app op 'order-by) keys r)
+       (unless top? (skip! "an order below the top"))
+       (no-desc keys)
+       (define-values (d env) (go r #f))
+       (values `(order ,d ,@(order-keys keys env)) env)]
+      [(list (app op 'limit) n (list (app op 'order-by) keys r))
+       (unless top? (skip! "a limit below the top"))
+       (no-desc keys)
+       (define-values (d env) (go r #f))
+       (values `(keyset ,d (order ,@(order-keys keys env)) (cursor (none)) (limit ,(pred n #f)) (probe 0)) env)]
+      [(list (app op 'keyset) keys (list (app op (and side (or 'after 'before))) ps ...) n probe r)
+       (unless top? (skip! "a keyset below the top"))
+       (no-desc keys)
+       (define-values (d env) (go r #f))
+       (define ks (order-keys keys env))
+       (set-box! cursor-box (cons side (for/list ([p ps]) (match p [(list (app op 'param) nm _) (sym nm)]))))
+       (values `(keyset ,d (order ,@ks) (cursor kcur) (limit ,(pred n #f)) (probe ,probe)) env)]
       [_ (skip! "no DSL spelling for ~s" n)]))
+  (define (no-desc keys)
+    (for ([k keys] #:when (match k [(list _ (app op 'desc) _ ...) #t] [_ #f]))
+      (skip! "a desc order key has no spelling (no direction row, G2S-LANGUAGE §7.4 NG-3)")))
+  (define (order-keys keys env)
+    (for/list ([k keys])
+      (match k
+        [(list c (app op 'asc)) (lookup env c)]
+        [(list c (app op 'asc) (app op 'nulls_low)) `(nulls-low ,(lookup env c))]
+        [(list c (app op 'asc) (app op 'nulls_high)) `(nulls-high ,(lookup env c))]
+        [_ (skip! "an order key ~s" k)])))
   (define (lookup env c)
     (define hit (assoc c env))
     (unless (and hit (cdr hit)) (skip! "column ~a after a select" c))
@@ -219,28 +262,68 @@
   (define skips '())
   ;; #:module: the DSL module is given (written by hand, e.g. specs/c7-shaped.g2s.shen) and the Q-IR
   ;; entries are its twins, so nothing is translated; its tables come from the module (l2.schema [])
+  ;; forms: (name dsl-text cursor), cursor #f or (side param ...): a keyset's cursor parameters,
+  ;; which the DSL query takes as its one parameter kcur (a declared cursor type, (option T)); a
+  ;; case binds kcur to the decoded cursor [cursor after|before V ...] (G2S-06′b, l2.* data below)
   (define forms
     (for*/list ([e (if module-path '() entries)]
                 [d (in-value
                     (with-handlers ([skip? (lambda (s) (set! skips (cons (cons (hash-ref e 'name) (skip-reason s)) skips)) #f)])
                       (unless (equal? (hash-ref e 'kind "rel") "rel") (skip! "a datalog query (recursive rules) has no DSL spelling"))
-                      (define-values (d _env) (translate-rel (hash-ref e 'spec) schema))
-                      (dsl `(query ,(string->symbol (hash-ref e 'name))
-                                   (params ,@(for/list ([p (hash-ref e 'params '())])
-                                               (if (hash? p)
-                                                   (list (string->symbol (hash-ref p 'name)) (string->symbol (hash-ref p 'type)))
-                                                   (list (string->symbol (car p)) (string->symbol (cadr p))))))
-                                   (body ,d)))))]
+                      (define cb (box #f))
+                      (define-values (d _env) (translate-rel (hash-ref e 'spec) schema #:cursor cb))
+                      (define name (hash-ref e 'name))
+                      (define cur (unbox cb))
+                      (define ctype (string->symbol (format "~a-cursor" name)))
+                      (define ps (for/list ([p (hash-ref e 'params '())])
+                                   (if (hash? p)
+                                       (list (string->symbol (hash-ref p 'name)) (string->symbol (hash-ref p 'type)))
+                                       (list (string->symbol (car p)) (string->symbol (cadr p))))))
+                      (list
+                       (string-append
+                        (if cur
+                            (string-append
+                             (dsl `(type ,ctype (cursor ,(string->symbol name)
+                                                        (keys ,@(for/list ([p (cdr cur)])
+                                                                  (or (assq (string->symbol p) ps) (skip! "cursor parameter ~a" p))))
+                                                        (scope int))))
+                             "\n")
+                            "")
+                        (dsl `(query ,(string->symbol name)
+                                     (params ,@(for/list ([p ps] #:unless (and cur (member (symbol->string (car p)) (cdr cur)))) p)
+                                             ,@(if cur (list `(kcur (option ,ctype))) '()))
+                                     (body ,d))))
+                       cur)))]
                 #:when d)
       (cons (hash-ref e 'name) d)))
+  (define cursors (for/hash ([f forms]) (values (car f) (caddr f))))
   (define ast (for/hash ([e entries]) (values (hash-ref e 'name) (hash-ref e 'spec #f))))
   (define live (for/list ([c cases] #:when (or module-path (assoc (car c) forms))) c))
+  ;; G2S-06′b: the order-sensitive queries (order-by, limit and keyset at the top) print each row with
+  ;; its position, so the comparison (which sorts lines) sees the order
+  (define (ordered? n) (and (not module-path) (match (hash-ref ast n #f) [(list* (app op (or 'order-by 'limit 'keyset)) _) #t] [_ #f])))
   (define (type-shen t)
     (cond [(type-collation t) (sl "text" (sym (type-collation t)))]
           [(memq t '(int bool)) (sym t)]
+          [(type-enum-labels t) (sl* (cons "enum" (for/list ([l (type-enum-labels t)]) (sl* (map number->string (cps l))))))]
           [else "text"]))
+  ;; per collation: its pad unit (the weight of U+0020, the first unit of key_c(" x")) under PAD,
+  ;; none under NO PAD; sir-eval's collated order is q-coll's pad-compare over the trimmed keys
+  (define (pad-of c)
+    (if (coll-pad? (coll-named c)) (number->string (car (weights c " x"))) "none"))
+  (define (binds c)
+    (define cur (hash-ref cursors (car c) #f))
+    (define ps (cadr c))
+    (define (val p) (qval (caddr p) colls))
+    (if cur
+        (append (for/list ([p ps] #:unless (member (sym (car p)) (cdr cur))) (sl (sym (car p)) (val p)))
+                (list (sl "kcur" (sl* (list* "cursor" (sym (car cur))
+                                             (for/list ([n (cdr cur)]) (val (or (findf (lambda (p) (equal? (sym (car p)) n)) ps)
+                                                                                (error 'l2-diff "~a: no cursor value ~a" (car c) n)))))))))
+        (for/list ([p ps]) (sl (sym (car p)) (val p)))))
   (define data
     (list
+     (format "(set l2.pads ~a)" (sl* (for/list ([c colls]) (format "[~a | ~a]" (sym c) (pad-of c)))))
      (format "(set l2.schema ~a)"
              (if module-path "[]"
              (sl* (for/list ([t (q-schema-tables schema)])
@@ -250,17 +333,19 @@
                     (sl* (cons (q-table-name t) (for/list ([r (hash-ref seed (q-table-name t) '())]) (sl* (for/list ([v r]) (qval v colls)))))))))
      (format "(set l2.cases ~a)"
              (sl* (for/list ([c live])
-                    (sl "q" (car c) (sl* (for/list ([p (cadr c)]) (sl (sym (car p)) (qval (caddr p) colls))))))))))
+                    (sl "q" (car c) (sl* (binds c))))))))
   (define expected
     (append*
      (for/list ([c live] [i (in-naturals)])
+       (define ord? (ordered? (car c)))
        (define rows
          (with-handlers ([exn:fail? (lambda (e) (list (format "ERROR q-interp: ~a" (exn-message e))))])
-           (for/list ([tup (run-q-conc (hash-ref ast (car c)) seed schema (for/hash ([p (cadr c)]) (values (car p) (caddr p))))])
-             (string-append "ROW " (string-join (map show-q tup) "|")))))
+           (for/list ([tup (run-q-conc (hash-ref ast (car c)) seed schema (for/hash ([p (cadr c)]) (values (car p) (caddr p))))]
+                      [k (in-naturals)])
+             (string-append (if ord? (format "ORD ~a " k) "ROW ") (string-join (map show-q tup) "|")))))
        (for/list ([l (append rows '("END"))]) (format "~a ~a" i l)))))
   (values (if module-path (file->string module-path)
-              (string-append "(spec-module l2-" id " (language g2s 1))\n" (string-join (map cdr forms) "\n") "\n"))
+              (string-append "(spec-module l2-" id " (language g2s 1))\n" (string-join (map cadr forms) "\n") "\n"))
           (string-join data "\n")
           expected
           (for/list ([s (reverse skips)]) (format "~a ~a" (car s) (cdr s)))
@@ -470,6 +555,17 @@
    (list "l2supp" (lambda () (query-corpus "l2supp" (R "lang" "shen" "kx" "l2" "q-schema.json") (R "lang" "shen" "kx" "l2" "q-queries.json")
                                            (seed-of (corpus-json (R "lang" "shen" "kx" "l2" "q-corpus.json") 'seed))
                                            (cases-of (corpus-json (R "lang" "shen" "kx" "l2" "q-corpus.json") 'cases)))))
+   ;; G2S-06′b: the pagination corpora (checks/qpage: the 2002-row pages table; its PostgreSQL twin's
+   ;; enum and collated keys) and the aggregate corpus (checks/qagg)
+   (list "qpage" (lambda () (query-corpus "qpage" (R "checks" "qpage" "schema.json") (R "checks" "qpage" "queries.json")
+                                          (seed-of (corpus-json (R "checks" "qpage" "corpus.json") 'seed))
+                                          (cases-of (corpus-json (R "checks" "qpage" "corpus.json") 'cases)))))
+   (list "qpagepg" (lambda () (query-corpus "qpagepg" (R "checks" "qpage" "pg-schema.json") (R "checks" "qpage" "pg-queries.json")
+                                            (seed-of (corpus-json (R "checks" "qpage" "pg-corpus.json") 'seed))
+                                            (cases-of (corpus-json (R "checks" "qpage" "pg-corpus.json") 'cases)))))
+   (list "qagg" (lambda () (query-corpus "qagg" (R "checks" "qagg" "schema.json") (R "checks" "qagg" "queries.json")
+                                         (seed-of (corpus-json (R "checks" "qagg" "corpus.json") 'seed))
+                                         (cases-of (corpus-json (R "checks" "qagg" "corpus.json") 'cases)))))
    (list "c7" (lambda () (query-corpus "c7" (R "lang" "shen" "kx" "l2" "c7-schema.json") (R "lang" "shen" "kx" "l2" "c7-queries.json")
                                        (seed-of (corpus-json (R "lang" "shen" "kx" "l2" "c7-corpus.json") 'seed))
                                        (cases-of (corpus-json (R "lang" "shen" "kx" "l2" "c7-corpus.json") 'cases))

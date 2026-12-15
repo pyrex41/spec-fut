@@ -156,7 +156,9 @@
           "LG-1"
           # G2S-06′a: L2 (suite l2: q.shen's Kleene or, the counter rolled back, contains(NULL) as F; the
           # reverse QM-00 on q-interp.rkt) and DX (suite dx: the defn macro's native add as k.sub)
-          "SM-3" "SM-4" "SM-5" "QM-00" "DX-1" ];
+          "SM-3" "SM-4" "SM-5" "QM-00" "DX-1"
+          # G2S-06′b: L2 over the pagination and aggregate corpora (suite l2: the keyset NULL-tail step flipped)
+          "SM-K1" ];
       # G2S-03b stage b-kir: suite kir's mutants (g2s-decl permissive/strict, kir-sig oracle side).
       # G2-29: the EM must-fail suite (effect-sig.rkt, protocol-rules.rkt), run by kir through
       # checks/check-em-mutants.sh; emnoop is its no-op canary. EM-LP1-rkt is the Racket side of
@@ -226,7 +228,8 @@
         ./checks/qstrict/schema.json ./checks/qstrict/corpus.json ./checks/qlock/corpus.json
         ./checks/qtx/schema.json ./checks/qtx/corpus.json
         ./compiler/q-coll.rkt ./compiler/collation
-      ] ++ core ++ posix ++ ledgerK2 ++ qnull ++ qcoll ++ g2sKxMutants;
+        # G2S-06′b: suite l2 also reads the pagination (checks/qpage) and aggregate (checks/qagg) corpora.
+      ] ++ core ++ posix ++ ledgerK2 ++ qnull ++ qcoll ++ qpage ++ qagg ++ g2sKxMutants;
     in {
       packages = each (system: let p = nixpkgs.legacyPackages.${system}; in {
         # G2S-00: nix build .#shen -> bin/{shen-jit,shen-jit-stlib,thorn-run}, share/shen/kernel.
@@ -408,7 +411,7 @@
         # G2S-06′a: lang/shen/sir-eval/q.shen (checked) and lang/shen/kx/l2/skips.rktd (out) are in the
         # .shen/.rktd fileFilter; compiler/lang/l2-diff.rkt (untrusted) is in the .rkt fileFilter and the
         # raco list; SM-3 (q.shen's row mutant), SM-4, SM-5, QM-00 and DX-1 are in g2sKxMutants. L2 and DX
-        # run in checks.g2s.
+        # run in checks.g2s. G2S-06′b: SM-K1 (q.shen's keyset NULL-tail step) joins g2sKxMutants.
         kir = check "kir-check" (core ++ posix ++ qImport ++ qNiProject ++ qnull ++ qcoll ++ qpage ++ qagg ++ [
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "rkt") ./compiler)
           (nixpkgs.lib.fileset.fileFilter (f: f.hasExt "shen" || f.hasExt "rktd") ./.)

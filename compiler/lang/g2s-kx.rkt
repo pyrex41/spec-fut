@@ -1321,7 +1321,11 @@
 ;; (checks/qnull), contains / collation (checks/qcoll), strict (checks/qstrict), lock (checks/qlock)
 ;; and transaction (checks/qtx) corpora, plus the L2 supplement lang/shen/kx/l2/ (keyless max/min,
 ;; NOT over a NULL contains / Kleene or, a plain left-join; the qtx update cases with a literal touch;
-;; corpus c7: specs/c7-shaped.g2s.shen's own queries against hand-written Q-IR twins).
+;; corpus c7: specs/c7-shaped.g2s.shen's own queries against hand-written Q-IR twins). G2S-06′b adds
+;; the pagination corpora (checks/qpage: order, the first page and keyset over int, enum and collated
+;; keys, NULL first or last) and the aggregate corpus (checks/qagg: keyed groups, count, count-col,
+;; sum, min, max, HAVING). An order-sensitive case prints "ORD <position> <row>" on both sides, so
+;; the sorted comparison still sees the order.
 ;; compiler/lang/l2-diff.rkt (untrusted) translates every Q-IR case with a DSL spelling into a DSL
 ;; module, writes the data and q-interp's expectation; sir-eval runs over the Shen reader's S-IR of
 ;; that module, twice in one process each (G2S-R1), and the two outputs must be byte-identical. Per
@@ -1329,7 +1333,7 @@
 ;; without a DSL spelling are listed and must equal lang/shen/kx/l2/skips.rktd exactly. Lines:
 ;; "L2 <corpus> source sha256=... cases=N skipped=K", "L2 <corpus> shen-vs-q-interp equal|DIFFERENT ...",
 ;; and sir-eval's "L2 cases=N inferences=I" per corpus.
-(define l2-corpora '("qoracle" "qnull" "qcoll" "l2supp" "c7" "qstrict" "l2strict" "qlock" "qtx" "l2tx"))
+(define l2-corpora '("qoracle" "qnull" "qcoll" "l2supp" "qpage" "qpagepg" "qagg" "c7" "qstrict" "l2strict" "qlock" "qtx" "l2tx"))
 (define (l2-facts path)
   (define h (make-hash))
   (for ([l (file->lines path)])
@@ -1696,7 +1700,10 @@ ERL
     ("SM-4" l2 "(?m:^L2 qtx shen-vs-q-interp DIFFERENT)")
     ("SM-5" l2 "(?m:^L2 qcoll shen-vs-q-interp DIFFERENT)")
     ("QM-00" l2 "(?m:^L2 qnull shen-vs-q-interp DIFFERENT)")
-    ("DX-1" dx "(?m:^DX c7 native-vs-sir-eval DIFFERENT)")))
+    ("DX-1" dx "(?m:^DX c7 native-vs-sir-eval DIFFERENT)")
+    ;; G2S-06′b: SM-K1 (the keyset NULL-tail step flipped) is red on the pagination corpus
+    ;; (asc_high_fwd, NULL last, from a non-NULL cursor)
+    ("SM-K1" l2 "(?m:^L2 qpage shen-vs-q-interp DIFFERENT)")))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))

@@ -273,6 +273,9 @@
 # and expectation writer) is `untrusted`: its output is compared, never believed.
 # lang/shen/kx/l2/skips.rktd (the pinned cases without a DSL spelling) is test data (`out`). None is
 # counted in TCB-K or TCB-Q.
+# G2S-06′b (G2-DAG-PG row G2S-06′b): no new file is classified. q.shen (still `checked`, row mutant
+# SM-3) gains order, keyset and aggregates; its L2 differential adds the pagination and aggregate
+# corpora (checks/qpage, checks/qagg) and the further mutant SM-K1 (the keyset NULL-tail step).
 # G2S-04c (G2S-DAG row G2S-04c): no new file is classified. Suite ledger is added to g2s-kx.rkt
 # (support) and its must-fail checks/mutants/LG-1.patch edits specs/ledger.g2s.shen (spec-source,
 # unchanged); dsl-read.rkt's `checked` row gains suite ledger as a further differential.
