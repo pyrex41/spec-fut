@@ -1,0 +1,16 @@
+LG-2 (G2S-04c ruling, condition 2): a one-token edit to a type bound in specs/ledger.g2s.shen.
+Type flag (frozen's cell type, machines ledger and ledger-v2): (max 1) becomes (max 2). It reads,
+lints and verifies; g2s-kx.rkt --suite ledger must report the erased sig DIFFERENT from
+specs/ledger.k2.json (sig-erased keeps min/max), so the sig comparison is not vacuous.
+
+--- a/specs/ledger.g2s.shen
++++ b/specs/ledger.g2s.shen
+@@ -10,7 +10,7 @@
+ (spec-module ledger (language g2s 1))
+ 
+ (type cell (int 64 signed (min 0) (max (i64 "9223372036854775807"))))
+-(type flag (int 64 signed (min 0) (max 1)))
++(type flag (int 64 signed (min 0) (max 2)))
+ 
+ (machine ledger
+   (state (balances (array cell 4) (diag balance) (conserved amount))

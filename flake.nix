@@ -154,6 +154,8 @@
           "SM-1" "SM-0F" "EL-1"
           # G2S-04c: the ledger in the DSL (suite ledger): a one-token guard edit in specs/ledger.g2s.shen
           "LG-1"
+          # G2S-04c ruling, condition 2 (suite ledger): flag's (max 1) as (max 2), red on the erased sig
+          "LG-2"
           # G2S-06′a: L2 (suite l2: q.shen's Kleene or, the counter rolled back, contains(NULL) as F; the
           # reverse QM-00 on q-interp.rkt) and DX (suite dx: the defn macro's native add as k.sub)
           "SM-3" "SM-4" "SM-5" "QM-00" "DX-1"
@@ -780,7 +782,7 @@
         # worker legs red) and M8 (the Erlang leg red, the C leg equal). erlang is on PATH for it.
         # G2S-04c: suite ledger (dsl-read's typed core of specs/ledger.g2s.shen vs ledger.k2.json and
         # ledger-v2.k2.json: erased sig, rows, checked clauses, byte-identical kernel.c/kir_abi.h/.erl/.rir,
-        # the oracle over the core vs the golden pins) and its mutants M1 (through the DSL spec) and LG-1.
+        # the oracle over the core vs the golden pins) and its mutants M1 (through the DSL spec), LG-1 and LG-2.
         g2s = check "g2s-check" g2sKxSrc [ (shenFor p) p.patch p.beam27Packages.erlang ] [] ''
           # Speed (2026-12-13): compile once into a scratch root (the trailing ':' keeps racket's
           # installed roots), so every suite and mutant child reuses rosette's compiled modules.

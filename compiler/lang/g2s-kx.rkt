@@ -1860,9 +1860,12 @@ ERL
 ;; specs/ledger.g2s.shen against the K-IR v2 ledger specs of G2-18. Per machine, from dsl-read's typed
 ;; core (the source sha256 is printed, G2S-R4):
 ;;   core      kir-sig's sig of the core equals that of the .k2.json with the type slots erased (sig-erased,
-;;             as suite core: a Shen type name cannot be spelt `Cell`, the DSL flag is int 64 0..1 where the
-;;             .k2 says int 8 unsigned 0..1, and dsl-read gives the selector no enum_open type; kir-sig
-;;             erases both sides to the same bounds), the transition rows are equal? and kir-verify's
+;;             as suite core: the spec spells its types `cell`/`flag` where the .k2 says `Cell`/`Flag`
+;;             (lint and dsl-read accept `(type Cell ...)`; whether the Shen reader and typecheck do is
+;;             untested), the DSL flag is int 64 0..1 where the .k2 says int 8 unsigned 0..1, and
+;;             dsl-read gives the selector no enum_open type; kir-sig erases both sides to the same
+;;             bounds, so the sig is identical under that erasure only, per RATIFY's G2S-04c ruling;
+;;             min/max stay compared, LG-2 below), the transition rows are equal? and kir-verify's
 ;;             checked clauses (compiler.rkt checked-ledger) are equal?
 ;;   artefact  compile-ledger of both, with specs/ledger-policy.rkt's rules as check-ledger.sh does:
 ;;             kernel.c, kir_abi.h, <mod>.erl and <mod>.rir byte-identical
@@ -1992,6 +1995,10 @@ ERL
     ;; core comparison
     ("M1" ledger "(?m:^LEDGER ledger golden DIFFERENT)" "(?m:^LEDGER ledger-v2 golden DIFFERENT)")
     ("LG-1" ledger "(?m:^LEDGER ledger core vs specs/ledger.k2.json sig=equal transitions=DIFFERENT clauses=DIFFERENT$)")
+    ;; RATIFY G2S-04c ruling, condition 2: LG-2 (flag's (max 1) as (max 2) in specs/ledger.g2s.shen) is
+    ;; red on the erased sig of both machines, so that comparison is not vacuous
+    ("LG-2" ledger "(?m:^LEDGER ledger core vs specs/ledger.k2.json sig=DIFFERENT transitions=equal clauses=equal$)"
+            "(?m:^LEDGER ledger-v2 core vs specs/ledger-v2.k2.json sig=DIFFERENT transitions=equal clauses=equal$)")
     ;; G2S-06′a: L2 and DX. SM-3 (sir-eval's Kleene or drops U: U or F read as F) is red on the L2
     ;; supplement (or_null_not, NOT over an or with a NULL cell; checks/qnull has no NOT over an or);
     ;; SM-4 (the identity counter rolled back with the transaction) on the transaction corpus;

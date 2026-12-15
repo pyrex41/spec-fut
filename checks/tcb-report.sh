@@ -302,7 +302,7 @@
 # response; the row's mutant), INV-M7 (no tenant-param unique check) and INV-M8 (identity counter not
 # advanced) are killed there. INV-M1 (X2) and INV-M2 (X3) cover the query elaboration and claim reading.
 # G2S-04c (G2S-DAG row G2S-04c): no new file is classified. Suite ledger is added to g2s-kx.rkt
-# (support) and its must-fail checks/mutants/LG-1.patch edits specs/ledger.g2s.shen (spec-source,
+# (support) and its must-fail checks/mutants/LG-1.patch (and LG-2.patch, G2S-04cf) edits specs/ledger.g2s.shen (spec-source,
 # unchanged); dsl-read.rkt's `checked` row gains suite ledger as a further differential.
 # G2-20 (G2-DAG row G2-20, Critic C14, C18): 3VL and nullable columns. Trusted-q growth is in
 # q-interp.rkt (the Kleene connectives, NULL lifting, `in`, is-null/not-null, left-join),
