@@ -330,7 +330,9 @@
                                             (hash-set (hash-remove (hash-remove f 'min) 'max) 'type t))
                                    'selector (hash-set (hash-ref sg 'selector) 'type (symbol->string sel-type)))))
 
-;; G2-15: the typed shape variant.
+;; G2-15: the typed shape variant. G2S-07 (the K-IR emit-token <-> request-slot link, effect-sig's
+;; slot-link): a row whose jobs.put slots can be some carries its (emit jobs put in_tx) tokens.
+(define effects-jobs (append effects '(("sql-begin" "s") ("emit" "jobs" "put" "in_tx") ("emit" "jobs" "put" "in_tx") ("sql-commit" "s"))))
 (define typed-shape-spec
   (let* ([slot '("get" "slots" "idx")]
          [mode `("field" ,slot "mode")])
@@ -370,7 +372,7 @@
                  `("set" "slots" "idx" ("record" "Slot" ("enum" "Mode" "busy") ("patch_or" "qty" 0) ("none")))
                  '("set" "seen" "idx" ("some" "day"))
                  '("set" "extra" "idx" ("some" ("record" "Inner" ("patch_or" "qty" 0) ("enum" "Mode" "busy"))))
-                 '("set" "last" 0 "now") "keep" effects
+                 '("set" "last" 0 "now") "keep" effects-jobs
                  '("some" ("patch_or" "qty" 0)) '("patch_or" "qty" 0)
                  '(("some" ("record" "Inner" ("patch_or" "qty" 0) ("enum" "Mode" "busy")))))
            (list "hold" `("and" ("=" ,mode ("enum" "Mode" "busy")) ("=" "who" ("lit" "Name" "admin")) ("<=" ("lit" "When" "2000-01-01 00:00:00") "at"))
@@ -379,12 +381,12 @@
                  `("field" ,slot "hold") `("field" ,slot "qty") '())
            (list "reset" `("case" ,mode ("done" #t) ("else" #f))
                  `("set" "slots" "idx" ("record" "Slot" ("enum" "Mode" "idle") 0 ("none")))
-                 '("set" "seen" "idx" ("none")) '("set" "extra" "idx" ("none")) "last" "keep" effects
+                 '("set" "seen" "idx" ("none")) '("set" "extra" "idx" ("none")) "last" "keep" effects-jobs
                  '("none") 0 '(("none") ("some" ("record" "Inner" 0 ("enum" "Mode" "idle")))))
            (list "peek" `("and" ("!=" ("get" "seen" "idx") ("get" "seen" 0))
                                 ("<=" ("get_or" ("field" ,slot "hold") 0) 500)
                                 ("case" ("get" "extra" "idx") ("some" #t) ("none" #f)))
-                 "slots" "seen" '("set" "extra" "idx" ("none")) "last" "keep" effects
+                 "slots" "seen" '("set" "extra" "idx" ("none")) "last" "keep" effects-jobs
                  '("none") 1 '(("get" "extra" "idx")))))))
 
 ;; ---- Width (G1-14) -------------------------------------------------------------
