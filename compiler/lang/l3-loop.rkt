@@ -36,6 +36,7 @@
          (only-in "../q-coll.rkt" coll-named coll-width coll-key)
          (only-in "l2-diff.rkt" dml-schema text-val shen-int sl sl* show-text)
          "dsl-read.rkt" "op-elab.rkt" (only-in "g2s-decl.rkt" read-shen-forms bracket? bracket-items)
+         (only-in "inv-x1.rkt" cview x3-line x3-invariants)
          (only-in "../diagnostics.rkt" exn:diagnostic? exn:diagnostic-payload)
          (only-in "../effect-sig.rkt" sir->ports) (only-in "../protocol-rules.rkt" check-protocol))
 (provide run-case l3-cases)
@@ -56,8 +57,18 @@
   (define src (file->string c7-path))
   (match v
     ["as-is" src]
-    ["dev-4224" (apply-deviation src 'dev-4224)]
-    [_ (error 'l3-loop "variant as-is | dev-4224")]))
+    [(or "dev-4224" "dev-4228-fix") (apply-deviation src (string->symbol v))]
+    [_ (error 'l3-loop "variant as-is | dev-4224 | dev-4228-fix")]))
+;; G2S-08′ X3: the (about ...) of the invariants each variant's cases are read against (none for dev-4224)
+(define (variant-about v)
+  (match v
+    ["as-is" '(op c7-create-issue)]
+    ["dev-4228-fix" '(op c7-create-issue (deviation dev-4228-fix))]
+    [_ #f]))
+(define x3-about (make-parameter #f))
+;; a replayed X1 model brings its own seeded database (G2S-08′); else the fixture's
+(define case-db0 (make-parameter #f))
+(define (the-db0) (or (case-db0) (db0)))
 ;; a deviation's (replace OLD NEW) forms, applied as forms to its op (K11: OLD occurs once)
 (define (apply-deviation src dev)
   (define forms (read-shen-forms (string->bytes/utf-8 src)))
@@ -71,6 +82,7 @@
           f)))
   ;; printed back through dsl-read's printer conventions: forms only, comments dropped
   (string-join (for/list ([f out]) (form->text f)) "\n"))
+(define (form->shen x) (if (pair? x) (sl* (map form->shen x)) (format "~a" x)))
 (define (form->text x)
   (cond [(pair? x) (string-append "(" (string-join (map form->text x) " ") ")")]
         [(null? x) "()"]
@@ -130,7 +142,7 @@
 (define (bind s x v) (struct-copy st s [env (cons (cons x v) (st-env s))]))
 
 (define (run-case m c)
-  (match-define (list name dry fail lock inputs answers) c)
+  (match-define (list* name dry fail lock inputs answers _) c)
   (define op-cs (cddr (md-op m)))
   (define (lookup s x)
     (define str (symbol->string x))
@@ -336,7 +348,7 @@
       [_ (refuse "WHERE ~s" p)]))
   ;; ---- the pipeline, then the body
   (define pipeline (or (clause 'pipeline op-cs) '()))
-  (define s0 (st (for/list ([i inputs]) (cons (car i) (cadr i))) (db0) '() '() '() 0))
+  (define s0 (st (for/list ([i inputs]) (cons (car i) (cadr i))) (the-db0) '() '() '() 0))
   (define result
     (with-handlers ([refuse-exn? (lambda (e) (list 'refused (refuse-exn-msg e)))])
       (let pipe ([ps pipeline] [s s0])
@@ -365,11 +377,50 @@
                   [(list 'error e args) (format "RESP error ~a~a" e (string-append* (for/list ([a args]) (string-append " " (sir->string a)))))]
                   [(list 'errors e argss) (format "RESP error ~a~a" e (string-append* (for/list ([as argss]) (string-append " |" (string-append* (for/list ([a as]) (string-append " " (sir->string a))))))))]
                   [(list 'abort) "RESP abort"]))
-     (values (append (reverse (st-lines s3)) (list rl) (dump (st-db s3)) (list "END"))
+     ;; X3 (G2S-08′): the invariants about this variant's op, read by inv-x1's claim-holds over this run
+     (define x3
+       (if (x3-about)
+           (let ([v (concrete-view m resp s (st-db s3) (reverse (st-events s)) enum-code call-fmt)])
+             (for/list ([inv (x3-invariants (md-forms m) (x3-about))]) (x3-line inv v)))
+           '()))
+     (values (append (reverse (st-lines s3)) (list rl) (dump (st-db s3)) x3 (list "END"))
              (reverse (cons (list 'respond resp) (st-events s)))
              (list resp (st-db s3)))]))
 
 ;; the database with the identity counters of `from` kept (a rollback keeps the draw, G2-39′)
+;; the concrete claim view of one run (G2S-08′ X3): the op's final locals, the pre (seed) and post rows,
+;; text equality under the fixture collation's codec key, the response, the reached statements
+(define (concrete-view m resp s post events enum-code call-fmt)
+  (define errs (for/hash ([f (md-forms m)] #:when (and (pair? f) (eq? (car f) 'http-error))) (values (cadr f) (car (clause 'status (cddr f))))))
+  (define-values (status etag)
+    (match resp
+      [(list 'status n _) (values n 'none)]
+      [(list 'error e _) (values (hash-ref errs e) e)]
+      [(list 'errors e _) (values (hash-ref errs e) e)]
+      [(list 'abort) (values 0 'none)]))
+  (define (lookup x)
+    (define parts (string-split (symbol->string x) "." #:trim? #f))
+    (define v (cond [(assq (string->symbol (car parts)) (st-env s)) => cdr] [else (refuse "unbound ~a" x)]))
+    (for/fold ([v v]) ([f (cdr parts)])
+      (match v [(cons 'rec fs) (cond [(assq (string->symbol f) fs) => cdr] [else (refuse "no field ~a" f)])] [_ (refuse "field of a non-record ~a" x)])))
+  (define (rows t which)
+    (define tb (or (for/first ([tb (dschema)] #:when (equal? (dtable-name tb) (symbol->string t))) tb) (refuse "no table ~a" t)))
+    (define names (for/list ([c (dtable-cols tb)]) (string->symbol (dcol-name c))))
+    (for/list ([r (hash-ref (if (eq? which 'pre) (the-db0) post) (dtable-name tb) '())]) (cons #t (map cons names r))))
+  (cview lookup rows
+         (lambda (t c a b) (if (and (string? a) (string? b)) (text=? a b) (equal? a b)))
+         (lambda (f vs) (call-fmt (hash-ref (md-fmts m) f) vs))
+         (lambda (str) str)
+         status (lambda (e) (equal? e etag))
+         (lambda (k) (for/or ([e events])
+                       (match* (k e)
+                         [((cons kd v) (list 'dml kd2 _ v2 _)) (and (eq? kd kd2) (eq? v v2))]
+                         [((cons 'emit p) (list 'emit p2 _ _)) (eq? p p2)]
+                         [(_ _) #f])))
+         (lambda (p) #f) (lambda (p) #f)
+         (md-types m)
+         (for/hash ([f (md-forms m)] #:when (and (pair? f) (eq? (car f) 'qfn))) (values (cadr f) f))
+         enum-code))
 (define (keep-counters from db)
   (for/fold ([d db]) ([(k v) (in-hash from)] #:when (pair? k)) (hash-set d k v)))
 (define (dump db)
@@ -536,12 +587,19 @@
         [(string? v) (text-val v (list (coll)))]
         [else (error 'l3-loop "unsupported value ~s" v)]))
 (define (shen-case c)
-  (match-define (list name dry fail lock inputs answers) c)
-  (sl (format "~s" name) (number->string dry)
-      (match fail [#f "none"] [(list 'pipe st e) (sl "pipe" (sym st) (sym e))] [(list 'port x) (sl "port" (sym x))])
-      (shen-val lock)
-      (sl* (for/list ([i inputs]) (sl (sym (car i)) (shen-val (cadr i)))))
-      (sl* (for/list ([a answers]) (sl (sym (car a)) (shen-val (cadr a)))))))
+  (match-define (list* name dry fail lock inputs answers db) c)
+  (apply sl (format "~s" name) (number->string dry)
+         (match fail [#f "none"] [(list 'pipe st e) (sl "pipe" (sym st) (sym e))] [(list 'port x) (sl "port" (sym x))])
+         (shen-val lock)
+         (sl* (for/list ([i inputs]) (sl (sym (car i)) (shen-val (cadr i)))))
+         (sl* (for/list ([a answers]) (sl (sym (car a)) (shen-val (cadr a)))))
+         (if (pair? db) (list (db-shen (car db))) '())))
+;; a seeded database [Tables Counters] as Shen data
+(define (db-shen db)
+  (sl (sl* (for/list ([tb (dschema)])
+             (sl* (cons (dtable-name tb) (for/list ([r (hash-ref db (dtable-name tb) '())]) (sl* (map shen-val r)))))))
+      (sl* (for/list ([tb (dschema)] #:when (hash-has-key? db (cons 'identity (dtable-name tb))))
+             (format "[~a | ~a]" (dtable-name tb) (shen-int (hash-ref db (cons 'identity (dtable-name tb)))))))))
 (define (dtype-shen t)
   (match t
     [(list 'int b u) (sl "int" (number->string b) (if u "true" "false"))]
@@ -562,11 +620,8 @@
                        (sl* (for/list ([uq (dtable-uniques* tb)]) (sl* (cons (car uq) (cdr uq)))))
                        (sl* (for/list ([f (dtable-fks* tb)]) (sl (car f) (sl* (cadr f)) (caddr f) (sl* (cadddr f)))))
                        (sl* (for/list ([d (dtable-defaults* tb)]) (sl (car d) "identity")))))))
-    (format "(set l3.db0 ~a)"
-            (sl (sl* (for/list ([tb (dschema)])
-                       (sl* (cons (dtable-name tb) (for/list ([r (hash-ref (db0) (dtable-name tb) '())]) (sl* (map shen-val r)))))))
-                (sl* (for/list ([tb (dschema)] #:when (hash-has-key? (db0) (cons 'identity (dtable-name tb))))
-                       (format "[~a | ~a]" (dtable-name tb) (shen-int (hash-ref (db0) (cons 'identity (dtable-name tb)))))))))
+    (format "(set l3.db0 ~a)" (db-shen (db0)))
+    (format "(set l3.x3-about ~a)" (if (x3-about) (form->shen (x3-about)) "none"))
     (format "(set l3.literals ~a)" (sl* (for/list ([s literals]) (sl (format "~s" s) (shen-val s)))))
     (format "(set l3.cases ~a)" (sl* (map shen-case cases))))
    "\n"))
@@ -577,6 +632,8 @@
 
 ;; ---------------------------------------------------------------- prep
 (define (prep out variant)
+  (parameterize ([x3-about (variant-about variant)]) (prep* out variant)))
+(define (prep* out variant)
   (make-directory* out)
   (define text (variant-text variant))
   (define m (load-module text))
@@ -590,7 +647,7 @@
   (define all-lines
     (append*
      (for/list ([c cases] [i (in-naturals)])
-       (define-values (lines events out) (run-case m c))
+       (define-values (lines events out) (parameterize ([case-db0 (and (= (length c) 7) (list-ref c 6))]) (run-case m c)))
        (hash-set! outcomes (car c) out)
        (when (pair? events)
          (define w (walk-machine (md-forms m) events (cadr c)))
@@ -634,6 +691,61 @@
         [else (for ([b (reverse bad)]) (printf "L3-MACHINE MISMATCH ~a\n" b)) (exit 1)]))
 (define (sha256-hex bs) (bytes->hex-string (sha256-bytes bs)))
 
+;; ---------------------------------------------------------------- replay (G2S-08′, §4.4 item 3)
+;; Each witness model inv-x1 decoded (the as-is entries of OBLIGATIONS.json, tenant -) becomes one L3
+;; case with its own seeded database: integer, boolean and NULL values as the model has them; a text
+;; value is the string literal the model gives the same encoding, else "t<encoding>" (so equal
+;; encodings stay equal strings, and the model's replay constraints made every key comparison of the
+;; run raw); the clock answer is a fixed instant (only today-of reads it). Writes OUTDIR as prep does,
+;; with the as-is module and X3 about the as-is op, and prints "REPLAY-CASE <case> <invariant> <hole>".
+(define (replay out obligations)
+  (make-directory* out)
+  (define text (variant-text "as-is"))
+  (define m (load-module text))
+  (define j (call-with-input-file obligations read-json))
+  (define cases
+    (for*/list ([e (hash-ref j 'obligations)]
+                #:when (and (equal? (hash-ref e 'kind #f) "as-is") (equal? (hash-ref e 'tenant #f) "-")
+                            (equal? (hash-ref e 'variant #f) "as-is"))
+                [w (hash-ref e 'witnesses '())]
+                #:when (hash? (hash-ref w 'model #f)))
+      (model-case (format "replay-~a-~a" (hash-ref e 'id) (hash-ref w 'hole)) (hash-ref w 'model) m)))
+  (parameterize ([x3-about (variant-about "as-is")])
+    (with-output-to-file (build-path out "l3.g2s.shen") #:exists 'truncate (lambda () (write-string text)))
+    (with-output-to-file (build-path out "l3.data.shen") #:exists 'truncate
+      (lambda () (write-string (data-text cases (remove-duplicates (string-literals (md-op m))))) (newline)))
+    (define lines
+      (append*
+       (for/list ([c cases] [i (in-naturals)])
+         (define-values (ls _ev _o) (parameterize ([case-db0 (list-ref c 6)]) (run-case m c)))
+         (for/list ([l ls]) (format "~a ~a" i l)))))
+    (with-output-to-file (build-path out "l3.expected") #:exists 'truncate (lambda () (for ([l lines]) (displayln l))))
+    (with-output-to-file (build-path out "l3.names") #:exists 'truncate (lambda () (for ([c cases]) (printf "~a ~a\n" (car c) (cadr c))))))
+  (for ([c cases]) (printf "REPLAY-CASE ~a\n" (car c)))
+  (printf "REPLAY-CORPUS cases=~a module-sha256=~a\n" (length cases) (sha256-hex (string->bytes/utf-8 text))))
+(define (model-case name model m)
+  (define lits (for/hash ([(k v) (in-hash (hash-ref model 'lits))]) (values v (symbol->string k))))
+  (define (txt v) (cond [(eq? v 'null) 'null] [(hash-ref lits v #f)] [else (format "t~a" v)]))
+  (define vars (hash-ref model 'vars))
+  (define (var x) (let ([kv (hash-ref vars x (lambda () (refuse "replay: the model has no ~a" x)))])
+                    (match kv
+                      [(list "text" v) (txt v)]
+                      [(list "instant" _) "2026-01-01T00:00:00Z"]
+                      [(list "lock" (list n v)) (if (eq? n #t) 'null v)]
+                      [(list _ v) v])))
+  (define pre (hash-ref model 'pre))
+  (define db
+    (q-identity-sync
+     (dschema)
+     (for/hash ([tb (dschema)])
+       (values (dtable-name tb)
+               (for/list ([r (hash-ref pre (string->symbol (dtable-name tb)) '())])
+                 (for/list ([c (dtable-cols tb)] [v r])
+                   (if (memq (car (dcol-type c)) '(text date)) (txt v) v)))))))
+  (define inputs (for/list ([x '(project_id description status priority lessons_learned)]) (list x (var x))))
+  (define answers (for/list ([x (map car (base-answers))]) (list x (var x))))
+  (list name (if (eq? (var 'dry) #t) 1 0) #f (var 'got) (sorted inputs) (sorted answers) db))
+
 ;; ---------------------------------------------------------------- vendor
 (define (vendor issues manifest out)
   (define bs (file->bytes issues))
@@ -668,5 +780,6 @@
                 #:args (mode . rest)
                 (case mode
                   [("prep") (prep (path->complete-path (car rest)) (if (pair? (cdr rest)) (cadr rest) "as-is"))]
+                  [("replay") (replay (path->complete-path (car rest)) (cadr rest))]
                   [("vendor") (apply vendor rest)]
                   [else (error 'l3-loop "mode prep | vendor")])))

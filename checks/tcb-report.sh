@@ -285,6 +285,15 @@
 # not replayed) is test data (`out`). The emit-token <-> request-slot link on K-IR rows (RATIFY W5) is
 # in effect-sig.rkt (support, 0): kir-verify.rkt is unchanged, so TCB-K is unchanged. op-elab.rkt
 # (support) gains the K8 err-phase rule. None is counted in TCB-K or TCB-Q.
+# G2S-08′ (G2S-DAG row G2S-08, G2-DAG-PG row G2S-08′): compiler/lang/inv-x1.rkt (the invariants'
+# elaboration from dsl-read's S-IR: queries to Q-IR, the op run symbolically under q-interp's Q-sym, the
+# claim reading, obligations through legacy-cite's citation and evidence) is `checked`: its
+# differentials are g2s-kx.rkt --suite inv (X2: the elaborated Q-IR equals the L2-validated twins;
+# INV-M1 is killed there) and --suite l3 (X3: its claim reading equals inv.shen's on every L3 pre/post
+# pair), its mutant checks/mutants/INV-M2.patch (implies read as and). lang/shen/sir-eval/inv.shen (the
+# Shen reading of the claims) is `checked`: differential X3, mutant INV-S1. lang/shen/kx/inv/*.rktd (the
+# verdict table and the tenant-param index fact) are test data (`out`). legacy-cite.rkt (checked)
+# exports its evidence function, no other change. None is counted in TCB-K or TCB-Q.
 # G2S-04c (G2S-DAG row G2S-04c): no new file is classified. Suite ledger is added to g2s-kx.rkt
 # (support) and its must-fail checks/mutants/LG-1.patch edits specs/ledger.g2s.shen (spec-source,
 # unchanged); dsl-read.rkt's `checked` row gains suite ledger as a further differential.
@@ -506,6 +515,8 @@ checked lang/shen/kernel/sir.shen compiler/lang/g2s-kx.rkt checks/mutants/RD-2.p
 checked lang/shen/sir-eval/machine.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-1.patch
 checked lang/shen/sir-eval/q.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-3.patch
 checked lang/shen/sir-eval/op.shen compiler/lang/g2s-kx.rkt checks/mutants/SM-6.patch
+checked lang/shen/sir-eval/inv.shen compiler/lang/g2s-kx.rkt checks/mutants/INV-S1.patch
+checked compiler/lang/inv-x1.rkt compiler/lang/g2s-kx.rkt checks/mutants/INV-M2.patch
 checked compiler/q-import.rkt checks/check-q-import.sh checks/mutants/QI-1.patch
 checked compiler/q-render.rkt checks/check-postgres.sh checks/mutants/QM-10p.patch
 checked compiler/legacy.rkt checks/check-postgres.sh checks/mutants/QM-12.patch
@@ -541,6 +552,8 @@ out lang/shen/kx/gread/edge.g2s.shen
 out lang/shen/kx/gread/ledger-core.g2s.shen
 out lang/shen/kx/l2/skips.rktd
 out lang/shen/kx/l3/skips.rktd
+out lang/shen/kx/inv/expected.rktd
+out lang/shen/kx/inv/c7-facts.rktd
 out lang/shen/kx/c7-k12.kx.shen
 out lang/shen/kx/c5-list.kx.shen
 out lang/shen/kx/c5-probe.kx.shen

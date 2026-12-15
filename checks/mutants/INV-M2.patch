@@ -1,0 +1,13 @@
+INV-M2 (G2S-08′, must-fail INV-M2, a claim-translation mutant): inv-x1's claim reading takes
+`implies` as `and`. Caught by X3 (g2s-kx --suite l3: its X3 lines differ from inv.shen's).
+--- a/compiler/lang/inv-x1.rkt	2026-12-15 04:49:20
++++ b/compiler/lang/inv-x1.rkt	2026-12-15 04:49:20
+@@ -863,7 +863,7 @@
+       [(list 'and xs ...) (let loop ([xs xs] [acc '()]) (if (null? xs) (apply && acc) (let ([b (prop rv locals (car xs))]) (if (concrete-false? b) #f (loop (cdr xs) (cons b acc))))))]
+       [(list 'or xs ...) (let loop ([xs xs] [acc '()]) (if (null? xs) (apply || acc) (let ([b (prop rv locals (car xs))]) (if (concrete-true? b) #t (loop (cdr xs) (cons b acc))))))]
+       [(list 'not x) (! (prop rv locals x))]
+-      [(list 'implies a b) (let ([x (prop rv locals a)]) (if (concrete-false? x) #t (=> x (prop rv locals b))))]
++      [(list 'implies a b) (&& (prop rv locals a) (prop rv locals b))]
+       [(list 'true? x) (car (p3 rv locals x))]
+       [(list 'false? x) (cdr (p3 rv locals x))]
+       [(list 'unknown? x) (let ([r (p3 rv locals x)]) (&& (! (car r)) (! (cdr r))))]

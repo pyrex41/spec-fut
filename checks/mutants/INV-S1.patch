@@ -1,0 +1,13 @@
+INV-S1 (G2S-08′, inv.shen's checked-row mutant): sir-eval's claim reading takes `implies` as `and`.
+Caught by X3 (g2s-kx --suite l3).
+--- a/lang/shen/sir-eval/inv.shen
++++ b/lang/shen/sir-eval/inv.shen
+@@ -95,7 +95,7 @@
+   [and | Ps] Cx -> (inv.all Ps Cx)
+   [or | Ps] Cx -> (inv.any Ps Cx)
+   [not P] Cx -> (not (inv.prop P Cx))
+-  [implies A B] Cx -> (inv.implies (inv.prop A Cx) B Cx)
++  [implies A B] Cx -> (and (inv.prop A Cx) (inv.prop B Cx))
+   [true? E] Cx -> (= tt (q.pr E (inv.env Cx)))
+   [false? E] Cx -> (= ff (q.pr E (inv.env Cx)))
+   [unknown? E] Cx -> (= uu (q.pr E (inv.env Cx)))

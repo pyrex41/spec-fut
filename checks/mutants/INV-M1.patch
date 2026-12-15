@@ -1,0 +1,14 @@
+INV-M1 (G2S-08′, G2S-DAG G2S-08 must-fail INV-M1): inv-x1's query elaboration drops `state = active`
+from q-max-pseq-visible. Caught by X2 (g2s-kx --suite inv: the elaborated Q-IR differs from the
+L2-validated twin). Per the G2S-DESIGN Recheck (C16) n3 stays EXPECTED-FAIL under it: X2 is the leg.
+--- a/compiler/lang/inv-x1.rkt	2026-12-15 04:49:20
++++ b/compiler/lang/inv-x1.rkt	2026-12-15 04:49:20
+@@ -160,7 +160,7 @@
+         [(? exact-integer? n) n]
+         [(? symbol? x) (ref x)]
+         [(list 'enum t c) (enum-code m t c)]
+-        [(list (and o (or 'and 'or)) xs ...) (fold (symbol->string o) (map go xs))]
++        [(list (and o (or 'and 'or)) xs ...) (fold (symbol->string o) (map go (if (eq? name 'q-max-pseq-visible) (remove '(= i.state (enum row-state active)) xs) xs)))]
+         [(list 'not x) (list "not" (go x))]
+         [(list (and o (or '= '!= '< '<= '> '>= 'contains)) a b) (list (symbol->string o) (go a) (go b))]
+         [(list (and o (or 'is-null 'not-null)) a) (list (symbol->string o) (go a))]

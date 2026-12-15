@@ -395,15 +395,20 @@
                                   (q.assq-or T Tables []))
                              (op.dump-rows Ts Tables)))
 
-\\ a case [Name Dry Fail Lock Inputs Answers] -> its lines
-(define op.case-lines [_ Dry Fail Lock Inputs Answers] ->
+\\ a case [Name Dry Fail Lock Inputs Answers] -> its lines; G2S-08′: a case may carry its own seeded
+\\ database [Name Dry Fail Lock Inputs Answers Db] (a replayed X1 model), and after the post-state
+\\ come the X3 lines of inv.shen (inv.x3-lines, none unless l3.x3-about names an op)
+(define op.case-lines
+  [N Dry Fail Lock Inputs Answers Db] -> (do (set l3.db0 Db) (op.case-lines [N Dry Fail Lock Inputs Answers]))
+  [_ Dry Fail Lock Inputs Answers] ->
   (let Op (head (op.forms-of op))
        Cs (tail (tail Op))
        C [Dry Fail Lock Answers false false]
        St0 [Inputs (value l3.db0) [] [] 0]
        R (op.pipe (q.clause pipeline Cs) St0 C (q.clause body Cs))
        St (op.close (head (tail R)))
-    (append (reverse (head (tail (tail (tail St))))) [(op.resp-line (head R)) | (op.dump (op.db St))] ["END"])))
+    (append (reverse (head (tail (tail (tail St)))))
+            [(op.resp-line (head R)) | (append (op.dump (op.db St)) (inv.x3-lines (head R) St))] ["END"])))
 (define op.case-out C ->
   (trap-error (op.case-lines C) (/. E [(cn "ERROR " (sir.one-line (error-to-string E)))])))
 (define op.run-cases

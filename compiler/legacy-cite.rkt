@@ -53,7 +53,7 @@
          (only-in "q-dom.rkt" make-Q-sym)
          (only-in "q-core.rkt" infer-q-schema normalize-params query-referenced-tables)
          "legacy.rkt")
-(provide (struct-out obl) load-obligations premise-expr verify-under cite-obligation
+(provide (struct-out obl) load-obligations premise-expr verify-under cite-obligation evidence
          cite-all dataset-sha256 check-obligation-entry levels)
 
 (current-bitwidth #f)
