@@ -879,11 +879,27 @@
       [else (set! problems (cons (format "eff ~a: the hand token program ~s is not one op-elab elaborates: ~s" name toks progs) problems))]))
   (values (reverse problems) compared (reverse skipped)))
 
+;; eff-not-elaborated (RATIFY "Orchestrator rulings after W5", owner G2S-07): the eff cases op-elab
+;; cannot elaborate (effect-sig's port-record rules or op-elab reject before any program exists) are
+;; pinned exactly, and every other case is compared: compared = total - pinned. A new eff case that
+;; op-elab cannot elaborate, or a pinned one it now elaborates, is red until this list is re-ruled.
+(define eff-not-elaborated-pinned
+  '(noport-fail noop-fail sp-notx-fail em08-fail kind-missing-fail kind-bad-fail em03-fail em09-fail
+    guard-post-fail em10-fail k-sync-missing k-em03-unused))
+(define (eff-entry-count eL) (+ (length (cdr (assq 'cases eL))) (length (cdr (assq 'known eL)))))
+(define (eff-not-elaborated-problems eL compared skipped)
+  (append
+   (if (equal? skipped eff-not-elaborated-pinned) '()
+       (list (format "eff-not-elaborated: op-elab skipped ~s, pinned ~s (missing ~s, extra ~s)" skipped eff-not-elaborated-pinned
+                     (remove* skipped eff-not-elaborated-pinned) (remove* eff-not-elaborated-pinned skipped))))
+   (if (= compared (- (eff-entry-count eL) (length eff-not-elaborated-pinned))) '()
+       (list (format "eff-not-elaborated: compared ~a, want total ~a - pinned ~a" compared (eff-entry-count eL) (length eff-not-elaborated-pinned))))))
+
 (define (suite-op gen)
   (define L (read-op-twins))
   (define-values (eps ecmp eskip) (eff-tokens-vs-op-elab (read-eff-twins)))
   (printf "KXO eff-tokens compared=~a not-elaborated=~a ~a\n" ecmp (length eskip) eskip)
-  (define problems (append (op-twin-structure L) eps))
+  (define problems (append (op-twin-structure L) eps (eff-not-elaborated-problems (read-eff-twins) ecmp eskip)))
   (define (bad! fmt . xs) (set! problems (append problems (list (apply format fmt xs)))))
   (define prelude (cadr (assq 'prelude L)))
   (define (shen-of name text)
@@ -1947,7 +1963,11 @@ ERL
   (check-equal? (length (filter (lambda (x) (equal? x '("scope" "~a: unbound name ~a"))) (op-sites))) 1)
   (let-values ([(ps n k) (eff-tokens-vs-op-elab (read-eff-twins))])
     (check-equal? ps '())
-    (check-true (>= n 20) (format "eff hand token programs compared with op-elab: ~a (not elaborated ~a)" n k)))
+    (check-true (>= n 20) (format "eff hand token programs compared with op-elab: ~a (not elaborated ~a)" n k))
+    ;; the pinned eff-not-elaborated set (RATIFY W5 ruling): exact, and compared = total - pinned
+    (check-equal? (eff-not-elaborated-problems (read-eff-twins) n k) '())
+    (check-true (pair? (eff-not-elaborated-problems (read-eff-twins) n (cdr k))) "a pinned name op-elab now elaborates is red")
+    (check-true (pair? (eff-not-elaborated-problems (read-eff-twins) (sub1 n) k)) "compared != total - pinned is red"))
   (let* ([set-case (lambda (L name f) (map (lambda (e) (if (eq? (car e) 'cases) (cons 'cases (map (lambda (c) (if (eq? (car c) name) (f c) c)) (cdr e))) e)) L))]
          [L2 (set-case oL 'lockout-fail (lambda (c) (list-set c 4 (string-replace (list-ref c 4) "(lock got lk p) (tx" "(tx (lock got lk p)"))))]
          [L3 (map (lambda (e) (if (eq? (car e) 'dispositions) (cons 'dispositions (cddr e)) e)) oL)]
