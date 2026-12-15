@@ -155,8 +155,9 @@
   (sum-text-fail fail sum-int g2s.q.qx
    "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys i.seq_num) (aggs (s (sum i.code))))) (result (record)) (cardinality many))"
    (group-sum ("seq_num") "code" "s" (scan "issue")) (("p" "int")))
-  ;; G2-25': group with aggregates (q-core / q-interp group): the whole-table (keys) form and a
-  ;; nullable sum, both Q-IR-narrower under group-sum (k-group-nokeys, k-sum-nullable), type here
+  ;; G2-25': group with aggregates (q-core / q-interp group), the Q-IR form the DSL group lowers to
+  ;; (l2-diff): the whole-table (keys) form and a nullable sum both type here (group-sum, which has no
+  ;; DSL counterpart, refuses them; RATIFY 2026-12-15 b-q ruling)
   (agg-pass pass agg-int
    "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys) (aggs (n (count)) (c (count-col i.pseq)) (s (sum i.pseq)) (m (max i.seq_num))))) (result (record)) (cardinality one))"
    (group () () (("n" (count)) ("c" (count-col "pseq")) ("s" (sum "pseq")) ("m" (max "seq_num"))) (scan "issue")) (("p" "int")))
@@ -183,18 +184,11 @@
    "(query qx (db tenant) (params (p uid)) (body (where (from issue i) (< i.code i.code))) (result (record)) (cardinality many))"
    (filter (< "code" "code") (scan "issue")) (("p" "int"))
    "Q-IR orders int only; the DSL orders text within one collation (q-coll, G2-22a/G2-24). Q-IR narrower")
-  (k-sum-nullable pass sum-int
-   "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys i.code) (aggs (s (sum i.pseq))))) (result (record)) (cardinality many))"
-   (group-sum ("code") "pseq" "s" (scan "issue")) (("p" "int"))
-   "Q-IR group-sum needs an int NOT NULL column; SQL SUM over a nullable column is defined (NULL-skipping). Q-IR narrower (aggregates, G2-25)")
-  (k-group-nokeys pass group-keys
-   "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys) (aggs (s (sum i.seq_num))))) (result (record)) (cardinality one))"
-   (group-sum () "seq_num" "s" (scan "issue")) (("p" "int"))
-   "Q-IR group-sum needs a key; the DSL's whole-table aggregate (keys) is used by c7-shaped's MAX queries. Q-IR narrower (G2-25)")
-  (k-group-dupkeys pass group-dupkeys
+  ;; an output-naming difference, over Q-IR group (the DSL group's target)
+  (k-group-dupkeys pass agg-dup
    "(query qx (db tenant) (params (p uid)) (body (group (from issue i) (keys i.code i.code) (aggs (s (sum i.seq_num))))) (result (record)) (cardinality many))"
-   (group-sum ("code" "code") "seq_num" "s" (scan "issue")) (("p" "int"))
-   "GROUP BY a, a is legal SQL; q-core refuses a repeated key name. Q-IR narrower (G2-25)")
+   (group ("code" "code") () (("s" (sum "seq_num"))) (scan "issue")) (("p" "int"))
+   "GROUP BY a, a is legal SQL and the DSL admits it (keys are expressions); Q-IR group names its output columns by key, so a repeated key is a duplicate output name. Q-IR narrower")
   ;; the DSL is stricter: a query declares its database, Q-IR has none
   (k-db-declared reject pass
    "(query qx (db tenant) (params (p uid)) (body (from client c)) (result (record)) (cardinality many))"
@@ -235,9 +229,9 @@
   (project-empty "schema-check" "q-core: project requires non-empty column list: ~s" twin)
   (project-dup "schema-check" "q-core: duplicate projected column names: ~s" twin)
   (join-bool "schema-check" "q-core: join predicate must be bool: ~s" twin)
-  (group-keys "schema-check" "q-core: group-sum requires non-empty list of key column names: ~s" no-schema "the DSL admits (keys) with no key; Q-IR narrower, known divergence k-group-nokeys")
+  (group-keys "schema-check" "q-core: group-sum requires non-empty list of key column names: ~s" no-schema "group-sum has no DSL counterpart: the DSL group lowers to Q-IR group (l2-diff), where (keys) types (agg-pass)")
   (group-shape "schema-check" "q-core: invalid group-sum sum-col/alias: ~s" no-schema "Q-IR names: the DSL aggregate is (name (sum E)) over an expression")
-  (group-dupkeys "schema-check" "q-core: duplicate group-sum key columns: ~s" no-schema "GROUP BY a repeated key is legal SQL and the DSL admits it; Q-IR narrower, known divergence k-group-dupkeys")
+  (group-dupkeys "schema-check" "q-core: duplicate group-sum key columns: ~s" no-schema "group-sum has no DSL counterpart: the DSL group lowers to Q-IR group (l2-diff), where a repeated key is rejected at agg-dup (known divergence k-group-dupkeys)")
   (group-alias "schema-check" "q-core: group-sum alias ~a collides with key columns" no-schema "Q-IR output naming: DSL keys are expressions, not output names")
   (sum-int "schema-check" "q-core: group-sum sum column ~a must have type int and be NOT NULL" twin)
   (union-arity "schema-check" "q-core: union-all arity mismatch (~a vs ~a)" no-schema "the DSL has no union-all form (DSL-KERNEL K8)")
@@ -249,7 +243,7 @@
   (enum-agg "enum-agg-order" "~a over the enum column ~a (MySQL compares an enum aggregate by label, ORDER BY by index)" no-schema "G2-25': the q twins' prelude derives no enum (q-type); the Shen ban on min/max over mysql-enum is labels.rktd QM-36 (kx cases qm36-fail / qm36-pass); pinned by QM-36 in q-rules")
   (agg-shape "schema-check" "q-core: group expects key and dependent column names and aggregates (alias (count) | (count-col|sum|min|max col)): ~s" no-schema "G2-25': Q-IR AST shape; the DSL's aggs clause is typed by the kernel (terms.shen aggs)")
   (agg-int "schema-check" "q-core: aggregate ~a expects an int column (min/max: or an enum): ~s" twin)
-  (agg-dup "schema-check" "q-core: duplicate group output column names: ~s" no-schema "G2-25': Q-IR output naming: DSL keys are expressions, not output names")
+  (agg-dup "schema-check" "q-core: duplicate group output column names: ~s" no-schema "G2-25': Q-IR output naming: DSL keys are expressions, not output names; a repeated DSL key is known divergence k-group-dupkeys")
   (group-concat "schema-check" "q-core: group-concat is unsupported (aggregate as a JSON array, or in the app): ~s" no-schema "G2-25' (G2-DAG-PG row G2-25', E-13): GROUP_CONCAT is dropped; the DSL's group-concat is later (g2s-constructs) and has no kernel rule")
   (offset-literal "no-offset-literal" "datetime literal with a UTC offset ~s" no-schema "G2-24': Q-IR reads a string as a column name and has no datetime literal; the Shen leg has no offset literal (DSL-KERNEL static bans); pinned by QM-26 in q-rules")
   (keyset-lemma "keyset-lemma" "the rendered successor predicate differs from the keyset meaning: ~a" no-schema "G2-24': a property of q-render's lowering, not of a query; every admitted shape is proved in the q-rules unit (arity 1-3), and QM-20a-d make it fire")

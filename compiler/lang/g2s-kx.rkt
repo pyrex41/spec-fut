@@ -2246,9 +2246,15 @@ ERL
          [L2 (map (lambda (e) (if (eq? (car e) 'cases)
                                    (cons 'cases (map (lambda (c) (if (eq? (car c) 'isnull-nn-fail) (list-set c 5 '(filter (is-null "pseq") (scan "issue"))) c)) cs))
                                    e)) qL)]
-         [L3 (map (lambda (e) (if (eq? (car e) 'dispositions) (cons 'dispositions (cddr e)) e)) qL)])
+         [L3 (map (lambda (e) (if (eq? (car e) 'dispositions) (cons 'dispositions (cddr e)) e)) qL)]
+         ;; RATIFY 2026-12-15 b-q ruling, condition 1: k-group-dupkeys is over Q-IR group, so its
+         ;; old group-sum site group-dupkeys is red
+         [L4 (map (lambda (e) (if (eq? (car e) 'known)
+                                   (cons 'known (map (lambda (k) (if (eq? (car k) 'k-group-dupkeys) (list-set k 2 'group-dupkeys) k)) (cdr e)))
+                                   e)) qL)])
     (check-true (ormap (lambda (p) (regexp-match? #rx"isnull-nn-fail: fail twin" p)) (q-twin-structure L2)))
-    (check-true (ormap (lambda (p) (regexp-match? #rx"do not equal the q-rules typing path" p)) (q-twin-structure L3))))
+    (check-true (ormap (lambda (p) (regexp-match? #rx"do not equal the q-rules typing path" p)) (q-twin-structure L3)))
+    (check-true (ormap (lambda (p) (regexp-match? #rx"known k-group-dupkeys: q-rules reject" p)) (q-twin-structure L4))))
   ;; G2S-03b b-eff, the Shen-free half: Racket verdicts on the twins, the site extraction (needs
   ;; sited by its literal phase), and a vacuous corpus is red (a fail twin whose tokens Racket
   ;; accepts; a site dropped; an emit token that is not the S-IR's)
