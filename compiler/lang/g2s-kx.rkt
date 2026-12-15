@@ -1946,7 +1946,13 @@ ERL
     ;; busy-422 shape: the gate on, GET_LOCK NULL); EL-3 (op-elab continues an op tx's body past its
     ;; commit, so dev-4224's post-commit emit comes before any commit) is red on the machine walk
     ("SM-6" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT [0-9]+ of [0-9]+ cases, first case=[0-9]+ \\S+-lnull )")
-    ("EL-3" l3 "(?m:^L3-PROTOCOL dev-4224 programs=[0-9]+ em01=[1-9][0-9]*$)" "(?m:^RED l3-loop prep dev-4224 failed)")))
+    ("EL-3" l3 "(?m:^L3-PROTOCOL dev-4224 programs=[0-9]+ em01=[1-9][0-9]*$)" "(?m:^RED l3-loop prep dev-4224 failed)")
+    ;; G2S-08′: X2 (inv-x1's query elaboration drops q-max-pseq-visible's state conjunct; n3 stays
+    ;; EXPECTED-FAIL under it, the Recheck's C16 note) and X3 (implies read as and, in inv-x1's claim
+    ;; reading, INV-M2, and in inv.shen's, INV-S1)
+    ("INV-M1" inv "(?m:^X2 q-max-pseq-visible DIFFERENT$)")
+    ("INV-M2" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT )")
+    ("INV-S1" l3 "(?m:^L3 as-is shen-vs-loop DIFFERENT )")))
 (define (racket-exe)
   (define e (find-system-path 'exec-file))
   (or (and (absolute-path? e) e) (find-executable-path e) (error 'g2s-kx "cannot locate the racket executable ~a" e)))

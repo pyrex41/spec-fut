@@ -479,6 +479,9 @@
           ./checks/qtx/schema.json ./checks/qtx/corpus.json
           # G2-25′: the aggregate legs' driver (classified untrusted), for the same test.
           ./checks/check-pg-agg.sh
+          # G2S-08′: compiler/lang/inv-x1.rkt's unit tests read the C7 Q-IR twins (X2), the L3 fixture's
+          # keys and its DML schema (the schema facts and the legacy audit schema).
+          ./lang/shen/kx/l2/c7-queries.json ./lang/shen/kx/l3/c7-l3.json ./lang/shen/kx/l3/c7-dschema.json
         ] ++ g2sKxMutants ++ emMutants ++ [
           ./checks/check-em-mutants.sh ./compiler/test-fixtures/ports-sample.json
           ./compiler/test-fixtures/kir-verify-test.rkt ./compiler/test-fixtures/pe-differential.rkt

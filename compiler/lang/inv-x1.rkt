@@ -1133,7 +1133,9 @@
      (for ([e es])
        (with-handlers ([exn:fail? (lambda (x) (set! red (cons (format "~a: ~a" (hash-ref e 'id) (exn-message x)) red)))])
          (check-provenance e (sha256-hex bs))
-         (unless (equal? (hash-ref e 'level) "RED") (check-obligation-entry e)))
+         (when (equal? (hash-ref e 'level) "RED")
+           (fail "red: ~a" (if (equal? (hash-ref e 'antecedent "sat") "sat") "an expected witness is unsat (the hole vanished)" "a vacuous antecedent")))
+         (check-obligation-entry e))
        (printf "INV ~a ~a ~a ~a level=~a cited=~a witnesses=~a source=~a\n"
                (hash-ref e 'id) (hash-ref e 'variant) (hash-ref e 'kind) (hash-ref e 'tenant) (hash-ref e 'level)
                (string-join (hash-ref (hash-ref e 'final_run) 'assumes) ",")
